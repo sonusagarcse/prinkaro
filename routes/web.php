@@ -49,7 +49,15 @@ Route::post('/contact', function (\Illuminate\Http\Request $request) {
 Route::get('/download/print-agent', function () {
     $path = base_path('python-agent/dist/PrintKaro-Agent.exe');
     if (!file_exists($path)) {
-        abort(404, 'PrintKaro-Agent.exe has not been built yet.');
+        try {
+            app(\App\Services\AgentReleaseSyncService::class)->syncFromGitHub(true);
+        } catch (\Throwable) {
+            // Fall through to 404 if no GitHub Release is published yet
+        }
+    }
+
+    if (!file_exists($path)) {
+        abort(404, 'PrintKaro-Agent.exe is not available on the server yet. Publish a GitHub Release or sync from Admin Settings.');
     }
 
     return response()->download($path, 'PrintKaro-Agent.exe', [

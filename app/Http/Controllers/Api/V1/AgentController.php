@@ -504,6 +504,13 @@ class AgentController extends Controller
     public function version(): JsonResponse
     {
         $exePath = base_path('python-agent/dist/PrintKaro-Agent.exe');
+        if (!file_exists($exePath)) {
+            try {
+                app(\App\Services\AgentReleaseSyncService::class)->syncFromGitHub(true);
+            } catch (\Throwable) {
+            }
+        }
+
         $sha256 = file_exists($exePath) ? hash_file('sha256', $exePath) : null;
         $latest = \App\Models\SystemSetting::getValue('agent_latest_version', '1.0.3');
 
