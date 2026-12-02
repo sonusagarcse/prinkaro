@@ -48,6 +48,27 @@
             </div>
         </div>
 
+        @if($license->isValidForUse())
+            <div class="card card-pk p-3 mb-4 border-start border-4 border-primary">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <span class="small fw-semibold text-muted">Activation Key ({{ $license->type === 'trial' ? 'Demo / Trial' : $license->plan?->name }}):</span>
+                        @if(!empty($licenseKeyPlain))
+                            <code id="licPageKey" class="fs-6 px-2 py-1 rounded bg-light border user-select-all" data-plain="{{ $licenseKeyPlain }}" data-masked="PKR-••••-••••-••••-••••">PKR-••••-••••-••••-••••</code>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="const e=document.getElementById('licPageKey'),i=document.getElementById('licPageEye'),h=e.textContent===e.dataset.masked;e.textContent=h?e.dataset.plain:e.dataset.masked;i.className=h?'bi bi-eye-slash':'bi bi-eye';" title="Show / Hide License Key">
+                                <i id="licPageEye" class="bi bi-eye"></i>
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-primary" onclick="navigator.clipboard.writeText(document.getElementById('licPageKey').dataset.plain)">
+                                <i class="bi bi-clipboard me-1"></i>Copy
+                            </button>
+                        @else
+                            <span class="small text-muted fst-italic">Key hidden (issued prior to key-vault; code: <code>{{ $license->license_code }}</code>). Issue a new license from Admin to enable Eye view.</span>
+                        @endif
+                    </div>
+                </div>
+            </div>
+        @endif
+
         @if(!empty($quota) && $quota['has_license'])
             <div class="row g-3 mb-4">
                 <div class="col-md-3">

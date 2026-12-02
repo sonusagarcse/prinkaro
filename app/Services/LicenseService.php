@@ -12,6 +12,7 @@ use App\Models\LicenseRenewal;
 use App\Models\Shop;
 use App\Models\Subscription;
 use App\Models\User;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -79,6 +80,7 @@ class LicenseService
             $license = License::create([
                 'license_code' => $this->generateLicenseCode(),
                 'license_key_hash' => hash('sha256', strtoupper($plainKey)),
+                'license_key_encrypted' => Crypt::encryptString(strtoupper($plainKey)),
                 'shop_id' => $shop->id,
                 'plan_id' => $plan->id,
                 'subscription_id' => $subscription->id,

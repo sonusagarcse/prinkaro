@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Crypt;
 
 class License extends Model
 {
@@ -18,6 +19,7 @@ class License extends Model
     protected $fillable = [
         'license_code',
         'license_key_hash',
+        'license_key_encrypted',
         'shop_id',
         'plan_id',
         'subscription_id',
@@ -34,6 +36,7 @@ class License extends Model
 
     protected $hidden = [
         'license_key_hash',
+        'license_key_encrypted',
     ];
 
     protected function casts(): array
@@ -96,7 +99,20 @@ class License extends Model
 
     public function isValidForUse(): bool
     {
-        return in_array($this->status, [self::STATUS_ACTIVE, self::STATUS_PENDING_ACTIVATION], true)
+        return in_array($this->status, [self::STATUS_ACTIVE, self::STATUS_PENDING_ACTIVATION, self::STATUS_TRANSFER_PENDING_ACTIVATION], true)
             && !$this->isExpired();
+    }
+
+    public function decryptPlainKey(): ?string
+    {
+        if (empty($this->license_key_encrypted)) {
+            return null;
+        }
+
+        try {
+            return Crypt::decryptString($this->license_key_encrypted);
+        } catch (\Throwable) {
+            return null;
+        }
     }
 }

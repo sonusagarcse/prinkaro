@@ -40,6 +40,48 @@
     </div>
 </div>
 
+@if($license && $license->isValidForUse())
+    <div class="md-card p-3 mb-4 border-start border-4 border-primary">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div>
+                <div class="small text-muted fw-semibold text-uppercase">
+                    Active {{ $license->type === 'trial' ? 'Demo / Trial' : ucfirst($license->type) }} Plan &bull; {{ $license->plan?->name }}
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
+                    <span class="small text-muted">License Key:</span>
+                    @if(!empty($licenseKeyPlain))
+                        <code id="dashLicenseKey" class="fs-6 px-2 py-1 rounded bg-light border user-select-all" data-plain="{{ $licenseKeyPlain }}" data-masked="PKR-••••-••••-••••-••••">PKR-••••-••••-••••-••••</code>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="toggleLicenseKey('dashLicenseKey', 'dashEyeIcon')" title="Show / Hide License Key">
+                            <i id="dashEyeIcon" class="bi bi-eye"></i>
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-primary" onclick="navigator.clipboard.writeText(document.getElementById('dashLicenseKey').dataset.plain)">
+                            <i class="bi bi-clipboard me-1"></i>Copy
+                        </button>
+                    @else
+                        <span class="small text-muted fst-italic">Key hidden (issued prior to key-vault; code: <code>{{ $license->license_code }}</code>)</span>
+                    @endif
+                </div>
+            </div>
+            <div class="text-md-end small">
+                <div>Code: <strong>{{ $license->license_code }}</strong></div>
+                <div class="text-muted">Expires: {{ $license->expires_at?->format('d M Y') }}</div>
+            </div>
+        </div>
+    </div>
+    <script>
+        function toggleLicenseKey(codeId, iconId) {
+            const el = document.getElementById(codeId);
+            const icon = document.getElementById(iconId);
+            if (!el) return;
+            const isHidden = el.textContent === el.dataset.masked;
+            el.textContent = isHidden ? el.dataset.plain : el.dataset.masked;
+            if (icon) {
+                icon.className = isHidden ? 'bi bi-eye-slash' : 'bi bi-eye';
+            }
+        }
+    </script>
+@endif
+
 <div class="row g-3 mb-4">
     <div class="col-6 col-xl-3">
         <div class="md-card md-kpi-card p-3 d-flex align-items-center gap-3">

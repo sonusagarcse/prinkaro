@@ -45,7 +45,8 @@ class ShopDashboardController extends Controller
 
         $activePrinters = $shop->printers()->where('is_enabled', true)->count();
         $onlineAgents = $shop->printAgents()->where('status', PrintAgent::STATUS_ONLINE)->count();
-        $license = License::where('shop_id', $shop->id)->latest()->first();
+        $license = License::with('plan')->where('shop_id', $shop->id)->latest()->first();
+        $licenseKeyPlain = ($license && $license->isValidForUse()) ? $license->decryptPlainKey() : null;
 
         $accessibleShops = $request->user()->accessibleShops();
 
@@ -59,7 +60,8 @@ class ShopDashboardController extends Controller
             'failedJobs',
             'activePrinters',
             'onlineAgents',
-            'license'
+            'license',
+            'licenseKeyPlain'
         ));
     }
 }

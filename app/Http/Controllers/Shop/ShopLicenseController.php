@@ -30,8 +30,9 @@ class ShopLicenseController extends Controller
             ->first();
 
         $quota = app(\App\Services\PlanQuotaService::class)->getUsageSummary($shop);
+        $licenseKeyPlain = ($license && $license->isValidForUse()) ? $license->decryptPlainKey() : null;
 
-        return view('shop.license', compact('shop', 'license', 'quota'));
+        return view('shop.license', compact('shop', 'license', 'quota', 'licenseKeyPlain'));
     }
 
     public function revokeDevice(Request $request, LicenseDevice $device): RedirectResponse

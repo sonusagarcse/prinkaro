@@ -161,6 +161,19 @@ class LicenseManagementTest extends TestCase
             'shop_id' => $shop->id,
             'plan_id' => $plan->id,
         ]);
+
+        // Shop dashboard & license page display active/demo key encrypted & ready for eye toggle
+        $owner = $shop->owner;
+        $license = License::where('shop_id', $shop->id)->firstOrFail();
+        $plainKey = $license->decryptPlainKey();
+        $this->assertNotNull($plainKey);
+        $this->assertStringStartsWith('PKR-', $plainKey);
+
+        $this->actingAs($owner)
+            ->get(route('shop.dashboard'))
+            ->assertOk()
+            ->assertSee('PKR-••••-••••-••••-••••')
+            ->assertSee($plainKey);
     }
 
     public function test_plan_quotas_enforce_printers_storage_and_monthly_orders(): void
