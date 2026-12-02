@@ -1,0 +1,165 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\License;
+use App\Models\LicenseDevice;
+use App\Models\LicensePlan;
+use App\Models\Role;
+use App\Models\Shop;
+use App\Models\User;
+use App\Services\LicenseService;
+use Database\Seeders\LicensePlanSeeder;
+use Database\Seeders\RoleAndPermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class LicenseManagementTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed([RoleAndPermissionSeeder::class, LicensePlanSeeder::class]);
+    }
+
+    private function createShop(): Shop
+    {
+        $ownerRole = Role::where('slug', Role::SHOP_OWNER)->first();
+        $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+
+        return Shop::create([
+            'owner_id' => $owner->id,
+            'name' => 'License Test Cafe',
+            'mobile' => '9876500001',
+            'address' => 'Test Road',
+            'city' => 'Gaya',
+            'district' => 'Gaya',
+            'state' => 'Bihar',
+            'pin_code' => '824206',
+        ]);
+    }
+
+    public function test_super_admin_can_issue_license_and_device_can_activate_verify_and_rotate_token(): void
+    {
+        $shop = $this->createShop();
+        $starterPlan = LicensePlan::where('slug', 'starter')->firstOrFail();
+
+        $service = app(LicenseService::class);
+        $issued = $service->issueLicense($shop, $starterPlan, 'monthly');
+
+        $plainKey = $issued['plain_key'];
+        /** @var License $license */
+        $license = $issued['license'];
+
+        $this->assertStringStartsWith('PKR-', $plainKey);
+        $this->assertStringStartsWith('PK-', $license->license_code);
+        $this->assertEquals(License::STATUS_PENDING_ACTIVATION, $license->status);
+
+        // Activate device 1 via API
+        $act = $this->postJson('/api/v1/license/activate', [
+            'license_key' => $plainKey,
+            'device_uid' => 'WIN-PC-001',
+            'device_name' => 'Counter PC 1',
+            'os_info' => 'Windows 11 Pro',
+        ]);
+
+        $act->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.license.status', License::STATUS_ACTIVE);
+
+        $deviceToken = $act->json('data.device_token');
+        $this->assertNotEmpty($deviceToken);
+
+        // Device limit on Starter is 1 -> activating a 2nd UID must fail
+        $this->postJson('/api/v1/license/activate', [
+            'license_key' => $plainKey,
+            'device_uid' => 'WIN-PC-002',
+            'device_name' => 'Counter PC 2',
+        ])->assertStatus(422);
+
+        // Verify device via API
+        $this->withHeaders([
+            'X-Device-UID' => 'WIN-PC-001',
+            'X-Device-Token' => $deviceToken,
+        ])->postJson('/api/v1/license/verify')
+            ->assertStatus(200)
+            ->assertJsonPath('data.valid', true);
+
+        // Rotate token -> old token becomes invalid, new token works
+        $refresh = $this->withHeaders([
+            'X-Device-UID' => 'WIN-PC-001',
+            'X-Device-Token' => $deviceToken,
+        ])->postJson('/api/v1/device/refresh-token');
+
+        $refresh->assertStatus(200);
+        $newToken = $refresh->json('data.device_token');
+        $this->assertNotEquals($deviceToken, $newToken);
+
+        $this->withHeaders([
+            'X-Device-UID' => 'WIN-PC-001',
+            'X-Device-Token' => $deviceToken,
+        ])->postJson('/api/v1/device/heartbeat')->assertStatus(401);
+
+        $this->withHeaders([
+            'X-Device-UID' => 'WIN-PC-001',
+            'X-Device-Token' => $newToken,
+        ])->postJson('/api/v1/device/heartbeat')->assertStatus(200);
+    }
+
+    public function test_expired_or_suspended_or_revoked_license_and_device_are_blocked(): void
+    {
+        $shop = $this->createShop();
+        $plan = LicensePlan::where('slug', 'professional')->firstOrFail();
+        $service = app(LicenseService::class);
+
+        $issued = $service->issueLicense($shop, $plan, 'monthly');
+        $act = $service->activateDevice($issued['plain_key'], 'WIN-PC-99', 'Main PC');
+        $token = $act['device_token'];
+        /** @var License $license */
+        $license = $act['license'];
+        /** @var LicenseDevice $device */
+        $device = $act['device'];
+
+        // Suspend license -> device heartbeat blocked (403)
+        $service->setLicenseStatus($license, License::STATUS_SUSPENDED);
+        $this->withHeaders([
+            'X-Device-UID' => 'WIN-PC-99',
+            'X-Device-Token' => $token,
+        ])->postJson('/api/v1/device/heartbeat')->assertStatus(403);
+
+        // Renew license -> becomes ACTIVE again
+        $service->renewLicense($license, $plan, 'quarterly');
+        $this->withHeaders([
+            'X-Device-UID' => 'WIN-PC-99',
+            'X-Device-Token' => $token,
+        ])->postJson('/api/v1/device/heartbeat')->assertStatus(200);
+
+        // Revoke device -> blocked (403)
+        $service->revokeDevice($device);
+        $this->withHeaders([
+            'X-Device-UID' => 'WIN-PC-99',
+            'X-Device-Token' => $token,
+        ])->postJson('/api/v1/license/verify')->assertStatus(403);
+    }
+
+    public function test_admin_can_issue_license_via_web_ui(): void
+    {
+        $shop = $this->createShop();
+        $plan = LicensePlan::where('slug', 'starter')->firstOrFail();
+        $adminRole = Role::where('slug', Role::SUPER_ADMIN)->first();
+        $admin = User::factory()->create(['role_id' => $adminRole->id, 'is_active' => true]);
+
+        $this->actingAs($admin)->post(route('admin.licenses.store'), [
+            'shop_id' => $shop->id,
+            'plan_id' => $plan->id,
+            'billing_cycle' => 'monthly',
+        ])->assertRedirect()->assertSessionHas('issued_license_key');
+
+        $this->assertDatabaseHas('licenses', [
+            'shop_id' => $shop->id,
+            'plan_id' => $plan->id,
+        ]);
+    }
+}

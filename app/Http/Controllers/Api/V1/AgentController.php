@@ -1,0 +1,520 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Models\AgentHeartbeat;
+use App\Models\DuplexJob;
+use App\Models\DuplexProfile;
+use App\Models\License;
+use App\Models\LicenseDevice;
+use App\Models\Notification;
+use App\Models\PrintAgent;
+use App\Models\Printer;
+use App\Models\PrinterCapability;
+use App\Models\PrintJob;
+use App\Models\PrintJobLog;
+use App\Models\Shop;
+use App\Services\DuplexJobService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+class AgentController extends Controller
+{
+    public function __construct(
+        private readonly \App\Services\PrinterQueueMetricService $metricService,
+        private readonly \App\Services\SmartPrinterRoutingService $routingService,
+        private readonly DuplexJobService $duplexJobService
+    ) {
+    }
+    public function connect(Request $request): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        /** @var LicenseDevice $device */
+        $device = $request->attributes->get('current_device');
+        /** @var License $license */
+        $license = $request->attributes->get('current_license');
+
+        $validated = $request->validate([
+            'agent_name' => ['required', 'string', 'max:150'],
+            'version' => ['required', 'string', 'max:32'],
+            'system_info' => ['nullable', 'array'],
+            'printers' => ['nullable', 'array'],
+            'printers.*.name' => ['required', 'string', 'max:180'],
+            'printers.*.driver_name' => ['nullable', 'string', 'max:180'],
+            'printers.*.port_name' => ['nullable', 'string', 'max:255'],
+            'printers.*.is_default' => ['nullable', 'boolean'],
+            'printers.*.status' => ['nullable', 'string', 'max:32'],
+            'printers.*.supports_color' => ['nullable', 'boolean'],
+            'printers.*.supports_duplex' => ['nullable', 'boolean'],
+            'printers.*.supported_paper_sizes' => ['nullable', 'array'],
+        ]);
+
+        $agent = PrintAgent::updateOrCreate(
+            ['shop_id' => $shop->id, 'license_device_id' => $device->id],
+            [
+                'name' => $validated['agent_name'],
+                'version' => $validated['version'],
+                'status' => PrintAgent::STATUS_ONLINE,
+                'last_heartbeat_at' => now(),
+                'ip_address' => $request->ip(),
+                'system_info' => $validated['system_info'] ?? null,
+            ]
+        );
+
+        $syncedPrinters = [];
+        $maxPrinters = $license->max_printers;
+        $enabledCount = Printer::where('shop_id', $shop->id)->where('is_enabled', true)->count();
+
+        foreach ($validated['printers'] ?? [] as $pData) {
+            $existing = Printer::where('shop_id', $shop->id)->where('name', $pData['name'])->first();
+            $shouldEnable = $existing ? $existing->is_enabled : ($enabledCount < $maxPrinters);
+            if (!$existing && $shouldEnable) {
+                $enabledCount++;
+            }
+
+            $printer = Printer::updateOrCreate(
+                ['shop_id' => $shop->id, 'name' => $pData['name']],
+                [
+                    'print_agent_id' => $agent->id,
+                    'driver_name' => isset($pData['driver_name']) ? mb_substr($pData['driver_name'], 0, 180) : null,
+                    'port_name' => isset($pData['port_name']) ? mb_substr($pData['port_name'], 0, 100) : null,
+                    'is_default' => (bool) ($pData['is_default'] ?? false),
+                    'status' => $pData['status'] ?? Printer::STATUS_UNKNOWN,
+                    'is_enabled' => $shouldEnable,
+                ]
+            );
+
+            if (!$existing) {
+                PrinterCapability::create([
+                    'printer_id' => $printer->id,
+                    'supports_color' => (bool) ($pData['supports_color'] ?? false),
+                    'supports_duplex' => (bool) ($pData['supports_duplex'] ?? false),
+                    'supported_paper_sizes' => $pData['supported_paper_sizes'] ?? ['A4'],
+                ]);
+            }
+
+            $syncedPrinters[] = $printer->load('capabilities');
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Print agent connected.',
+            'data' => [
+                'agent_id' => $agent->id,
+                'shop' => ['id' => $shop->id, 'name' => $shop->name],
+                'printers_synced' => count($syncedPrinters),
+                'max_printers' => $maxPrinters,
+                'printers' => $syncedPrinters,
+            ],
+        ]);
+    }
+
+    public function heartbeat(Request $request): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        /** @var LicenseDevice $device */
+        $device = $request->attributes->get('current_device');
+
+        $validated = $request->validate([
+            'cpu_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'memory_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'active_jobs_count' => ['nullable', 'integer', 'min:0'],
+            'printers_snapshot' => ['nullable', 'array'],
+        ]);
+
+        $agent = PrintAgent::where('shop_id', $shop->id)
+            ->where('license_device_id', $device->id)
+            ->firstOrFail();
+
+        $agent->update([
+            'status' => PrintAgent::STATUS_ONLINE,
+            'last_heartbeat_at' => now(),
+            'ip_address' => $request->ip(),
+        ]);
+
+        $device->forceFill(['last_seen_at' => now()])->save();
+
+        AgentHeartbeat::create([
+            'print_agent_id' => $agent->id,
+            'cpu_percent' => $validated['cpu_percent'] ?? null,
+            'memory_percent' => $validated['memory_percent'] ?? null,
+            'active_jobs_count' => $validated['active_jobs_count'] ?? 0,
+            'printers_snapshot' => $validated['printers_snapshot'] ?? null,
+            'created_at' => now(),
+        ]);
+
+        foreach ($validated['printers_snapshot'] ?? [] as $snap) {
+            if (!empty($snap['name']) && !empty($snap['status'])) {
+                $printer = Printer::where('shop_id', $shop->id)->where('name', $snap['name'])->first();
+                if ($printer) {
+                    $prev = $printer->status;
+                    $printer->update(['status' => $snap['status']]);
+                    if ($prev !== Printer::STATUS_OFFLINE && $snap['status'] === Printer::STATUS_OFFLINE) {
+                        Notification::create([
+                            'user_id' => $shop->owner_id,
+                            'shop_id' => $shop->id,
+                            'type' => 'printer.offline',
+                            'title' => "Printer Offline: {$printer->name}",
+                            'body' => "Print agent reported {$printer->name} is offline.",
+                        ]);
+                    }
+                }
+            }
+        }
+
+        $this->metricService->recalculateForShop($shop);
+
+        return response()->json([
+            'success' => true,
+            'data' => ['server_time' => now()->toIso8601String()],
+        ]);
+    }
+
+    public function jobs(Request $request): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        $shop->loadMissing('settings');
+
+        $autoPrint = $shop->settings?->auto_print_enabled ?? true;
+
+        $jobs = PrintJob::with(['document', 'printer', 'order'])
+            ->where('shop_id', $shop->id)
+            ->where('status', PrintJob::STATUS_QUEUED)
+            ->whereHas('order', function ($q) use ($autoPrint) {
+                $q->where('payment_status', 'paid');
+                if (!$autoPrint) {
+                    $q->where('source', 'manual');
+                }
+            })
+            ->orderBy('priority')
+            ->orderBy('id')
+            ->limit(20)
+            ->get()
+            ->map(fn (PrintJob $job) => [
+                'id' => $job->id,
+                'job_uid' => $job->job_uid,
+                'order_number' => $job->order?->order_number,
+                'printer_name' => $job->printer?->name,
+                'pages_count' => $job->pages_count,
+                'copies' => $job->copies,
+                'configuration' => $job->configuration,
+                'document' => [
+                    'original_name' => $job->document?->original_name,
+                    'mime_type' => $job->document?->mime_type,
+                    'file_hash' => $job->document?->file_hash,
+                ],
+                'queued_at' => $job->queued_at?->toIso8601String(),
+            ]);
+
+        return response()->json([
+            'success' => true,
+            'data' => $jobs,
+        ]);
+    }
+
+    public function acceptJob(Request $request, PrintJob $job): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        /** @var LicenseDevice $device */
+        $device = $request->attributes->get('current_device');
+
+        if ((int) $job->shop_id !== (int) $shop->id) {
+            return response()->json(['success' => false, 'message' => 'Cross-tenant job access denied.'], Response::HTTP_FORBIDDEN);
+        }
+
+        $claimed = DB::transaction(function () use ($job, $device) {
+            /** @var PrintJob $locked */
+            $locked = PrintJob::lockForUpdate()->findOrFail($job->id);
+            if ($locked->status !== PrintJob::STATUS_QUEUED) {
+                return null;
+            }
+
+            $locked->update([
+                'status' => PrintJob::STATUS_ASSIGNED,
+                'device_id' => $device->id,
+                'attempts' => $locked->attempts + 1,
+                'started_at' => now(),
+            ]);
+
+            PrintJobLog::create([
+                'print_job_id' => $locked->id,
+                'status' => PrintJob::STATUS_ASSIGNED,
+                'message' => "Claimed by device {$device->device_name}.",
+                'created_at' => now(),
+            ]);
+
+            return $locked->load('document', 'printer');
+        });
+
+        if (!$claimed) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Job is no longer available in QUEUED state.',
+            ], Response::HTTP_CONFLICT);
+        }
+
+        $downloadUrl = URL::temporarySignedRoute(
+            'api.v1.agent.jobs.download',
+            now()->addMinutes(10),
+            ['job' => $claimed->id]
+        );
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'id' => $claimed->id,
+                'job_uid' => $claimed->job_uid,
+                'download_url' => $downloadUrl,
+                'file_hash' => $claimed->document?->file_hash,
+                'mime_type' => $claimed->document?->mime_type,
+                'original_name' => $claimed->document?->original_name,
+                'printer_name' => $claimed->printer?->name,
+                'copies' => $claimed->copies,
+                'configuration' => $claimed->configuration,
+            ],
+        ]);
+    }
+
+    public function downloadJobDocument(Request $request, PrintJob $job): StreamedResponse|JsonResponse
+    {
+        if (!$request->hasValidSignature()) {
+            return response()->json(['success' => false, 'message' => 'Invalid or expired download URL.'], Response::HTTP_FORBIDDEN);
+        }
+
+        $doc = $job->document;
+        if (!$doc || !Storage::disk('local')->exists($doc->stored_path)) {
+            return response()->json(['success' => false, 'message' => 'Document not found.'], Response::HTTP_NOT_FOUND);
+        }
+
+        return Storage::disk('local')->response($doc->stored_path, $doc->original_name, [
+            'Content-Type' => $doc->mime_type,
+        ]);
+    }
+
+    public function updateJobStatus(Request $request, PrintJob $job): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+
+        if ((int) $job->shop_id !== (int) $shop->id) {
+            return response()->json(['success' => false, 'message' => 'Cross-tenant job access denied.'], Response::HTTP_FORBIDDEN);
+        }
+
+        $validated = $request->validate([
+            'status' => ['required', 'in:DOWNLOADING,PRINTING,SUBMITTED_TO_SPOOLER,COMPLETED,FAILED'],
+            'spooler_job_id' => ['nullable', 'string', 'max:64'],
+            'failure_reason' => ['nullable', 'string', 'max:1000'],
+            'message' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $updates = ['status' => $validated['status']];
+        if (!empty($validated['spooler_job_id'])) {
+            $updates['spooler_job_id'] = $validated['spooler_job_id'];
+        }
+        if ($validated['status'] === PrintJob::STATUS_FAILED) {
+            $updates['failure_reason'] = $validated['failure_reason'] ?? 'Unknown print error';
+            Notification::create([
+                'user_id' => $shop->owner_id,
+                'shop_id' => $shop->id,
+                'type' => 'print_job.failed',
+                'title' => "Print Job {$job->job_uid} Failed",
+                'body' => $updates['failure_reason'],
+                'data' => ['print_job_id' => $job->id, 'job_uid' => $job->job_uid],
+            ]);
+        }
+        if (in_array($validated['status'], [PrintJob::STATUS_COMPLETED, PrintJob::STATUS_SUBMITTED_TO_SPOOLER], true)) {
+            $updates['completed_at'] = now();
+        }
+
+        $job->update($updates);
+
+        PrintJobLog::create([
+            'print_job_id' => $job->id,
+            'status' => $validated['status'],
+            'message' => $validated['message'] ?? $validated['failure_reason'] ?? "Status updated to {$validated['status']}.",
+            'metadata' => ['spooler_job_id' => $validated['spooler_job_id'] ?? null],
+            'created_at' => now(),
+        ]);
+
+        if ($job->printer) {
+            $this->metricService->recalculateForPrinter($job->printer);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'job_uid' => $job->job_uid,
+                'status' => $job->status,
+            ],
+        ]);
+    }
+
+    public function duplexJobs(Request $request): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+
+        $jobs = DuplexJob::with(['printJob.order', 'printJob.document', 'printer.duplexProfile'])
+            ->where('shop_id', $shop->id)
+            ->where('duplex_mode', DuplexProfile::MODE_MANUAL)
+            ->whereNotIn('current_stage', [DuplexJob::STAGE_COMPLETED, DuplexJob::STAGE_CANCELLED])
+            ->orderBy('id')
+            ->limit(25)
+            ->get()
+            ->map(function (DuplexJob $dj) {
+                $profile = $dj->printer?->duplexProfile;
+                $downloadUrl = $dj->printJob ? URL::temporarySignedRoute(
+                    'api.v1.agent.jobs.download',
+                    now()->addMinutes(15),
+                    ['job' => $dj->print_job_id]
+                ) : null;
+
+                $oddPages = [];
+                $evenPages = [];
+                for ($p = 1; $p <= (int) $dj->total_pages; $p++) {
+                    if ($p % 2 === 1) {
+                        $oddPages[] = $p;
+                    } else {
+                        $evenPages[] = $p;
+                    }
+                }
+                if (($profile?->even_page_order ?? 'normal') === 'reverse') {
+                    $evenPages = array_reverse($evenPages);
+                }
+
+                return [
+                    'id' => $dj->id,
+                    'print_job_id' => $dj->print_job_id,
+                    'job_uid' => $dj->printJob?->job_uid,
+                    'order_number' => $dj->printJob?->order?->order_number,
+                    'document_name' => $dj->printJob?->document?->original_name,
+                    'mime_type' => $dj->printJob?->document?->mime_type,
+                    'download_url' => $downloadUrl,
+                    'printer_id' => $dj->printer_id,
+                    'printer_name' => $dj->printer?->name,
+                    'total_pages' => $dj->total_pages,
+                    'total_sheets' => $dj->total_sheets,
+                    'odd_pages' => $oddPages,
+                    'even_pages' => $evenPages,
+                    'stage' => $dj->current_stage,
+                    'first_pass_status' => $dj->first_pass_status,
+                    'second_pass_status' => $dj->second_pass_status,
+                    'operator_confirmation' => (bool) $dj->operator_confirmation,
+                    'reinsertion_confirmed_at' => $dj->confirmed_at?->toIso8601String(),
+                    'configuration' => $dj->printJob?->configuration ?? [],
+                    'profile' => $profile ? [
+                        'feed_orientation' => $profile->feed_orientation,
+                        'feed_edge' => $profile->feed_edge,
+                        'binding_edge' => $profile->binding_edge,
+                        'even_page_order' => $profile->even_page_order,
+                        'paper_orientation' => $profile->paper_orientation,
+                        'paper_size' => $profile->paper_size,
+                        'input_tray' => $profile->input_tray,
+                        'instructions_text' => $profile->formattedInstructions(),
+                    ] : null,
+                ];
+            });
+
+        return response()->json([
+            'success' => true,
+            'data' => $jobs,
+        ]);
+    }
+
+    public function updateDuplexJobStatus(Request $request, DuplexJob $duplexJob): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+
+        if ((int) $duplexJob->shop_id !== (int) $shop->id) {
+            return response()->json(['success' => false, 'message' => 'Cross-tenant duplex job access denied.'], Response::HTTP_FORBIDDEN);
+        }
+
+        $validated = $request->validate([
+            'pass_number' => ['required', 'integer', 'in:1,2'],
+            'status' => ['required', 'string', 'in:printing,submitted,completed,failed,cancelled'],
+            'error_message' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        try {
+            $updated = $this->duplexJobService->updatePassStatus(
+                $duplexJob,
+                (int) $validated['pass_number'],
+                $validated['status'],
+                $validated['error_message'] ?? null
+            );
+        } catch (\Illuminate\Validation\ValidationException|\RuntimeException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'id' => $updated->id,
+                'stage' => $updated->current_stage,
+                'first_pass_status' => $updated->first_pass_status,
+                'second_pass_status' => $updated->second_pass_status,
+                'operator_confirmation' => (bool) $updated->operator_confirmation,
+            ],
+        ]);
+    }
+
+    public function confirmDuplexReinsertion(Request $request, DuplexJob $duplexJob): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+
+        if ((int) $duplexJob->shop_id !== (int) $shop->id) {
+            return response()->json(['success' => false, 'message' => 'Cross-tenant duplex job access denied.'], Response::HTTP_FORBIDDEN);
+        }
+
+        try {
+            $updated = $this->duplexJobService->confirmPaperReinserted($duplexJob);
+        } catch (\RuntimeException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'id' => $updated->id,
+                'stage' => $updated->current_stage,
+                'operator_confirmation' => (bool) $updated->operator_confirmation,
+                'reinsertion_confirmed_at' => $updated->confirmed_at?->toIso8601String(),
+            ],
+        ]);
+    }
+
+    public function version(): JsonResponse
+    {
+        $exePath = base_path('python-agent/dist/PrintKaro-Agent.exe');
+        $sha256 = file_exists($exePath) ? hash_file('sha256', $exePath) : null;
+        $latest = \App\Models\SystemSetting::getValue('agent_latest_version', '1.0.3');
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'latest_version' => $latest,
+                'download_url' => route('agent.download'),
+                'sha256' => $sha256,
+                'release_notes' => 'v1.0.3: License Transfer Token (PKT-...) activation, device keypair binding, and auto-update.',
+            ],
+        ]);
+    }
+}

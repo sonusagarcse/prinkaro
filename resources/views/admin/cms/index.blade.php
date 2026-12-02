@@ -1,0 +1,152 @@
+@extends('layouts.admin')
+
+@section('title', 'Website Frontend CMS – Super Admin')
+
+@section('content')
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div>
+        <h4 class="fw-bold mb-0">Website &amp; Frontend Content (CMS)</h4>
+        <p class="text-muted small mb-0">Control landing page, About page, Contact details, and announcement bar dynamically</p>
+    </div>
+    <a href="{{ route('home') }}" target="_blank" class="btn btn-outline-primary btn-sm rounded-pill px-3">
+        <i class="bi bi-box-arrow-up-right me-1"></i>Preview Live Website
+    </a>
+</div>
+
+<form method="POST" action="{{ route('admin.cms.update') }}">
+    @csrf
+    @method('PUT')
+
+    <div class="row g-4">
+        <div class="col-lg-6">
+            <div class="glass-card p-4 h-100">
+                <h6 class="fw-bold mb-3"><i class="bi bi-stars text-primary me-2"></i>Brand &amp; Hero Section</h6>
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Brand Name</label>
+                        <input type="text" name="frontend[site_brand_name]" class="form-control form-control-sm" value="{{ $site['site_brand_name'] }}">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Footer Tagline</label>
+                        <input type="text" name="frontend[footer_tagline]" class="form-control form-control-sm" value="{{ $site['footer_tagline'] }}">
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Top Announcement Banner (leave blank to hide)</label>
+                        <input type="text" name="frontend[announcement_banner]" class="form-control form-control-sm" value="{{ $site['announcement_banner'] }}" placeholder="e.g. New Smart Duplex v1.1 Released!">
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Hero Badge</label>
+                        <input type="text" name="frontend[hero_badge]" class="form-control form-control-sm" value="{{ $site['hero_badge'] }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Hero Title Line 1</label>
+                        <input type="text" name="frontend[hero_title_line1]" class="form-control form-control-sm" value="{{ $site['hero_title_line1'] }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Highlighted Words</label>
+                        <input type="text" name="frontend[hero_title_highlight]" class="form-control form-control-sm" value="{{ $site['hero_title_highlight'] }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Hero Title Line 2</label>
+                        <input type="text" name="frontend[hero_title_line2]" class="form-control form-control-sm" value="{{ $site['hero_title_line2'] }}">
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Hero Subtitle</label>
+                        <textarea name="frontend[hero_subtitle]" rows="3" class="form-control form-control-sm">{{ $site['hero_subtitle'] }}</textarea>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Primary CTA Button</label>
+                        <input type="text" name="frontend[hero_cta_primary]" class="form-control form-control-sm" value="{{ $site['hero_cta_primary'] }}">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Secondary CTA Button</label>
+                        <input type="text" name="frontend[hero_cta_secondary]" class="form-control form-control-sm" value="{{ $site['hero_cta_secondary'] }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Pill 1</label>
+                        <input type="text" name="frontend[hero_pill_1]" class="form-control form-control-sm" value="{{ $site['hero_pill_1'] }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Pill 2</label>
+                        <input type="text" name="frontend[hero_pill_2]" class="form-control form-control-sm" value="{{ $site['hero_pill_2'] }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Pill 3</label>
+                        <input type="text" name="frontend[hero_pill_3]" class="form-control form-control-sm" value="{{ $site['hero_pill_3'] }}">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-lg-6">
+            <div class="glass-card p-4 mb-4">
+                <h6 class="fw-bold mb-3"><i class="bi bi-qr-code text-success me-2"></i>Counter Standee Demo Preview</h6>
+                <div class="row g-3">
+                    <div class="col-md-5">
+                        <label class="form-label small fw-semibold">Demo Shop Name</label>
+                        <input type="text" name="frontend[demo_shop_name]" class="form-control form-control-sm" value="{{ $site['demo_shop_name'] }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Demo File Name</label>
+                        <input type="text" name="frontend[demo_file_name]" class="form-control form-control-sm" value="{{ $site['demo_file_name'] }}">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold">Amount (₹)</label>
+                        <input type="text" name="frontend[demo_amount]" class="form-control form-control-sm" value="{{ $site['demo_amount'] }}">
+                    </div>
+                </div>
+            </div>
+
+            <div class="glass-card p-4 mb-4">
+                <h6 class="fw-bold mb-3"><i class="bi bi-info-circle text-info me-2"></i>About Page Content</h6>
+                <div class="row g-3">
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">About Headline</label>
+                        <input type="text" name="frontend[about_headline]" class="form-control form-control-sm" value="{{ $site['about_headline'] }}">
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">About Subheadline</label>
+                        <textarea name="frontend[about_subheadline]" rows="2" class="form-control form-control-sm">{{ $site['about_subheadline'] }}</textarea>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Supported Hardware Note</label>
+                        <textarea name="frontend[about_hardware_note]" rows="2" class="form-control form-control-sm">{{ $site['about_hardware_note'] }}</textarea>
+                    </div>
+                </div>
+            </div>
+
+            <div class="glass-card p-4">
+                <h6 class="fw-bold mb-3"><i class="bi bi-headset text-danger me-2"></i>Contact &amp; Support Details</h6>
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Helpline / WhatsApp</label>
+                        <input type="text" name="frontend[contact_phone]" class="form-control form-control-sm" value="{{ $site['contact_phone'] }}">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Support Email</label>
+                        <input type="email" name="frontend[contact_email]" class="form-control form-control-sm" value="{{ $site['contact_email'] }}">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Support Hours</label>
+                        <input type="text" name="frontend[contact_hours]" class="form-control form-control-sm" value="{{ $site['contact_hours'] }}">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Office Address / City</label>
+                        <input type="text" name="frontend[contact_address]" class="form-control form-control-sm" value="{{ $site['contact_address'] }}">
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Support Footer Note</label>
+                        <input type="text" name="frontend[contact_support_note]" class="form-control form-control-sm" value="{{ $site['contact_support_note'] }}">
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="mt-4 d-flex justify-content-end">
+        <button type="submit" class="btn btn-pk-primary px-4 py-2">
+            <i class="bi bi-save me-1"></i>Save Website Content
+        </button>
+    </div>
+</form>
+@endsection

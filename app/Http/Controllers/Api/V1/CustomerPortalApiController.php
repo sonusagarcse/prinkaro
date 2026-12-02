@@ -1,0 +1,184 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Models\Customer;
+use App\Models\Document;
+use App\Models\Shop;
+use App\Services\DocumentService;
+use App\Services\PricingService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+class CustomerPortalApiController extends Controller
+{
+    public function __construct(
+        private readonly DocumentService $documentService,
+        private readonly PricingService $pricingService
+    ) {
+    }
+
+    public function shop(string $slug): JsonResponse
+    {
+        $shop = Shop::with('settings')->where('slug', $slug)->firstOrFail();
+
+        if ($shop->status !== Shop::STATUS_ACTIVE || !$shop->qr_enabled) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Shop portal is unavailable.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'id' => $shop->id,
+                'name' => $shop->name,
+                'slug' => $shop->slug,
+                'city' => $shop->city,
+                'state' => $shop->state,
+                'max_file_size_mb' => $shop->settings?->max_file_size_mb ?? 25,
+                'currency' => $shop->settings?->currency ?? 'INR',
+            ],
+        ]);
+    }
+
+    public function pricing(string $slug): JsonResponse
+    {
+        $shop = Shop::where('slug', $slug)->where('status', Shop::STATUS_ACTIVE)->firstOrFail();
+        $this->pricingService->ensureDefaultRules($shop);
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'rules' => $shop->pricingRules()->where('is_active', true)->get(),
+                'services' => $shop->services()->where('is_active', true)->get(),
+            ],
+        ]);
+    }
+
+    public function printers(string $slug): JsonResponse
+    {
+        $shop = Shop::where('slug', $slug)->where('status', Shop::STATUS_ACTIVE)->firstOrFail();
+        $printers = $shop->printers()->with('capabilities')->where('is_enabled', true)->get();
+
+        return response()->json([
+            'success' => true,
+            'data' => $printers,
+        ]);
+    }
+
+    public function uploadDocument(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'shop_slug' => ['required', 'string', 'exists:shops,slug'],
+            'file' => ['required', 'file'],
+            'customer_name' => ['nullable', 'string', 'max:120'],
+            'customer_mobile' => ['nullable', 'string', 'max:20'],
+        ]);
+
+        $shop = Shop::with('settings')->where('slug', $validated['shop_slug'])->firstOrFail();
+        if ($shop->status !== Shop::STATUS_ACTIVE || !$shop->qr_enabled) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Shop is not accepting uploads.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
+        $customer = null;
+        if (!empty($validated['customer_mobile']) || !empty($validated['customer_name'])) {
+            $customer = Customer::firstOrCreate(
+                ['shop_id' => $shop->id, 'mobile' => $validated['customer_mobile'] ?? null],
+                ['name' => $validated['customer_name'] ?? 'Guest Customer', 'user_id' => $request->user()?->id]
+            );
+        }
+
+        $document = $this->documentService->upload($shop, $request->file('file'), $customer);
+
+        $previewUrl = URL::temporarySignedRoute(
+            'api.v1.documents.preview',
+            now()->addMinutes(30),
+            ['document' => $document->id]
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Document uploaded successfully.',
+            'data' => [
+                'id' => $document->id,
+                'original_name' => $document->original_name,
+                'mime_type' => $document->mime_type,
+                'file_size_bytes' => $document->file_size_bytes,
+                'page_count' => $document->page_count,
+                'preview_url' => $previewUrl,
+            ],
+        ], Response::HTTP_CREATED);
+    }
+
+    public function showDocument(Request $request, Document $document): JsonResponse
+    {
+        if (!$request->hasValidSignature() && !$request->user()?->belongsToShop($document->shop)) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized document access.'], Response::HTTP_FORBIDDEN);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'id' => $document->id,
+                'shop_id' => $document->shop_id,
+                'original_name' => $document->original_name,
+                'mime_type' => $document->mime_type,
+                'page_count' => $document->page_count,
+                'status' => $document->status,
+            ],
+        ]);
+    }
+
+    public function previewDocument(Request $request, Document $document): StreamedResponse|JsonResponse
+    {
+        if (!$request->hasValidSignature()) {
+            return response()->json(['success' => false, 'message' => 'Invalid or expired preview link.'], Response::HTTP_FORBIDDEN);
+        }
+
+        if (!Storage::disk('local')->exists($document->stored_path)) {
+            return response()->json(['success' => false, 'message' => 'Document file not found.'], Response::HTTP_NOT_FOUND);
+        }
+
+        return Storage::disk('local')->response($document->stored_path, $document->original_name, [
+            'Content-Type' => $document->mime_type,
+        ]);
+    }
+
+    public function calculateOrder(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'shop_slug' => ['required', 'string', 'exists:shops,slug'],
+            'document_id' => ['required', 'integer', 'exists:documents,id'],
+            'printer_id' => ['nullable', 'integer'],
+            'paper_size' => ['required', 'in:A4,A3,Legal,Letter,Custom'],
+            'print_mode' => ['required', 'in:bw,grayscale,color'],
+            'print_side' => ['required', 'in:single,double'],
+            'page_range' => ['nullable', 'string', 'max:120'],
+            'copies' => ['required', 'integer', 'min:1', 'max:200'],
+            'service_id' => ['nullable', 'integer'],
+            'coupon_code' => ['nullable', 'string', 'max:50'],
+        ]);
+
+        $shop = Shop::with('settings')->where('slug', $validated['shop_slug'])->firstOrFail();
+        $document = Document::where('id', $validated['document_id'])
+            ->where('shop_id', $shop->id)
+            ->firstOrFail();
+
+        $calculation = $this->pricingService->calculate($shop, $document, $validated);
+
+        return response()->json([
+            'success' => true,
+            'data' => $calculation,
+        ]);
+    }
+}

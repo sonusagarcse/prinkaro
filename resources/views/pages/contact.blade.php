@@ -1,0 +1,75 @@
+@extends('layouts.public')
+
+@section('title', 'Contact PrintKaro – Shopkeeper Support & Setup Help')
+
+@section('content')
+<section class="py-5">
+    <div class="container" style="max-width: 960px;">
+        <div class="mb-4">
+            <span class="badge bg-white text-dark border px-3 py-2 rounded-pill mb-3">Shopkeeper Support</span>
+            <h1 class="fw-extrabold mb-2" style="font-weight: 800; color: var(--stone-950);">Contact PrintKaro Support</h1>
+            <p class="text-muted">Need help installing the Windows Print Agent, setting up Razorpay, or configuring multiple printers? Reach out anytime.</p>
+        </div>
+
+        <div class="row g-4">
+            <div class="col-lg-5">
+                <div class="dark-panel p-4 h-100 d-flex flex-column justify-content-between">
+                    <div>
+                        <h5 class="fw-bold mb-3">Direct Support Channels</h5>
+                        <div class="d-grid gap-3 small">
+                            <div>
+                                <div class="text-white-50">Helpline / WhatsApp</div>
+                                <div class="fw-bold fs-6">{{ $site['contact_phone'] }}</div>
+                            </div>
+                            <div>
+                                <div class="text-white-50">Support Email</div>
+                                <div class="fw-bold fs-6">{{ $site['contact_email'] }}</div>
+                            </div>
+                            <div>
+                                <div class="text-white-50">Support Hours</div>
+                                <div class="fw-semibold">{{ $site['contact_hours'] }}</div>
+                            </div>
+                            <div>
+                                <div class="text-white-50">Location</div>
+                                <div class="fw-semibold">{{ $site['contact_address'] }}</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="mt-4 pt-3 border-top border-secondary small text-white-50">
+                        {{ $site['contact_support_note'] }}
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-7">
+                <form method="POST" action="{{ route('contact.submit') }}" class="stone-card p-4">
+                    @csrf
+                    <h5 class="fw-bold mb-3">Send an Inquiry</h5>
+                    @if($errors->any())
+                        <div class="alert alert-danger small">{{ $errors->first() }}</div>
+                    @endif
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Your Name</label>
+                            <input type="text" name="name" class="form-control" value="{{ old('name') }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Mobile / WhatsApp</label>
+                            <input type="text" name="phone" class="form-control" value="{{ old('phone') }}" required>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Email Address</label>
+                            <input type="email" name="email" class="form-control" value="{{ old('email') }}" required>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Message / Shop Query</label>
+                            <textarea name="message" rows="4" class="form-control" placeholder="Tell us about your shop and printer setup..." required>{{ old('message') }}</textarea>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-rose mt-4 px-4 py-2">Submit Inquiry</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</section>
+@endsection

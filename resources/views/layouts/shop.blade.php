@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>@yield('title', 'Shop Admin – PrintKaro')</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        :root {
+            --md-primary: #3f51b5;
+            --md-primary-dark: #303f9f;
+            --md-accent: #00bfa5;
+            --md-surface: #ffffff;
+            --md-bg: #f4f6fb;
+            --md-sidebar: #111827;
+            --md-sidebar-hover: #1f2937;
+            --md-text: #1e293b;
+        }
+        * { box-sizing: border-box; }
+        body {
+            background-color: var(--md-bg);
+            color: var(--md-text);
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            margin: 0;
+        }
+        .shop-shell {
+            display: flex;
+            min-height: 100vh;
+        }
+        .shop-sidebar {
+            width: 260px;
+            background: var(--md-sidebar);
+            color: #e5e7eb;
+            flex-shrink: 0;
+            display: flex;
+            flex-direction: column;
+            position: fixed;
+            top: 0;
+            bottom: 0;
+            left: 0;
+            z-index: 1040;
+            transition: transform 0.25s ease;
+            box-shadow: 4px 0 24px rgba(15, 23, 42, 0.14);
+        }
+        .sidebar-brand {
+            height: 64px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 0 20px;
+            font-size: 1.2rem;
+            font-weight: 700;
+            color: #fff;
+            border-bottom: 1px solid rgba(255,255,255,0.08);
+            text-decoration: none;
+        }
+        .sidebar-brand .brand-icon {
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            background: linear-gradient(135deg, var(--md-primary), #6366f1);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .sidebar-scroll {
+            flex: 1;
+            overflow-y: auto;
+            padding: 14px 12px 24px;
+        }
+        .sidebar-section {
+            font-size: 0.7rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: #9ca3af;
+            padding: 12px 12px 6px;
+            font-weight: 600;
+        }
+        .sidebar-link {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 10px 14px;
+            border-radius: 10px;
+            color: #d1d5db;
+            text-decoration: none;
+            font-size: 0.9rem;
+            font-weight: 500;
+            margin-bottom: 3px;
+            transition: all 0.18s ease;
+        }
+        .sidebar-link i { font-size: 1.05rem; width: 20px; text-align: center; }
+        .sidebar-link:hover {
+            background: var(--md-sidebar-hover);
+            color: #fff;
+        }
+        .sidebar-link.active {
+            background: linear-gradient(135deg, var(--md-primary), #5c6bc0);
+            color: #fff;
+            box-shadow: 0 4px 12px rgba(63, 81, 181, 0.35);
+        }
+        .shop-main {
+            flex: 1;
+            margin-left: 260px;
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+        }
+        .shop-topbar {
+            height: 64px;
+            background: var(--md-surface);
+            border-bottom: 1px solid #e5e7eb;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 24px;
+            position: sticky;
+            top: 0;
+            z-index: 1020;
+            box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+        }
+        .shop-content {
+            padding: 24px;
+            flex: 1;
+        }
+        .md-card {
+            background: var(--md-surface);
+            border: 0;
+            border-radius: 16px;
+            box-shadow: 0 2px 12px rgba(15, 23, 42, 0.06);
+            transition: transform 0.18s ease, box-shadow 0.18s ease;
+        }
+        .md-kpi-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 24px rgba(15, 23, 42, 0.10);
+        }
+        .md-icon-circle {
+            width: 48px;
+            height: 48px;
+            border-radius: 12px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.35rem;
+        }
+        .btn-pk-primary {
+            background-color: var(--md-primary);
+            border-color: var(--md-primary);
+            color: #fff;
+        }
+        .btn-pk-primary:hover {
+            background-color: var(--md-primary-dark);
+            border-color: var(--md-primary-dark);
+            color: #fff;
+        }
+        .btn-pk-accent {
+            background-color: var(--md-accent);
+            border-color: var(--md-accent);
+            color: #fff;
+        }
+        .card-pk {
+            background: var(--md-surface);
+            border: 0;
+            border-radius: 16px;
+            box-shadow: 0 2px 12px rgba(15, 23, 42, 0.06);
+        }
+        @media (max-width: 991.98px) {
+            .shop-sidebar { transform: translateX(-100%); }
+            .shop-sidebar.open { transform: translateX(0); }
+            .shop-main { margin-left: 0; }
+        }
+    </style>
+    @stack('styles')
+</head>
+<body>
+<div class="shop-shell">
+    <aside class="shop-sidebar" id="shopSidebar">
+        <a href="{{ route('shop.dashboard') }}" class="sidebar-brand">
+            <span class="brand-icon"><i class="bi bi-printer-fill"></i></span>
+            <span>PrintKaro</span>
+        </a>
+        <div class="sidebar-scroll">
+            <div class="sidebar-section">Overview</div>
+            <a href="{{ route('shop.dashboard') }}" class="sidebar-link {{ request()->routeIs('shop.dashboard') ? 'active' : '' }}">
+                <i class="bi bi-grid-1x2-fill"></i><span>Dashboard</span>
+            </a>
+
+            <div class="sidebar-section">Print Operations</div>
+            <a href="{{ route('shop.queue.index') }}" class="sidebar-link {{ request()->routeIs('shop.queue.*') ? 'active' : '' }}">
+                <i class="bi bi-list-check"></i><span>Live Print Queue</span>
+            </a>
+            <a href="{{ route('shop.orders.index') }}" class="sidebar-link {{ request()->routeIs('shop.orders.*') ? 'active' : '' }}">
+                <i class="bi bi-receipt"></i><span>Orders</span>
+            </a>
+            <a href="{{ route('shop.manual-print.create') }}" class="sidebar-link {{ request()->routeIs('shop.manual-print.*') ? 'active' : '' }}">
+                <i class="bi bi-file-earmark-plus"></i><span>Manual Print</span>
+            </a>
+            <a href="{{ route('shop.printers.index') }}" class="sidebar-link {{ request()->routeIs('shop.printers.*') ? 'active' : '' }}">
+                <i class="bi bi-printer"></i><span>Printers &amp; Agents</span>
+            </a>
+            <a href="{{ route('shop.routing.index') }}" class="sidebar-link {{ request()->routeIs('shop.routing.*') ? 'active' : '' }}">
+                <i class="bi bi-diagram-3"></i><span>Smart Routing</span>
+            </a>
+            <a href="{{ route('shop.duplex.index') }}" class="sidebar-link {{ request()->routeIs('shop.duplex.*') ? 'active' : '' }}">
+                <i class="bi bi-book-half"></i><span>Smart Duplex</span>
+            </a>
+
+            <div class="sidebar-section">Portal &amp; Billing</div>
+            <a href="{{ route('shop.qr.index') }}" class="sidebar-link {{ request()->routeIs('shop.qr.*') ? 'active' : '' }}">
+                <i class="bi bi-qr-code"></i><span>Shop QR Code</span>
+            </a>
+            <a href="{{ route('shop.pricing.index') }}" class="sidebar-link {{ request()->routeIs('shop.pricing.*') ? 'active' : '' }}">
+                <i class="bi bi-currency-rupee"></i><span>Pricing &amp; Coupons</span>
+            </a>
+            <a href="{{ route('shop.payments.index') }}" class="sidebar-link {{ request()->routeIs('shop.payments.*') ? 'active' : '' }}">
+                <i class="bi bi-credit-card"></i><span>Payments &amp; Refunds</span>
+            </a>
+            <a href="{{ route('shop.settlements.index') }}" class="sidebar-link {{ request()->routeIs('shop.settlements.*') ? 'active' : '' }}">
+                <i class="bi bi-bank"></i><span>Settlements &amp; Payouts</span>
+            </a>
+            <a href="{{ route('shop.merchant.onboarding') }}" class="sidebar-link {{ request()->routeIs('shop.merchant.*') ? 'active' : '' }}">
+                <i class="bi bi-person-vcard"></i><span>Merchant KYC</span>
+            </a>
+            <a href="{{ route('shop.customers.index') }}" class="sidebar-link {{ request()->routeIs('shop.customers.*') ? 'active' : '' }}">
+                <i class="bi bi-people"></i><span>Customers</span>
+            </a>
+            <a href="{{ route('shop.reports.index') }}" class="sidebar-link {{ request()->routeIs('shop.reports.*') ? 'active' : '' }}">
+                <i class="bi bi-bar-chart-line"></i><span>Reports &amp; CSV</span>
+            </a>
+
+            <div class="sidebar-section">Administration</div>
+            @if(isset($shop) && auth()->user()->can('manageStaff', $shop))
+                <a href="{{ route('shop.staff.index') }}" class="sidebar-link {{ request()->routeIs('shop.staff.*') ? 'active' : '' }}">
+                    <i class="bi bi-person-badge"></i><span>Staff</span>
+                </a>
+            @endif
+            <a href="{{ route('shop.license.index') }}" class="sidebar-link {{ request()->routeIs('shop.license.*') ? 'active' : '' }}">
+                <i class="bi bi-key"></i><span>License &amp; Devices</span>
+            </a>
+            @if(isset($shop) && auth()->user()->can('update', $shop))
+                <a href="{{ route('shop.profile.edit') }}" class="sidebar-link {{ request()->routeIs('shop.profile.*') ? 'active' : '' }}">
+                    <i class="bi bi-gear"></i><span>Shop Settings</span>
+                </a>
+            @endif
+
+            <div class="mt-3 px-2">
+                <a href="{{ route('agent.download') }}" class="btn btn-pk-accent btn-sm w-100 fw-semibold d-flex align-items-center justify-content-center gap-2 py-2">
+                    <i class="bi bi-windows"></i><span>Download Agent (.exe)</span>
+                </a>
+            </div>
+        </div>
+    </aside>
+
+    <div class="shop-main">
+        <header class="shop-topbar">
+            <div class="d-flex align-items-center gap-3">
+                <button class="btn btn-light btn-sm d-lg-none" type="button" onclick="document.getElementById('shopSidebar').classList.toggle('open')">
+                    <i class="bi bi-list fs-5"></i>
+                </button>
+                <div>
+                    <div class="fw-bold">{{ $shop->name ?? 'Shop Admin' }}</div>
+                    <div class="small text-muted d-none d-sm-block">{{ auth()->user()->role?->name }}</div>
+                </div>
+            </div>
+
+            <div class="d-flex align-items-center gap-2">
+                @if(isset($shop))
+                    <a href="{{ $shop->portalUrl() }}" target="_blank" class="btn btn-outline-success btn-sm d-none d-md-inline-flex align-items-center gap-1">
+                        <i class="bi bi-box-arrow-up-right"></i><span>QR Portal</span>
+                    </a>
+                @endif
+                <span class="badge bg-light text-dark border py-2 px-3 d-none sm-inline">{{ auth()->user()->name }}</span>
+                <form method="POST" action="{{ route('logout') }}" class="d-inline">
+                    @csrf
+                    <button type="submit" class="btn btn-outline-danger btn-sm">
+                        <i class="bi bi-box-arrow-right"></i>
+                    </button>
+                </form>
+            </div>
+        </header>
+
+        <main class="shop-content">
+            @if(session('success'))
+                <div class="alert alert-success alert-dismissible fade show shadow-sm border-0" role="alert">
+                    <i class="bi bi-check-circle-fill me-2"></i>{{ session('success') }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>
+            @endif
+            @if($errors->any())
+                <div class="alert alert-danger alert-dismissible fade show shadow-sm border-0" role="alert">
+                    {{ $errors->first() }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>
+            @endif
+
+            @yield('content')
+        </main>
+    </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+@stack('scripts')
+</body>
+</html>

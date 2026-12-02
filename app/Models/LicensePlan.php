@@ -1,0 +1,69 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class LicensePlan extends Model
+{
+    protected $fillable = [
+        'name',
+        'slug',
+        'description',
+        'price_monthly',
+        'price_quarterly',
+        'price_half_yearly',
+        'price_annual',
+        'max_devices',
+        'max_printers',
+        'max_storage_mb',
+        'max_monthly_orders',
+        'features',
+        'is_active',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'price_monthly' => 'decimal:2',
+            'price_quarterly' => 'decimal:2',
+            'price_half_yearly' => 'decimal:2',
+            'price_annual' => 'decimal:2',
+            'features' => 'array',
+            'is_active' => 'boolean',
+        ];
+    }
+
+    public function subscriptions(): HasMany
+    {
+        return $this->hasMany(Subscription::class, 'plan_id');
+    }
+
+    public function licenses(): HasMany
+    {
+        return $this->hasMany(License::class, 'plan_id');
+    }
+
+    public function priceForCycle(string $cycle): float
+    {
+        return (float) match ($cycle) {
+            'quarterly' => $this->price_quarterly,
+            'half_yearly' => $this->price_half_yearly,
+            'annual' => $this->price_annual,
+            'trial' => 0,
+            default => $this->price_monthly,
+        };
+    }
+
+    public static function daysForCycle(string $cycle): int
+    {
+        return match ($cycle) {
+            'trial' => 14,
+            'quarterly' => 90,
+            'half_yearly' => 180,
+            'annual' => 365,
+            default => 30,
+        };
+    }
+}

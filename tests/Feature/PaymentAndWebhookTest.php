@@ -1,0 +1,172 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Document;
+use App\Models\Order;
+use App\Models\Payment;
+use App\Models\PrintJob;
+use App\Models\Role;
+use App\Models\Shop;
+use App\Models\ShopSetting;
+use App\Models\User;
+use App\Services\PaymentService;
+use Database\Seeders\RoleAndPermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class PaymentAndWebhookTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(RoleAndPermissionSeeder::class);
+
+        Config::set('services.razorpay.key_id', 'rzp_test_printkaro123');
+        Config::set('services.razorpay.key_secret', 'rzp_test_secret_abc');
+        Config::set('services.razorpay.webhook_secret', 'whsec_test_xyz');
+    }
+
+    private function createShopAndDoc(): array
+    {
+        $ownerRole = Role::where('slug', Role::SHOP_OWNER)->first();
+        $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+
+        $shop = Shop::create([
+            'owner_id' => $owner->id,
+            'name' => 'Razorpay Test Cafe',
+            'mobile' => '9876500099',
+            'address' => 'Test St',
+            'city' => 'Gaya',
+            'district' => 'Gaya',
+            'state' => 'Bihar',
+            'pin_code' => '824206',
+            'status' => Shop::STATUS_ACTIVE,
+            'qr_enabled' => true,
+        ]);
+        ShopSetting::create(['shop_id' => $shop->id, 'tax_percentage' => 0]);
+
+        $doc = Document::create([
+            'shop_id' => $shop->id,
+            'original_name' => 'test.pdf',
+            'stored_path' => 'private/shops/1/test.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size_bytes' => 512,
+            'file_hash' => hash('sha256', 'test'),
+            'page_count' => 4,
+            'status' => 'processed',
+        ]);
+
+        return [$owner, $shop, $doc];
+    }
+
+    public function test_order_creation_checkout_verification_and_idempotent_webhook(): void
+    {
+        [$owner, $shop, $doc] = $this->createShopAndDoc();
+
+        Http::fake([
+            'https://api.razorpay.com/v1/orders' => Http::response([
+                'id' => 'order_RzpTest001',
+                'amount' => 800,
+                'currency' => 'INR',
+                'status' => 'created',
+            ], 200),
+        ]);
+
+        // 4 pages * 1 copy * ₹2 = ₹8.00 (800 paise)
+        $orderRes = $this->postJson('/api/v1/orders', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $doc->id,
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 1,
+        ]);
+
+        $orderRes->assertStatus(201)
+            ->assertJsonPath('data.razorpay_order_id', 'order_RzpTest001')
+            ->assertJsonPath('data.amount_paise', 800);
+
+        $orderNumber = $orderRes->json('data.order_number');
+
+        // Verify signature via /api/v1/payments/verify
+        $paymentId = 'pay_RzpTest999';
+        $sig = hash_hmac('sha256', "order_RzpTest001|{$paymentId}", 'rzp_test_secret_abc');
+
+        $this->postJson('/api/v1/payments/verify', [
+            'razorpay_order_id' => 'order_RzpTest001',
+            'razorpay_payment_id' => $paymentId,
+            'razorpay_signature' => $sig,
+        ])->assertStatus(200)
+            ->assertJsonPath('data.payment_status', Payment::STATUS_SUCCESS);
+
+        $this->assertEquals(1, PrintJob::count());
+        $this->assertDatabaseHas('orders', ['order_number' => $orderNumber, 'payment_status' => 'paid']);
+
+        // Now send duplicate Razorpay webhook -> must be idempotent (still only 1 PrintJob)
+        $webhookPayload = json_encode([
+            'event' => 'payment.captured',
+            'payload' => [
+                'payment' => [
+                    'entity' => [
+                        'id' => $paymentId,
+                        'order_id' => 'order_RzpTest001',
+                        'method' => 'upi',
+                    ],
+                ],
+            ],
+        ]);
+        $whSig = hash_hmac('sha256', $webhookPayload, 'whsec_test_xyz');
+
+        $this->withHeaders([
+            'X-Razorpay-Signature' => $whSig,
+            'X-Razorpay-Event-Id' => 'evt_unique_001',
+        ])->postJson('/api/v1/payments/webhook', json_decode($webhookPayload, true))
+            ->assertStatus(200);
+
+        // Send exact same event_id again -> duplicate = true
+        $this->withHeaders([
+            'X-Razorpay-Signature' => $whSig,
+            'X-Razorpay-Event-Id' => 'evt_unique_001',
+        ])->postJson('/api/v1/payments/webhook', json_decode($webhookPayload, true))
+            ->assertStatus(200)
+            ->assertJsonPath('data.duplicate', true);
+
+        $this->assertEquals(1, PrintJob::count());
+    }
+
+    public function test_invalid_webhook_signature_is_rejected_and_refund_cancels_queued_job(): void
+    {
+        [$owner, $shop, $doc] = $this->createShopAndDoc();
+
+        $this->withHeaders([
+            'X-Razorpay-Signature' => 'invalid_sig',
+        ])->postJson('/api/v1/payments/webhook', ['event' => 'payment.captured'])
+            ->assertStatus(422);
+
+        Http::fake([
+            'https://api.razorpay.com/v1/orders' => Http::response(['id' => 'order_RzpRef002'], 200),
+            'https://api.razorpay.com/v1/payments/pay_Ref002/refund' => Http::response(['id' => 'rfnd_002'], 200),
+        ]);
+
+        $service = app(PaymentService::class);
+        $created = $service->createOrderAndRazorpayOrder($shop, $doc, [
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 1,
+        ]);
+
+        $job = $service->markPaymentSuccessful($created['payment'], 'pay_Ref002', 'upi');
+        $this->assertEquals(PrintJob::STATUS_QUEUED, $job->status);
+
+        $refund = $service->refundPayment($created['payment']->fresh(), null, 'Customer requested cancel', $owner);
+        $this->assertEquals('rfnd_002', $refund->gateway_refund_id);
+        $this->assertEquals(PrintJob::STATUS_CANCELLED, $job->fresh()->status);
+        $this->assertEquals(Payment::STATUS_REFUNDED, $created['payment']->fresh()->status);
+    }
+}

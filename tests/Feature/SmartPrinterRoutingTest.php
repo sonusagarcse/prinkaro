@@ -1,0 +1,187 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Document;
+use App\Models\Order;
+use App\Models\PrintAgent;
+use App\Models\Printer;
+use App\Models\PrinterCapability;
+use App\Models\PrinterRoutingRule;
+use App\Models\PrinterRoutingSetting;
+use App\Models\PrintJob;
+use App\Models\Role;
+use App\Models\Shop;
+use App\Models\User;
+use App\Services\SmartPrinterRoutingService;
+use Database\Seeders\RoleAndPermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class SmartPrinterRoutingTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(RoleAndPermissionSeeder::class);
+    }
+
+    private function createShopWithPrinters(): array
+    {
+        $ownerRole = Role::where('slug', Role::SHOP_OWNER)->first();
+        $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+
+        $shop = Shop::create([
+            'owner_id' => $owner->id, 'name' => 'Smart Print Hub', 'mobile' => '9876543299',
+            'address' => 'Main Road', 'city' => 'Gaya', 'district' => 'Gaya', 'state' => 'Bihar', 'pin_code' => '824206',
+        ]);
+        $owner->update(['current_shop_id' => $shop->id]);
+
+        $agent = PrintAgent::create([
+            'shop_id' => $shop->id, 'name' => 'PC-1', 'version' => '1.0.0',
+            'status' => PrintAgent::STATUS_ONLINE, 'last_heartbeat_at' => now(),
+        ]);
+
+        $pA = Printer::create(['shop_id' => $shop->id, 'print_agent_id' => $agent->id, 'name' => 'Canon Color', 'status' => 'online', 'is_enabled' => true]);
+        PrinterCapability::create(['printer_id' => $pA->id, 'supports_color' => true, 'supports_duplex' => true, 'supported_paper_sizes' => ['A4', 'A3']]);
+
+        $pB = Printer::create(['shop_id' => $shop->id, 'print_agent_id' => $agent->id, 'name' => 'Epson Color', 'status' => 'online', 'is_enabled' => true]);
+        PrinterCapability::create(['printer_id' => $pB->id, 'supports_color' => true, 'supports_duplex' => false, 'supported_paper_sizes' => ['A4']]);
+
+        $pC = Printer::create(['shop_id' => $shop->id, 'print_agent_id' => $agent->id, 'name' => 'HP BW Laser', 'status' => 'online', 'is_enabled' => true]);
+        PrinterCapability::create(['printer_id' => $pC->id, 'supports_color' => false, 'supports_duplex' => true, 'supported_paper_sizes' => ['A4']]);
+
+        $doc = Document::create([
+            'shop_id' => $shop->id, 'original_name' => 'doc.pdf', 'stored_path' => 'private/doc.pdf',
+            'mime_type' => 'application/pdf', 'file_size_bytes' => 100, 'file_hash' => hash('sha256', 'doc'), 'page_count' => 10,
+        ]);
+
+        return [$owner, $shop, $agent, $pA, $pB, $pC, $doc];
+    }
+
+    private function makeJob(Shop $shop, Document $doc, array $config, ?int $printerId = null, string $uid = null): PrintJob
+    {
+        $order = Order::create([
+            'order_number' => 'PKO-' . uniqid(), 'shop_id' => $shop->id,
+            'total_amount' => 20, 'status' => 'paid', 'payment_status' => 'paid',
+        ]);
+
+        return PrintJob::create([
+            'job_uid' => $uid ?? 'PJ-' . uniqid(),
+            'shop_id' => $shop->id,
+            'order_id' => $order->id,
+            'document_id' => $doc->id,
+            'printer_id' => $printerId,
+            'status' => PrintJob::STATUS_QUEUED,
+            'pages_count' => 10,
+            'copies' => 1,
+            'configuration' => $config,
+        ]);
+    }
+
+    public function test_load_balancing_selects_lowest_workload_and_excludes_incompatible_printers(): void
+    {
+        [$owner, $shop, $agent, $pA, $pB, $pC, $doc] = $this->createShopWithPrinters();
+        $service = app(SmartPrinterRoutingService::class);
+        $settings = $service->getOrCreateSettings($shop);
+        $settings->update(['routing_mode' => PrinterRoutingSetting::MODE_LOAD_BALANCE]);
+
+        // Put 3 queued jobs on Printer A (Canon Color), 0 on Printer B (Epson Color)
+        $this->makeJob($shop, $doc, ['print_mode' => 'color', 'paper_size' => 'A4', 'print_side' => 'single'], $pA->id);
+        $this->makeJob($shop, $doc, ['print_mode' => 'color', 'paper_size' => 'A4', 'print_side' => 'single'], $pA->id);
+        $this->makeJob($shop, $doc, ['print_mode' => 'color', 'paper_size' => 'A4', 'print_side' => 'single'], $pA->id);
+
+        // New Color job -> must pick Epson Color (pB), never HP BW Laser (pC) and not overloaded Canon (pA)
+        $newJob = $this->makeJob($shop, $doc, ['print_mode' => 'color', 'paper_size' => 'A4', 'print_side' => 'single']);
+        $selected = $service->routeJob($newJob);
+
+        $this->assertNotNull($selected);
+        $this->assertEquals($pB->id, $selected->id);
+        $this->assertDatabaseHas('printer_routing_history', [
+            'print_job_id' => $newJob->id,
+            'selected_printer_id' => $pB->id,
+            'routing_mode' => 'load_balance',
+        ]);
+    }
+
+    public function test_priority_routing_and_round_robin_distribution(): void
+    {
+        [$owner, $shop, $agent, $pA, $pB, $pC, $doc] = $this->createShopWithPrinters();
+        $service = app(SmartPrinterRoutingService::class);
+        $settings = $service->getOrCreateSettings($shop);
+
+        // Priority mode: pB = priority 1, pA = priority 2
+        $settings->update(['routing_mode' => PrinterRoutingSetting::MODE_PRIORITY]);
+        PrinterRoutingRule::create(['shop_id' => $shop->id, 'service_type' => 'color', 'printer_id' => $pB->id, 'priority' => 1]);
+        PrinterRoutingRule::create(['shop_id' => $shop->id, 'service_type' => 'color', 'printer_id' => $pA->id, 'priority' => 2]);
+
+        $job1 = $this->makeJob($shop, $doc, ['print_mode' => 'color', 'paper_size' => 'A4', 'print_side' => 'single']);
+        $this->assertEquals($pB->id, $service->routeJob($job1)?->id);
+
+        // B&W job prefers dedicated B&W printer (pC) over Color printers
+        $bwJob = $this->makeJob($shop, $doc, ['print_mode' => 'bw', 'paper_size' => 'A4', 'print_side' => 'single']);
+        $this->assertEquals($pC->id, $service->routeJob($bwJob)?->id);
+
+        // Round Robin mode across dedicated B&W printer (pC) or when all printers are B&W-only
+        $pA->capabilities->update(['supports_color' => false]);
+        $pB->capabilities->update(['supports_color' => false]);
+        $settings->update(['routing_mode' => PrinterRoutingSetting::MODE_ROUND_ROBIN]);
+        $r1 = $service->routeJob($this->makeJob($shop, $doc, ['print_mode' => 'bw', 'paper_size' => 'A4', 'print_side' => 'single']));
+        $r2 = $service->routeJob($this->makeJob($shop, $doc, ['print_mode' => 'bw', 'paper_size' => 'A4', 'print_side' => 'single']));
+        $r3 = $service->routeJob($this->makeJob($shop, $doc, ['print_mode' => 'bw', 'paper_size' => 'A4', 'print_side' => 'single']));
+        $r4 = $service->routeJob($this->makeJob($shop, $doc, ['print_mode' => 'bw', 'paper_size' => 'A4', 'print_side' => 'single']));
+
+        $this->assertEquals([$pA->id, $pB->id, $pC->id, $pA->id], [$r1->id, $r2->id, $r3->id, $r4->id]);
+    }
+
+    public function test_automatic_fallback_skips_offline_printer_and_protects_spooler_submitted_jobs(): void
+    {
+        [$owner, $shop, $agent, $pA, $pB, $pC, $doc] = $this->createShopWithPrinters();
+        $service = app(SmartPrinterRoutingService::class);
+        $service->getOrCreateSettings($shop);
+
+        $job = $this->makeJob($shop, $doc, ['print_mode' => 'color', 'paper_size' => 'A4', 'print_side' => 'single'], $pA->id);
+
+        // pA goes offline before spooler -> fallback must assign pB and notify owner
+        $pA->update(['status' => 'offline']);
+        $fallbackPrinter = $service->reassignWithFallback($job, 'Printer A offline');
+
+        $this->assertNotNull($fallbackPrinter);
+        $this->assertEquals($pB->id, $fallbackPrinter->id);
+        $this->assertDatabaseHas('printer_routing_history', ['print_job_id' => $job->id, 'fallback_used' => true]);
+        $this->assertDatabaseHas('notifications', ['shop_id' => $shop->id, 'type' => 'routing.fallback_used']);
+
+        // Once SUBMITTED_TO_SPOOLER, fallback MUST NOT reassign (prevent duplicate physical print)
+        $job->update(['status' => PrintJob::STATUS_SUBMITTED_TO_SPOOLER]);
+        $this->assertNull($service->reassignWithFallback($job->fresh(), 'Late check'));
+    }
+
+    public function test_stale_agent_heartbeat_excludes_printer_and_routing_ui_works(): void
+    {
+        [$owner, $shop, $agent, $pA, $pB, $pC, $doc] = $this->createShopWithPrinters();
+        $service = app(SmartPrinterRoutingService::class);
+        $service->getOrCreateSettings($shop);
+
+        // Stale heartbeat (10 minutes ago) -> no eligible printers
+        $agent->update(['last_heartbeat_at' => now()->subMinutes(10)]);
+        $job = $this->makeJob($shop, $doc, ['print_mode' => 'bw', 'paper_size' => 'A4', 'print_side' => 'single']);
+        $this->assertNull($service->routeJob($job));
+        $this->assertDatabaseHas('notifications', ['shop_id' => $shop->id, 'type' => 'routing.no_compatible_printer']);
+
+        // Routing UI & settings save
+        $this->actingAs($owner)->get(route('shop.routing.index'))->assertStatus(200)->assertSee('Smart Printer Routing');
+        $this->actingAs($owner)->put(route('shop.routing.settings'), [
+            'routing_mode' => 'hybrid',
+            'max_queue_length' => 15,
+            'max_waiting_time' => 900,
+            'busy_printer_handling' => 'fallback',
+            'offline_printer_handling' => 'fallback',
+            'load_balancing_enabled' => 1,
+            'fallback_enabled' => 1,
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('printer_routing_settings', ['shop_id' => $shop->id, 'max_queue_length' => 15]);
+    }
+}

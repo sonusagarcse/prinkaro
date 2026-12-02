@@ -1,0 +1,126 @@
+<?php
+
+namespace App\Http\Controllers\Shop;
+
+use App\Http\Controllers\Controller;
+use App\Models\License;
+use App\Models\Printer;
+use App\Models\PrinterCapability;
+use App\Models\Shop;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\View\View;
+
+class PrinterManagementController extends Controller
+{
+    public function index(Request $request): View
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('view', $shop);
+
+        $printers = $shop->printers()->with('capabilities')->orderByDesc('is_enabled')->orderBy('name')->get();
+        $agents = $shop->printAgents()->latest('last_heartbeat_at')->get();
+        $license = License::where('shop_id', $shop->id)->latest()->first();
+
+        return view('shop.printers.index', compact('shop', 'printers', 'agents', 'license'));
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('update', $shop);
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:180'],
+            'driver_name' => ['nullable', 'string', 'max:180'],
+            'port_name' => ['nullable', 'string', 'max:100'],
+            'supports_color' => ['nullable', 'boolean'],
+            'supports_duplex' => ['nullable', 'boolean'],
+            'supported_paper_sizes' => ['nullable', 'array'],
+        ]);
+
+        $isFirst = !$shop->printers()->exists();
+
+        $printer = Printer::create([
+            'shop_id' => $shop->id,
+            'name' => $validated['name'],
+            'driver_name' => $validated['driver_name'] ?? null,
+            'port_name' => $validated['port_name'] ?? null,
+            'is_default' => $isFirst,
+            'status' => Printer::STATUS_UNKNOWN,
+            'is_enabled' => true,
+        ]);
+
+        PrinterCapability::create([
+            'printer_id' => $printer->id,
+            'supports_color' => $request->boolean('supports_color'),
+            'supports_duplex' => $request->boolean('supports_duplex'),
+            'supported_paper_sizes' => $validated['supported_paper_sizes'] ?? ['A4'],
+        ]);
+
+        return back()->with('success', "Printer '{$printer->name}' added.");
+    }
+
+    public function updateCapabilities(Request $request, Printer $printer): RedirectResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('update', $shop);
+
+        if ((int) $printer->shop_id !== (int) $shop->id) {
+            abort(403, 'Cross-tenant printer action forbidden.');
+        }
+
+        $validated = $request->validate([
+            'mode_assignment' => ['required', 'in:bw_only,color_and_bw'],
+            'supports_duplex' => ['nullable', 'boolean'],
+        ]);
+
+        $supportsColor = $validated['mode_assignment'] === 'color_and_bw';
+
+        $printer->capabilities()->updateOrCreate(
+            ['printer_id' => $printer->id],
+            [
+                'supports_color' => $supportsColor,
+                'supports_duplex' => $request->boolean('supports_duplex'),
+            ]
+        );
+
+        return back()->with('success', "Print modes updated for '{$printer->name}'.");
+    }
+
+    public function toggle(Request $request, Printer $printer): RedirectResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('update', $shop);
+
+        if ((int) $printer->shop_id !== (int) $shop->id) {
+            abort(403, 'Cross-tenant printer action forbidden.');
+        }
+
+        $printer->update(['is_enabled' => !$printer->is_enabled]);
+        $state = $printer->is_enabled ? 'visible & active' : 'hidden';
+
+        return back()->with('success', "Printer '{$printer->name}' is now {$state}.");
+    }
+
+    public function setDefault(Request $request, Printer $printer): RedirectResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('update', $shop);
+
+        if ((int) $printer->shop_id !== (int) $shop->id) {
+            abort(403, 'Cross-tenant printer action forbidden.');
+        }
+
+        $shop->printers()->update(['is_default' => false]);
+        $printer->update(['is_default' => true]);
+
+        return back()->with('success', "Default printer set to '{$printer->name}'.");
+    }
+}

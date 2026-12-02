@@ -1,0 +1,145 @@
+<?php
+
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
+use App\Models\Customer;
+use App\Models\License;
+use App\Models\LicensePlan;
+use App\Models\Order;
+use App\Models\Payment;
+use App\Models\PrintAgent;
+use App\Models\PrintJob;
+use App\Models\Shop;
+use App\Models\Subscription;
+use App\Models\SystemSetting;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\View\View;
+
+class AdminDashboardController extends Controller
+{
+    public function index(): View
+    {
+        $stats = [
+            'total_shops' => Shop::count(),
+            'active_shops' => Shop::where('status', Shop::STATUS_ACTIVE)->count(),
+            'suspended_shops' => Shop::where('status', Shop::STATUS_SUSPENDED)->count(),
+            'expired_licenses' => License::where('status', License::STATUS_EXPIRED)->count(),
+            'active_subscriptions' => Subscription::where('status', Subscription::STATUS_ACTIVE)->count(),
+            'total_customers' => Customer::count(),
+            'total_orders' => Order::count(),
+            'total_print_jobs' => PrintJob::count(),
+            'platform_revenue' => Payment::where('status', Payment::STATUS_SUCCESS)->sum('amount'),
+            'failed_payments' => Payment::where('status', Payment::STATUS_FAILED)->count(),
+            'online_agents' => PrintAgent::where('status', PrintAgent::STATUS_ONLINE)->count(),
+            'offline_agents' => PrintAgent::where('status', PrintAgent::STATUS_OFFLINE)->count(),
+        ];
+
+        $recentShops = Shop::with('owner')->latest()->limit(5)->get();
+        $recentLogs = AuditLog::with('actor')->latest('id')->limit(6)->get();
+
+        return view('admin.dashboard', compact('stats', 'recentShops', 'recentLogs'));
+    }
+
+    public function shops(): View
+    {
+        $shops = Shop::with('owner')->withCount(['orders', 'printers'])->latest()->paginate(20);
+        return view('admin.shops.index', compact('shops'));
+    }
+
+    public function showShop(Shop $shop): View
+    {
+        $shop->load([
+            'owner',
+            'settings',
+            'licenses.plan',
+            'licenses.devices',
+            'printers.capabilities',
+            'printAgents',
+            'staff.user',
+            'merchantAccount',
+        ])->loadCount(['orders', 'printJobs', 'customers']);
+
+        return view('admin.shops.show', compact('shop'));
+    }
+
+    public function resetShopOwnerPassword(Request $request, Shop $shop): RedirectResponse
+    {
+        $validated = $request->validate([
+            'new_password' => ['required', 'string', 'min:8', 'max:100'],
+        ]);
+
+        if (!$shop->owner) {
+            return back()->with('error', 'No owner account linked to this shop.');
+        }
+
+        $shop->owner->update([
+            'password' => Hash::make($validated['new_password']),
+        ]);
+
+        AuditLog::record('admin.shop.owner_password_reset', $request->user(), $shop->owner, null, [
+            'shop_id' => $shop->id,
+        ], $request);
+
+        return back()->with('success', "Password updated for shop owner {$shop->owner->email}.");
+    }
+
+    public function toggleShopStatus(Request $request, Shop $shop): RedirectResponse
+    {
+        $newStatus = $shop->status === Shop::STATUS_SUSPENDED ? Shop::STATUS_ACTIVE : Shop::STATUS_SUSPENDED;
+        $old = $shop->status;
+        $shop->update(['status' => $newStatus]);
+
+        AuditLog::record('admin.shop.status_changed', $request->user(), $shop, ['status' => $old], ['status' => $newStatus], $request);
+
+        return back()->with('success', "Shop '{$shop->name}' is now {$newStatus}.");
+    }
+
+    public function plans(): View
+    {
+        $plans = LicensePlan::orderBy('price_monthly')->get();
+        return view('admin.plans.index', compact('plans'));
+    }
+
+    public function updatePlan(Request $request, LicensePlan $plan): RedirectResponse
+    {
+        $validated = $request->validate([
+            'price_monthly' => ['required', 'numeric', 'min:0'],
+            'max_devices' => ['required', 'integer', 'min:1'],
+            'max_printers' => ['required', 'integer', 'min:1'],
+            'max_storage_mb' => ['required', 'integer', 'min:100'],
+            'max_monthly_orders' => ['required', 'integer', 'min:10'],
+        ]);
+
+        $plan->update($validated);
+        AuditLog::record('admin.plan.updated', $request->user(), $plan, null, $validated, $request);
+
+        return back()->with('success', "Plan '{$plan->name}' updated.");
+    }
+
+    public function auditLogs(): View
+    {
+        $logs = AuditLog::with('actor')->latest('id')->paginate(30);
+        return view('admin.audit-logs.index', compact('logs'));
+    }
+
+    public function settings(): View
+    {
+        $settings = SystemSetting::orderBy('group')->orderBy('key')->get();
+        return view('admin.settings', compact('settings'));
+    }
+
+    public function updateSettings(Request $request): RedirectResponse
+    {
+        $data = $request->input('settings', []);
+        foreach ($data as $key => $value) {
+            SystemSetting::setValue((string) $key, $value);
+        }
+        AuditLog::record('admin.settings.updated', $request->user(), null, null, ['keys' => array_keys($data)], $request);
+
+        return back()->with('success', 'Platform settings updated.');
+    }
+}

@@ -1,0 +1,95 @@
+@extends('layouts.shop')
+
+@section('title', 'Shop License & Devices – ' . $shop->name)
+
+@section('content')
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h3 class="fw-bold mb-0">License &amp; Registered Devices</h3>
+            <p class="text-muted small mb-0">{{ $shop->name }}</p>
+        </div>
+        <div class="d-flex gap-2">
+            <a href="{{ route('shop.license.transfer.index') }}" class="btn btn-outline-primary btn-sm">
+                <i class="bi bi-arrow-left-right me-1"></i> Transfer License
+            </a>
+            <a href="{{ route('agent.download') }}" class="btn btn-pk-primary btn-sm">
+                <i class="bi bi-download me-1"></i> Download Windows Print Agent (.exe)
+            </a>
+            <a href="{{ route('shop.dashboard') }}" class="btn btn-outline-secondary btn-sm">Back to Dashboard</a>
+        </div>
+    </div>
+
+    @if($license)
+        <div class="row g-3 mb-4">
+            <div class="col-md-3">
+                <div class="card card-pk p-3">
+                    <div class="text-muted small">License Code</div>
+                    <div class="fw-bold">{{ $license->license_code }}</div>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="card card-pk p-3">
+                    <div class="text-muted small">Plan</div>
+                    <div class="fw-bold">{{ $license->plan?->name }}</div>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="card card-pk p-3">
+                    <div class="text-muted small">Status</div>
+                    <div><span class="badge bg-success">{{ $license->status }}</span></div>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="card card-pk p-3">
+                    <div class="text-muted small">Valid Until</div>
+                    <div class="fw-bold">{{ $license->expires_at?->format('d M Y') }}</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card card-pk p-4">
+            <h5 class="fw-bold mb-3">Registered Print Agent Devices ({{ $license->devices->where('status', 'active')->count() }} / {{ $license->max_devices }})</h5>
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Device Name</th>
+                            <th>UID</th>
+                            <th>OS</th>
+                            <th>Last Seen</th>
+                            <th>Status</th>
+                            <th class="text-end">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse($license->devices as $device)
+                            <tr>
+                                <td class="fw-semibold">{{ $device->device_name }}</td>
+                                <td class="small text-muted"><code>{{ $device->device_uid }}</code></td>
+                                <td class="small">{{ $device->os_info ?? 'Windows' }}</td>
+                                <td class="small">{{ $device->last_seen_at?->diffForHumans() ?? 'Never' }}</td>
+                                <td><span class="badge {{ $device->status === 'active' ? 'bg-success' : 'bg-secondary' }}">{{ $device->status }}</span></td>
+                                <td class="text-end">
+                                    @if($device->status === 'active')
+                                        <form method="POST" action="{{ route('shop.license.devices.revoke', $device) }}" class="d-inline">
+                                            @csrf
+                                            <button type="submit" class="btn btn-outline-danger btn-sm">Revoke</button>
+                                        </form>
+                                    @endif
+                                </td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="6" class="text-center text-muted py-4">No Print Agent devices activated yet.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    @else
+        <div class="card card-pk p-4">
+            <p class="mb-0 text-muted">No license has been issued to this shop yet. Contact PrintKaro Super Admin to activate your plan.</p>
+        </div>
+    @endif
+</div>
+@endsection

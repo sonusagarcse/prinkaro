@@ -1,0 +1,68 @@
+<?php
+
+use App\Http\Controllers\Api\V1\AgentController;
+use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\CustomerPortalApiController;
+use App\Http\Controllers\Api\V1\DeviceController;
+use App\Http\Controllers\Api\V1\LicenseController;
+use App\Http\Controllers\Api\V1\OrderAndPaymentController;
+use App\Http\Controllers\Api\V1\ShopController;
+use Illuminate\Support\Facades\Route;
+
+Route::prefix('v1')->group(function () {
+    Route::prefix('auth')->group(function () {
+        Route::post('/login', [AuthController::class, 'login']);
+        Route::post('/register', [AuthController::class, 'register']);
+
+        Route::middleware(['auth:sanctum', 'active'])->group(function () {
+            Route::post('/logout', [AuthController::class, 'logout']);
+            Route::get('/me', [AuthController::class, 'me']);
+        });
+    });
+
+    Route::middleware(['auth:sanctum', 'active'])->group(function () {
+        Route::get('/my-shops', [ShopController::class, 'index']);
+        Route::post('/my-shops', [ShopController::class, 'store']);
+        Route::get('/my-shops/{shop}', [ShopController::class, 'show']);
+        Route::post('/device/revoke', [DeviceController::class, 'revoke']);
+    });
+
+    // License & Device API
+    Route::post('/license/activate', [LicenseController::class, 'activate'])->middleware('throttle:15,1');
+    Route::post('/license/transfer-activate', [LicenseController::class, 'transferActivate'])->middleware('throttle:15,1');
+    Route::get('/agent/version', [AgentController::class, 'version']);
+
+    Route::middleware('device.auth')->group(function () {
+        Route::post('/license/verify', [LicenseController::class, 'verify']);
+        Route::post('/license/deactivate', [LicenseController::class, 'deactivate']);
+        Route::post('/device/heartbeat', [DeviceController::class, 'heartbeat']);
+        Route::post('/device/refresh-token', [DeviceController::class, 'refreshToken']);
+
+        Route::post('/agent/connect', [AgentController::class, 'connect']);
+        Route::post('/agent/heartbeat', [AgentController::class, 'heartbeat']);
+        Route::get('/agent/jobs', [AgentController::class, 'jobs']);
+        Route::post('/agent/jobs/{job}/accept', [AgentController::class, 'acceptJob']);
+        Route::post('/agent/jobs/{job}/status', [AgentController::class, 'updateJobStatus']);
+        Route::get('/agent/duplex-jobs', [AgentController::class, 'duplexJobs']);
+        Route::post('/agent/duplex-jobs/{duplexJob}/status', [AgentController::class, 'updateDuplexJobStatus']);
+        Route::post('/agent/duplex-jobs/{duplexJob}/confirm-reinsertion', [AgentController::class, 'confirmDuplexReinsertion']);
+    });
+
+    Route::get('/agent/jobs/{job}/download', [AgentController::class, 'downloadJobDocument'])->name('api.v1.agent.jobs.download');
+
+    // Customer Portal Public & Signed APIs
+    Route::get('/shops/{slug}', [CustomerPortalApiController::class, 'shop']);
+    Route::get('/shops/{slug}/pricing', [CustomerPortalApiController::class, 'pricing']);
+    Route::get('/shops/{slug}/printers', [CustomerPortalApiController::class, 'printers']);
+    Route::post('/documents/upload', [CustomerPortalApiController::class, 'uploadDocument'])->middleware('throttle:30,1');
+    Route::get('/documents/{document}', [CustomerPortalApiController::class, 'showDocument']);
+    Route::get('/documents/{document}/preview', [CustomerPortalApiController::class, 'previewDocument'])->name('api.v1.documents.preview');
+    Route::post('/orders/calculate', [CustomerPortalApiController::class, 'calculateOrder']);
+
+    // Orders & Razorpay Payments
+    Route::post('/orders', [OrderAndPaymentController::class, 'createOrder'])->middleware('throttle:30,1');
+    Route::get('/orders/{orderNumber}', [OrderAndPaymentController::class, 'showOrder']);
+    Route::get('/orders/{orderNumber}/status', [OrderAndPaymentController::class, 'showOrder']);
+    Route::post('/payments/verify', [OrderAndPaymentController::class, 'verifyPayment']);
+    Route::post('/payments/webhook', [OrderAndPaymentController::class, 'webhook']);
+});
