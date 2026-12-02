@@ -10,3 +10,4 @@ Artisan::command('inspire', function () {
 
 Schedule::command('printkaro:cleanup-documents')->hourly();
 Schedule::command('printkaro:recover-stale-jobs')->everyFiveMinutes();
+Schedule::command('printkaro:sync-agent-release')->hourly();

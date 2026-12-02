@@ -14,6 +14,7 @@ use Database\Seeders\RoleAndPermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class AdminModulesAndCmsTest extends TestCase
@@ -219,5 +220,34 @@ class AdminModulesAndCmsTest extends TestCase
             ->assertRedirect();
 
         $this->assertTrue(Hash::check('NewPass123!', $owner->fresh()->password));
+    }
+
+    public function test_admin_can_auto_sync_latest_agent_release_from_github(): void
+    {
+        $fakeExe = str_repeat('MZ', 1024);
+        Http::fake([
+            'https://api.github.com/repos/sonusagarcse/prinkaro/releases/latest' => Http::response([
+                'tag_name' => 'v1.0.9',
+                'assets' => [
+                    [
+                        'name' => 'PrintKaro-Agent.exe',
+                        'browser_download_url' => 'https://objects.githubusercontent.com/fake/PrintKaro-Agent.exe',
+                    ],
+                ],
+            ], 200),
+            'https://objects.githubusercontent.com/fake/PrintKaro-Agent.exe' => Http::response($fakeExe, 200),
+        ]);
+
+        $tempDest = storage_path('framework/testing/PrintKaro-Agent-test.exe');
+        @unlink($tempDest);
+
+        $res = app(\App\Services\AgentReleaseSyncService::class)->syncFromGitHub(true, $tempDest);
+
+        $this->assertTrue($res['updated']);
+        $this->assertEquals('1.0.9', $res['version']);
+        $this->assertFileExists($tempDest);
+        $this->assertEquals('1.0.9', SystemSetting::getValue('agent_latest_version'));
+
+        @unlink($tempDest);
     }
 }

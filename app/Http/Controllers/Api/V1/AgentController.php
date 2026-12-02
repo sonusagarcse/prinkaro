@@ -513,7 +513,7 @@ class AgentController extends Controller
                 'latest_version' => $latest,
                 'download_url' => route('agent.download'),
                 'sha256' => $sha256,
-                'release_notes' => 'v1.0.3: License Transfer Token (PKT-...) activation, device keypair binding, and auto-update.',
+                'release_notes' => "v{$latest}: Latest PrintKaro Windows Print Agent.",
             ],
         ]);
     }

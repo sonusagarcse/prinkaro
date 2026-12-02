@@ -142,4 +142,18 @@ class AdminDashboardController extends Controller
 
         return back()->with('success', 'Platform settings updated.');
     }
+
+    public function syncAgentRelease(Request $request, \App\Services\AgentReleaseSyncService $syncService): RedirectResponse
+    {
+        if ($request->filled('github_agent_repo')) {
+            SystemSetting::setValue('github_agent_repo', trim((string) $request->input('github_agent_repo')), 'agent', false);
+        }
+
+        try {
+            $res = $syncService->syncFromGitHub($request->boolean('force'));
+            return back()->with('success', $res['message']);
+        } catch (\Throwable $e) {
+            return back()->with('error', 'Agent Release Sync failed: ' . $e->getMessage());
+        }
+    }
 }
