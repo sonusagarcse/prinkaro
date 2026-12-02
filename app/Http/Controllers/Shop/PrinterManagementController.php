@@ -42,6 +42,8 @@ class PrinterManagementController extends Controller
             'supported_paper_sizes' => ['nullable', 'array'],
         ]);
 
+        app(\App\Services\PlanQuotaService::class)->assertCanEnablePrinter($shop);
+
         $isFirst = !$shop->printers()->exists();
 
         $printer = Printer::create([
@@ -100,6 +102,10 @@ class PrinterManagementController extends Controller
 
         if ((int) $printer->shop_id !== (int) $shop->id) {
             abort(403, 'Cross-tenant printer action forbidden.');
+        }
+
+        if (!$printer->is_enabled) {
+            app(\App\Services\PlanQuotaService::class)->assertCanEnablePrinter($shop);
         }
 
         $printer->update(['is_enabled' => !$printer->is_enabled]);

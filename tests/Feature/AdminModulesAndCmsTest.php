@@ -250,4 +250,19 @@ class AdminModulesAndCmsTest extends TestCase
 
         @unlink($tempDest);
     }
+
+    public function test_admin_can_run_database_migrations_from_admin_panel(): void
+    {
+        $admin = $this->createSuperAdmin();
+
+        $this->actingAs($admin)
+            ->get(route('admin.settings'))
+            ->assertOk()
+            ->assertSee('Database Migrations');
+
+        $this->actingAs($admin)
+            ->post(route('admin.system.migrate'))
+            ->assertRedirect()
+            ->assertSessionHas('success');
+    }
 }

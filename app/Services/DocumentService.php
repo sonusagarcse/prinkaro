@@ -40,6 +40,8 @@ class DocumentService
             ]);
         }
 
+        app(PlanQuotaService::class)->assertCanStoreBytes($shop, (int) $file->getSize());
+
         $hash = hash_file('sha256', $file->getRealPath());
         $storedPath = Storage::disk('local')->putFile("private/shops/{$shop->id}/documents", $file);
 

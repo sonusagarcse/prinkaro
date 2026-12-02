@@ -162,4 +162,47 @@ class LicenseManagementTest extends TestCase
             'plan_id' => $plan->id,
         ]);
     }
+
+    public function test_plan_quotas_enforce_printers_storage_and_monthly_orders(): void
+    {
+        $shop = $this->createShop();
+        $plan = LicensePlan::where('slug', 'starter')->firstOrFail();
+        $issued = app(LicenseService::class)->issueLicense($shop, $plan, 'monthly');
+        $license = $issued['license'];
+        $license->update([
+            'status' => License::STATUS_ACTIVE,
+            'max_printers' => 1,
+            'max_storage_mb' => 1,
+            'max_monthly_orders' => 1,
+        ]);
+
+        $quota = app(\App\Services\PlanQuotaService::class);
+
+        // 1. Printer quota (1 max)
+        \App\Models\Printer::create(['shop_id' => $shop->id, 'name' => 'Printer 1', 'status' => 'online', 'is_enabled' => true]);
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        try {
+            $quota->assertCanEnablePrinter($shop);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // 2. Storage quota (1 MB max)
+            \App\Models\Document::create([
+                'shop_id' => $shop->id, 'original_name' => 'big.pdf', 'stored_path' => 'docs/big.pdf',
+                'mime_type' => 'application/pdf', 'file_size_bytes' => 1024 * 1024,
+                'file_hash' => hash('sha256', 'big'), 'page_count' => 1,
+            ]);
+            try {
+                $quota->assertCanStoreBytes($shop, 2048);
+                $this->fail('Expected storage quota exception');
+            } catch (\Illuminate\Validation\ValidationException) {
+            }
+
+            // 3. Monthly order quota (1 max)
+            \App\Models\Order::create([
+                'order_number' => 'PK-Q-1', 'shop_id' => $shop->id,
+                'subtotal' => 10, 'total_amount' => 10, 'status' => 'paid', 'payment_status' => 'paid',
+            ]);
+            $quota->assertCanCreateOrder($shop);
+            throw $e;
+        }
+    }
 }

@@ -46,5 +46,30 @@
             @endif
         </div>
     </div>
+
+    <div class="card card-pk p-4 mt-4">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h5 class="fw-bold mb-0"><i class="bi bi-database-check text-success me-2"></i>Database Migrations (No phpMyAdmin Needed)</h5>
+            <span class="badge {{ ($pendingMigrations ?? collect())->isEmpty() ? 'bg-success' : 'bg-warning text-dark' }}">
+                {{ ($pendingMigrations ?? collect())->count() }} Pending
+            </span>
+        </div>
+        <p class="small text-muted mb-3">
+            After pulling new code from GitHub, click below to apply any pending database schema updates automatically.
+        </p>
+        @if(($pendingMigrations ?? collect())->isNotEmpty())
+            <ul class="small text-muted mb-3">
+                @foreach($pendingMigrations as $mig)
+                    <li><code>{{ $mig }}</code></li>
+                @endforeach
+            </ul>
+        @endif
+        <form method="POST" action="{{ route('admin.system.migrate') }}">
+            @csrf
+            <button type="submit" class="btn btn-success btn-sm">
+                <i class="bi bi-play-circle me-1"></i>Run Pending Migrations &amp; Clear Cache
+            </button>
+        </form>
+    </div>
 </div>
 @endsection

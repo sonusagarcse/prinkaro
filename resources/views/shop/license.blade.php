@@ -48,6 +48,35 @@
             </div>
         </div>
 
+        @if(!empty($quota) && $quota['has_license'])
+            <div class="row g-3 mb-4">
+                <div class="col-md-3">
+                    <div class="card card-pk p-3">
+                        <div class="text-muted small">Active Devices</div>
+                        <div class="fw-bold">{{ $quota['devices_used'] }} / {{ $quota['max_devices'] }}</div>
+                    </div>
+                </div>
+                <div class="col-md-3">
+                    <div class="card card-pk p-3">
+                        <div class="text-muted small">Enabled Printers</div>
+                        <div class="fw-bold">{{ $quota['printers_used'] }} / {{ $quota['max_printers'] }}</div>
+                    </div>
+                </div>
+                <div class="col-md-3">
+                    <div class="card card-pk p-3">
+                        <div class="text-muted small">Storage Used</div>
+                        <div class="fw-bold">{{ $quota['storage_used_mb'] }} MB / {{ $quota['max_storage_mb'] }} MB</div>
+                    </div>
+                </div>
+                <div class="col-md-3">
+                    <div class="card card-pk p-3">
+                        <div class="text-muted small">Monthly Orders</div>
+                        <div class="fw-bold">{{ $quota['monthly_orders_used'] }} / {{ $quota['max_monthly_orders'] }}</div>
+                    </div>
+                </div>
+            </div>
+        @endif
+
         <div class="card card-pk p-4">
             <h5 class="fw-bold mb-3">Registered Print Agent Devices ({{ $license->devices->where('status', 'active')->count() }} / {{ $license->max_devices }})</h5>
             <div class="table-responsive">

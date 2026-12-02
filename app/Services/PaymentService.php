@@ -45,6 +45,8 @@ class PaymentService
         ?Customer $customer = null,
         string $source = 'qr_portal'
     ): array {
+        app(PlanQuotaService::class)->assertCanCreateOrder($shop);
+
         $calc = $this->pricingService->calculate($shop, $document, $config);
         $gatewayEnabled = SiteSettingsService::isGatewayEnabled();
 

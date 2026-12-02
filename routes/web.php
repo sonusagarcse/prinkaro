@@ -89,6 +89,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('/settings', [AdminDashboardController::class, 'settings'])->name('settings');
         Route::put('/settings', [AdminDashboardController::class, 'updateSettings'])->name('settings.update');
         Route::post('/agent/sync-release', [AdminDashboardController::class, 'syncAgentRelease'])->name('agent.sync');
+        Route::post('/system/migrate', [AdminDashboardController::class, 'runMigrations'])->name('system.migrate');
 
         Route::get('/finance', [FinancialDashboardController::class, 'index'])->name('finance.index');
         Route::post('/merchants/{account}/status', [FinancialDashboardController::class, 'updateMerchantStatus'])->name('merchants.status');

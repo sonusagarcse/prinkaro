@@ -145,6 +145,8 @@ class OrderAndQueueController extends Controller
             'copies' => ['required', 'integer', 'min:1', 'max:200'],
         ]);
 
+        app(\App\Services\PlanQuotaService::class)->assertCanCreateOrder($shop);
+
         $document = $this->documentService->upload($shop, $request->file('file'));
         $calc = $this->pricingService->calculate($shop, $document, $validated);
 

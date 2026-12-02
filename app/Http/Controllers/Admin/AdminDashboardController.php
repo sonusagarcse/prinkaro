@@ -16,6 +16,8 @@ use App\Models\Subscription;
 use App\Models\SystemSetting;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\View\View;
 
@@ -115,6 +117,20 @@ class AdminDashboardController extends Controller
         ]);
 
         $plan->update($validated);
+
+        License::where('plan_id', $plan->id)
+            ->whereIn('status', [
+                License::STATUS_ACTIVE,
+                License::STATUS_PENDING_ACTIVATION,
+                License::STATUS_TRANSFER_PENDING_ACTIVATION,
+            ])
+            ->update([
+                'max_devices' => $validated['max_devices'],
+                'max_printers' => $validated['max_printers'],
+                'max_storage_mb' => $validated['max_storage_mb'],
+                'max_monthly_orders' => $validated['max_monthly_orders'],
+            ]);
+
         AuditLog::record('admin.plan.updated', $request->user(), $plan, null, $validated, $request);
 
         return back()->with('success', "Plan '{$plan->name}' updated.");
@@ -129,7 +145,14 @@ class AdminDashboardController extends Controller
     public function settings(): View
     {
         $settings = SystemSetting::orderBy('group')->orderBy('key')->get();
-        return view('admin.settings', compact('settings'));
+        $ran = DB::table('migrations')->pluck('migration')->all();
+        $files = collect(glob(database_path('migrations/*.php')) ?: [])
+            ->map(fn ($path) => pathinfo($path, PATHINFO_FILENAME))
+            ->sort()
+            ->values();
+        $pendingMigrations = $files->diff($ran)->values();
+
+        return view('admin.settings', compact('settings', 'pendingMigrations'));
     }
 
     public function updateSettings(Request $request): RedirectResponse
@@ -154,6 +177,23 @@ class AdminDashboardController extends Controller
             return back()->with('success', $res['message']);
         } catch (\Throwable $e) {
             return back()->with('error', 'Agent Release Sync failed: ' . $e->getMessage());
+        }
+    }
+
+    public function runMigrations(Request $request): RedirectResponse
+    {
+        try {
+            Artisan::call('migrate', ['--force' => true]);
+            $output = trim(Artisan::output());
+            Artisan::call('optimize:clear');
+
+            AuditLog::record('admin.database_migrated', $request->user(), null, null, [
+                'output' => $output,
+            ], $request);
+
+            return back()->with('success', 'Database migrations executed: ' . ($output ?: 'Nothing to migrate.'));
+        } catch (\Throwable $e) {
+            return back()->with('error', 'Migration failed: ' . $e->getMessage());
         }
     }
 }

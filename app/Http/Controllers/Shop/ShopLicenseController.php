@@ -29,7 +29,9 @@ class ShopLicenseController extends Controller
             ->latest()
             ->first();
 
-        return view('shop.license', compact('shop', 'license'));
+        $quota = app(\App\Services\PlanQuotaService::class)->getUsageSummary($shop);
+
+        return view('shop.license', compact('shop', 'license', 'quota'));
     }
 
     public function revokeDevice(Request $request, LicenseDevice $device): RedirectResponse

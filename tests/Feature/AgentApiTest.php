@@ -77,6 +77,11 @@ class AgentApiTest extends TestCase
         $this->assertTrue($canon->capabilities->fresh()->supports_color);
         $this->assertTrue($canon->capabilities->fresh()->supports_duplex);
 
+        // Starter plan (max_printers = 1) blocks enabling a 2nd printer until HP is hidden
+        $this->actingAs($owner)->post(route('shop.printers.toggle', $canon))->assertSessionHasErrors('printer');
+        $hp = $shop->printers()->where('name', 'HP LaserJet 1020')->firstOrFail();
+        $this->actingAs($owner)->post(route('shop.printers.toggle', $hp))->assertRedirect();
+
         $this->actingAs($owner)->post(route('shop.printers.toggle', $canon))->assertRedirect();
         $this->assertTrue($canon->fresh()->is_enabled);
 
