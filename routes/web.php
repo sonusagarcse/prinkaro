@@ -93,6 +93,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('/shops/{shop}', [AdminDashboardController::class, 'showShop'])->name('shops.show');
         Route::post('/shops/{shop}/toggle-status', [AdminDashboardController::class, 'toggleShopStatus'])->name('shops.toggle');
         Route::post('/shops/{shop}/reset-password', [AdminDashboardController::class, 'resetShopOwnerPassword'])->name('shops.reset-password');
+        Route::delete('/shops/{shop}', [AdminDashboardController::class, 'destroyShop'])->name('shops.destroy');
         Route::get('/plans', [AdminDashboardController::class, 'plans'])->name('plans.index');
         Route::put('/plans/{plan}', [AdminDashboardController::class, 'updatePlan'])->name('plans.update');
         Route::get('/audit-logs', [AdminDashboardController::class, 'auditLogs'])->name('audit-logs.index');

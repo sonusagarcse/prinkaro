@@ -118,4 +118,87 @@
         </div>
     </div>
 </div>
+
+<!-- Danger Zone: Permanent Shop Deletion with Final Approval Card -->
+<div class="glass-card p-4 mt-4 border border-danger border-opacity-50">
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
+        <div>
+            <h6 class="fw-bold text-danger mb-1"><i class="bi bi-exclamation-octagon-fill me-2"></i>Permanent Delete Shop Account</h6>
+            <p class="small text-muted mb-0">
+                Permanently remove this shop's operational data (orders, print jobs, uploaded documents, printers, Windows Print Agents, license keys, and staff/customer records).
+                Revenue analytics and platform subscription/commission revenue remain preserved.
+            </p>
+        </div>
+        <button type="button" class="btn btn-outline-danger btn-sm flex-shrink-0" onclick="document.getElementById('finalApprovalDeleteCard').classList.toggle('d-none')">
+            <i class="bi bi-trash3 me-1"></i> Review &amp; Delete Shop...
+        </button>
+    </div>
+
+    <div id="finalApprovalDeleteCard" class="mt-4 pt-3 border-top border-danger border-opacity-25 {{ $errors->has('confirm_slug') || $errors->has('deletion_reason') || $errors->has('confirm_permanent_delete') ? '' : 'd-none' }}">
+        <div class="card border-danger shadow-sm">
+            <div class="card-header bg-danger text-white fw-bold d-flex justify-content-between align-items-center">
+                <span><i class="bi bi-shield-exclamation me-2"></i>Final Approval Required &mdash; Permanent Shop Deletion</span>
+                <span class="badge bg-white text-danger">IRREVERSIBLE</span>
+            </div>
+            <div class="card-body">
+                <div class="row g-3 mb-3 small">
+                    <div class="col-md-6">
+                        <div class="p-3 rounded bg-danger-subtle bg-opacity-50 border border-danger-subtle h-100">
+                            <div class="fw-bold text-danger mb-2"><i class="bi bi-x-circle me-1"></i>Will Be Permanently Deleted:</div>
+                            <ul class="mb-0 ps-3">
+                                <li>Shop account (<strong>{{ $shop->name }}</strong> / <code>{{ $shop->slug }}</code>)</li>
+                                <li>All Orders ({{ $shop->orders_count }}) &amp; Print Jobs ({{ $shop->print_jobs_count }})</li>
+                                <li>All Printers ({{ $shop->printers->count() }}) &amp; Windows Print Agents ({{ $shop->printAgents->count() }})</li>
+                                <li>All License Keys, Devices &amp; Transfer Requests</li>
+                                <li>Uploaded Customer Documents, Customers &amp; Staff links</li>
+                            </ul>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="p-3 rounded bg-success-subtle bg-opacity-50 border border-success-subtle h-100">
+                            <div class="fw-bold text-success mb-2"><i class="bi bi-check-circle me-1"></i>Will Be Preserved:</div>
+                            <ul class="mb-0 ps-3">
+                                <li>Shop Revenue Analytics (<code>shop_revenue_entries</code> with archived shop reference)</li>
+                                <li>Platform Subscription &amp; Commission Revenue (<code>platform_revenue</code> &amp; <code>subscription_payments</code>)</li>
+                                <li>Route Transfers, Settlements &amp; Financial Audit Logs</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+
+                <form method="POST" action="{{ route('admin.shops.destroy', $shop) }}">
+                    @csrf
+                    @method('DELETE')
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Type Shop Slug to Confirm (<code>{{ $shop->slug }}</code>)</label>
+                            <input type="text" name="confirm_slug" class="form-control form-control-sm @error('confirm_slug') is-invalid @enderror" placeholder="{{ $shop->slug }}" value="{{ old('confirm_slug') }}" required>
+                            @error('confirm_slug')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Final Approval Reason</label>
+                            <input type="text" name="deletion_reason" class="form-control form-control-sm @error('deletion_reason') is-invalid @enderror" placeholder="e.g., Duplicate / closed shop requested by owner" value="{{ old('deletion_reason') }}" minlength="5" required>
+                            @error('deletion_reason')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                        </div>
+                        <div class="col-12">
+                            <div class="form-check">
+                                <input class="form-check-input @error('confirm_permanent_delete') is-invalid @enderror" type="checkbox" name="confirm_permanent_delete" value="1" id="confirmPermanentDelete" required>
+                                <label class="form-check-label small fw-semibold text-danger" for="confirmPermanentDelete">
+                                    I give final approval to permanently delete shop <strong>{{ $shop->name }}</strong> and all its operational data while preserving revenue analytics.
+                                </label>
+                                @error('confirm_permanent_delete')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                            </div>
+                        </div>
+                        <div class="col-12 d-flex justify-content-end gap-2">
+                            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="document.getElementById('finalApprovalDeleteCard').classList.add('d-none')">Cancel</button>
+                            <button type="submit" class="btn btn-danger btn-sm fw-semibold">
+                                <i class="bi bi-trash3-fill me-1"></i> Approve &amp; Permanently Delete Shop
+                            </button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
 @endsection

@@ -14,6 +14,7 @@ use App\Models\PrintJob;
 use App\Models\Shop;
 use App\Models\Subscription;
 use App\Models\SystemSetting;
+use App\Services\ShopDeletionService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
@@ -98,6 +99,32 @@ class AdminDashboardController extends Controller
         AuditLog::record('admin.shop.status_changed', $request->user(), $shop, ['status' => $old], ['status' => $newStatus], $request);
 
         return back()->with('success', "Shop '{$shop->name}' is now {$newStatus}.");
+    }
+
+    public function destroyShop(Request $request, Shop $shop, ShopDeletionService $deletionService): RedirectResponse
+    {
+        $validated = $request->validate([
+            'confirm_slug' => ['required', 'string'],
+            'deletion_reason' => ['required', 'string', 'min:5', 'max:500'],
+            'confirm_permanent_delete' => ['accepted'],
+        ]);
+
+        if (trim($validated['confirm_slug']) !== $shop->slug) {
+            return back()->withErrors([
+                'confirm_slug' => "Shop slug confirmation did not match '{$shop->slug}'. Permanent deletion aborted.",
+            ])->withInput();
+        }
+
+        $result = $deletionService->permanentlyDeleteShop(
+            $shop,
+            $request->user(),
+            trim($validated['deletion_reason']),
+            $request
+        );
+
+        return redirect()
+            ->route('admin.shops.index')
+            ->with('success', "Shop '{$result['shop_name']}' (#{$result['shop_id']}) permanently deleted. Orders, printers, agents, and license keys were removed while {$result['preserved_revenue_entries']} shop revenue entry(ies) and {$result['preserved_platform_revenue_rows']} platform revenue record(s) were preserved.");
     }
 
     public function plans(): View
