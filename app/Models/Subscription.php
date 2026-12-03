@@ -16,6 +16,8 @@ class Subscription extends Model
     protected $fillable = [
         'shop_id',
         'plan_id',
+        'plan_version',
+        'entitlements_snapshot',
         'billing_cycle',
         'amount',
         'status',
@@ -28,6 +30,7 @@ class Subscription extends Model
     {
         return [
             'amount' => 'decimal:2',
+            'entitlements_snapshot' => 'array',
             'starts_at' => 'datetime',
             'ends_at' => 'datetime',
             'auto_renew' => 'boolean',

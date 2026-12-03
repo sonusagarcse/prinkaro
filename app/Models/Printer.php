@@ -19,6 +19,7 @@ class Printer extends Model
         'name',
         'driver_name',
         'port_name',
+        'device_hardware_key',
         'is_default',
         'status',
         'is_enabled',

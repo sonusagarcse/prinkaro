@@ -28,7 +28,7 @@ def main() -> int:
     )
     license_mgr = LicenseManager(config, api, device_mgr)
     printer_mgr = PrinterManager()
-    print_engine = PrintEngine(printer_mgr)
+    print_engine = PrintEngine(printer_mgr, auth_guard=license_mgr.authorize_print_execution)
     job_store = LocalJobStore(app_dir / "jobs.db")
 
     qt_app = QApplication(sys.argv)

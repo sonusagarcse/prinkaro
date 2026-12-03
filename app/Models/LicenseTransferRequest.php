@@ -44,6 +44,7 @@ class LicenseTransferRequest extends Model
 
     protected $fillable = [
         'uuid',
+        'correlation_id',
         'license_id',
         'shop_id',
         'old_device_id',
@@ -73,6 +74,7 @@ class LicenseTransferRequest extends Model
         'authorization_used_at',
         'failed_activation_count',
         'last_activation_error',
+        'last_failed_at',
     ];
 
     protected $hidden = [
@@ -90,6 +92,7 @@ class LicenseTransferRequest extends Model
             'completed_at' => 'datetime',
             'authorization_expires_at' => 'datetime',
             'authorization_used_at' => 'datetime',
+            'last_failed_at' => 'datetime',
         ];
     }
 

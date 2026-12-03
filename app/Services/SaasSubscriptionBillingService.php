@@ -12,6 +12,7 @@ use App\Models\SubscriptionPayment;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 class SaasSubscriptionBillingService
@@ -30,6 +31,10 @@ class SaasSubscriptionBillingService
         $amountPaise = (int) round($plan->priceForCycle($billingCycle) * 100);
         if ($amountPaise <= 0) {
             throw new RuntimeException('Selected plan/cycle has zero payable amount.');
+        }
+
+        if (!SiteSettingsService::isGatewayEnabled()) {
+            throw new RuntimeException('Online payment gateway is currently disabled by administrator.');
         }
 
         $keyId = (string) config('services.razorpay.key_id');
@@ -96,6 +101,16 @@ class SaasSubscriptionBillingService
             $subscription = Subscription::create([
                 'shop_id' => $shop->id,
                 'plan_id' => $plan->id,
+                'plan_version' => (int) ($plan->version ?? 1),
+                'entitlements_snapshot' => [
+                    'plan_slug' => $plan->slug,
+                    'plan_version' => (int) ($plan->version ?? 1),
+                    'max_devices' => (int) $plan->max_devices,
+                    'max_printers' => (int) $plan->max_printers,
+                    'max_storage_mb' => (int) $plan->max_storage_mb,
+                    'max_monthly_orders' => (int) $plan->max_monthly_orders,
+                    'features' => $plan->features ?? [],
+                ],
                 'billing_cycle' => $locked->billing_cycle,
                 'amount' => $locked->amount_paise / 100,
                 'status' => Subscription::STATUS_ACTIVE,
@@ -111,7 +126,10 @@ class SaasSubscriptionBillingService
                 'paid_at' => now(),
             ]);
 
-            $existingLicense = License::where('shop_id', $shop->id)->latest()->first();
+            $existingLicense = License::where('shop_id', $shop->id)
+                ->where('status', '!=', License::STATUS_REVOKED)
+                ->latest()
+                ->first();
             if ($existingLicense) {
                 $this->licenseService->renewLicense($existingLicense, $plan, $locked->billing_cycle, null, $actor);
             } else {
@@ -134,5 +152,31 @@ class SaasSubscriptionBillingService
 
             return $locked->fresh();
         });
+    }
+
+    public function verifySubscriptionCheckoutSignature(
+        Shop $shop,
+        string $gatewayOrderId,
+        string $gatewayPaymentId,
+        string $signature,
+        ?User $actor = null
+    ): SubscriptionPayment {
+        $keySecret = (string) config('services.razorpay.key_secret');
+        if ($keySecret === '') {
+            throw new RuntimeException('PrintKaro Razorpay credentials are not configured.');
+        }
+
+        $expected = hash_hmac('sha256', "{$gatewayOrderId}|{$gatewayPaymentId}", $keySecret);
+        if (!hash_equals($expected, $signature)) {
+            throw ValidationException::withMessages([
+                'razorpay_signature' => 'Invalid Razorpay payment signature.',
+            ]);
+        }
+
+        $subPayment = SubscriptionPayment::where('gateway_order_id', $gatewayOrderId)
+            ->where('shop_id', $shop->id)
+            ->firstOrFail();
+
+        return $this->markSubscriptionPaid($subPayment, $gatewayPaymentId, $actor);
     }
 }

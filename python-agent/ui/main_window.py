@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from config import APP_VERSION, create_desktop_shortcut, get_resource_path, set_windows_autostart
+from config import APP_VERSION, create_desktop_shortcut, get_resource_path, is_allowed_server_url, set_windows_autostart
 from updater import apply_update_and_restart, download_and_verify_update, is_newer_version
 
 
@@ -387,7 +387,15 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Shortcut", "Could not create desktop shortcut automatically.")
 
     def _activate_license(self) -> None:
-        self.config.server_url = self.server_input.text().strip().rstrip("/")
+        server_url = self.server_input.text().strip().rstrip("/")
+        if not is_allowed_server_url(server_url):
+            QMessageBox.warning(
+                self,
+                "Insecure Server URL",
+                "Please use HTTPS (https://...) for remote PrintKaro servers. HTTP is allowed only for localhost.",
+            )
+            return
+        self.config.server_url = server_url
         self.config.device_name = self.device_name_input.text().strip()
         self.config.save()
         self.api.base_url = self.config.server_url
@@ -435,7 +443,11 @@ class MainWindow(QMainWindow):
         if reply != QMessageBox.Yes:
             return
         try:
-            new_exe = download_and_verify_update(self.api, ver_data["download_url"], ver_data.get("sha256"))
+            new_exe = download_and_verify_update(
+                self.api,
+                ver_data,
+                trusted_public_keys=self.config.trusted_public_keys,
+            )
             if apply_update_and_restart(new_exe):
                 QApplication.quit()
             else:
@@ -490,7 +502,8 @@ class MainWindow(QMainWindow):
             self.jobs_table.setItem(r, 4, QTableWidgetItem(j.get("spooler_job_id", "")))
 
     def _on_log(self, msg: str) -> None:
-        self.log_box.append(msg)
+        import html
+        self.log_box.append(html.escape(str(msg)))
 
     def _on_duplex_jobs(self, jobs: list) -> None:
         self._duplex_jobs = jobs

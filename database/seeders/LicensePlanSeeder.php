@@ -11,6 +11,23 @@ class LicensePlanSeeder extends Seeder
     {
         $plans = [
             [
+                'name' => 'Free Demo',
+                'slug' => 'demo',
+                'description' => '14-day free trial for newly registered shops to test QR printing & Windows Agent.',
+                'price_monthly' => 0.00,
+                'price_quarterly' => 0.00,
+                'price_half_yearly' => 0.00,
+                'price_annual' => 0.00,
+                'max_devices' => 1,
+                'max_printers' => 1,
+                'max_storage_mb' => 512,
+                'max_monthly_orders' => 100,
+                'features' => ['14-Day Demo License', '1 Windows Print Agent', 'QR Counter Printing'],
+                'is_active' => true,
+                'is_demo' => true,
+                'demo_days' => 14,
+            ],
+            [
                 'name' => 'Starter',
                 'slug' => 'starter',
                 'description' => 'Ideal for single-PC cyber cafes and CSC centers.',

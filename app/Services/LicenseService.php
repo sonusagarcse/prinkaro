@@ -12,12 +12,20 @@ use App\Models\LicenseRenewal;
 use App\Models\Shop;
 use App\Models\Subscription;
 use App\Models\User;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class LicenseService
 {
+    public function __construct(private readonly ?LicenseCryptoService $crypto = null)
+    {
+    }
+
+    private function crypto(): LicenseCryptoService
+    {
+        return $this->crypto ?? app(LicenseCryptoService::class);
+    }
+
     public function generatePlainKey(): string
     {
         $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -38,6 +46,7 @@ class LicenseService
         $year = date('Y');
         $prefix = "PK-{$year}-";
         $latest = License::where('license_code', 'like', "{$prefix}%")
+            ->lockForUpdate()
             ->orderByDesc('id')
             ->value('license_code');
 
@@ -64,11 +73,25 @@ class LicenseService
         $days = $customDays ?? LicensePlan::daysForCycle($billingCycle);
         $now = now();
         $expiresAt = $now->copy()->addDays($days);
+        $crypto = $this->crypto();
+        $normalizedKey = strtoupper($plainKey);
 
-        $license = DB::transaction(function () use ($shop, $plan, $billingCycle, $plainKey, $now, $expiresAt, $actor) {
+        $entitlementsSnapshot = [
+            'plan_slug' => $plan->slug,
+            'plan_version' => (int) ($plan->version ?? 1),
+            'max_devices' => (int) $plan->max_devices,
+            'max_printers' => (int) $plan->max_printers,
+            'max_storage_mb' => (int) $plan->max_storage_mb,
+            'max_monthly_orders' => (int) $plan->max_monthly_orders,
+            'features' => $plan->features ?? [],
+        ];
+
+        $license = DB::transaction(function () use ($shop, $plan, $billingCycle, $normalizedKey, $now, $expiresAt, $actor, $crypto, $entitlementsSnapshot) {
             $subscription = Subscription::create([
                 'shop_id' => $shop->id,
                 'plan_id' => $plan->id,
+                'plan_version' => (int) ($plan->version ?? 1),
+                'entitlements_snapshot' => $entitlementsSnapshot,
                 'billing_cycle' => $billingCycle,
                 'amount' => $plan->priceForCycle($billingCycle),
                 'status' => Subscription::STATUS_ACTIVE,
@@ -79,10 +102,11 @@ class LicenseService
 
             $license = License::create([
                 'license_code' => $this->generateLicenseCode(),
-                'license_key_hash' => hash('sha256', strtoupper($plainKey)),
-                'license_key_encrypted' => Crypt::encryptString(strtoupper($plainKey)),
+                'license_key_hash' => $crypto->hashSecretWithPepper($normalizedKey),
+                'license_key_encrypted' => $crypto->encryptActivationKey($normalizedKey),
                 'shop_id' => $shop->id,
                 'plan_id' => $plan->id,
+                'plan_version' => (int) ($plan->version ?? 1),
                 'subscription_id' => $subscription->id,
                 'type' => $billingCycle,
                 'status' => License::STATUS_PENDING_ACTIVATION,
@@ -90,7 +114,8 @@ class LicenseService
                 'max_printers' => $plan->max_printers,
                 'max_storage_mb' => $plan->max_storage_mb,
                 'max_monthly_orders' => $plan->max_monthly_orders,
-                'offline_grace_hours' => 48,
+                'features_snapshot' => $plan->features ?? [],
+                'offline_grace_hours' => (int) config('license.default_offline_grace_hours', 48),
                 'issued_at' => $now,
                 'expires_at' => $expiresAt,
             ]);
@@ -99,7 +124,11 @@ class LicenseService
                 'license_id' => $license->id,
                 'event_type' => 'license.issued',
                 'actor_id' => $actor?->id,
-                'metadata' => ['plan' => $plan->slug, 'cycle' => $billingCycle],
+                'metadata' => [
+                    'plan' => $plan->slug,
+                    'plan_version' => (int) ($plan->version ?? 1),
+                    'cycle' => $billingCycle,
+                ],
                 'created_at' => $now,
             ]);
 
@@ -107,6 +136,7 @@ class LicenseService
                 'license_code' => $license->license_code,
                 'shop_id' => $shop->id,
                 'plan' => $plan->slug,
+                'plan_version' => (int) ($plan->version ?? 1),
             ]);
 
             return $license;
@@ -119,47 +149,87 @@ class LicenseService
     }
 
     /**
-     * @return array{license: License, device: LicenseDevice, device_token: string, offline_grace_until: string}
+     * Concurrency-safe device activation using SELECT ... FOR UPDATE on License & LicenseDevice.
+     *
+     * @return array{license: License, device: LicenseDevice, device_token: string, certificate: array<string, mixed>, offline_lease: array<string, mixed>, offline_grace_until: string, public_keys: array<string, string>}
      */
     public function activateDevice(
         string $plainKey,
         string $deviceUid,
         string $deviceName,
         ?string $osInfo = null,
-        ?string $ipAddress = null
+        ?string $ipAddress = null,
+        ?string $publicKey = null,
+        ?string $keyProtectionMode = null,
+        ?string $hardwareFingerprint = null
     ): array {
-        $keyHash = hash('sha256', strtoupper(trim($plainKey)));
-        $license = License::with('shop', 'plan')->where('license_key_hash', $keyHash)->first();
+        $crypto = $this->crypto();
+        $normalizedKey = strtoupper(trim($plainKey));
+        $pepperedHash = $crypto->hashSecretWithPepper($normalizedKey);
+        $legacyHash = hash('sha256', $normalizedKey);
 
-        if (!$license) {
-            throw ValidationException::withMessages(['license_key' => 'Invalid license key.']);
-        }
-
-        if ($license->shop?->status === Shop::STATUS_SUSPENDED) {
-            throw ValidationException::withMessages(['license_key' => 'Shop account is suspended.']);
-        }
-
-        if (in_array($license->status, [License::STATUS_SUSPENDED, License::STATUS_REVOKED], true)) {
-            throw ValidationException::withMessages(['license_key' => "License is {$license->status}."]);
-        }
-
-        if ($license->status === License::STATUS_TRANSFER_PENDING_ACTIVATION) {
-            throw ValidationException::withMessages([
-                'license_key' => 'License is pending device transfer. Activate the new device using your Transfer Authorization Token.',
-            ]);
-        }
-
-        if ($license->isExpired()) {
-            $license->update(['status' => License::STATUS_EXPIRED]);
-            throw ValidationException::withMessages(['license_key' => 'License has expired.']);
-        }
-
+        $keyInspection = $crypto->inspectDevicePublicKey($publicKey);
         $plainDeviceToken = bin2hex(random_bytes(32));
-        $tokenHash = hash('sha256', $plainDeviceToken);
+        $tokenHash = $crypto->hashSecretWithPepper($plainDeviceToken);
+        $tokenExpiresAt = now()->addDays((int) config('license.token_ttl_days', 90));
 
-        $device = DB::transaction(function () use ($license, $deviceUid, $deviceName, $osInfo, $tokenHash, $ipAddress) {
+        return DB::transaction(function () use (
+            $pepperedHash,
+            $legacyHash,
+            $deviceUid,
+            $deviceName,
+            $osInfo,
+            $ipAddress,
+            $keyInspection,
+            $keyProtectionMode,
+            $hardwareFingerprint,
+            $plainDeviceToken,
+            $tokenHash,
+            $tokenExpiresAt,
+            $crypto
+        ) {
+            /** @var License|null $license */
+            $license = License::with('shop', 'plan', 'subscription')
+                ->whereIn('license_key_hash', [$pepperedHash, $legacyHash])
+                ->lockForUpdate()
+                ->first();
+
+            if (!$license) {
+                throw ValidationException::withMessages(['license_key' => 'Invalid license key.']);
+            }
+
+            if ($license->shop?->status === Shop::STATUS_SUSPENDED) {
+                throw ValidationException::withMessages(['license_key' => 'Shop account is suspended.']);
+            }
+
+            if (in_array($license->status, [License::STATUS_SUSPENDED, License::STATUS_REVOKED], true)) {
+                throw ValidationException::withMessages(['license_key' => "License is {$license->status}."]);
+            }
+
+            if ($license->status === License::STATUS_TRANSFER_PENDING_ACTIVATION) {
+                throw ValidationException::withMessages([
+                    'license_key' => 'License is pending device transfer. Activate the new device using your Transfer Authorization Token.',
+                ]);
+            }
+
+            if ($license->isExpired() || $license->status === License::STATUS_EXPIRED) {
+                if ($license->status !== License::STATUS_EXPIRED) {
+                    $license->update(['status' => License::STATUS_EXPIRED]);
+                }
+                throw ValidationException::withMessages(['license_key' => 'License has expired.']);
+            }
+
+            if ($license->subscription && $license->subscription->status !== Subscription::STATUS_ACTIVE) {
+                throw ValidationException::withMessages(['license_key' => 'Associated subscription is not active.']);
+            }
+
+            if ($license->subscription && $license->subscription->ends_at && $license->subscription->ends_at->isPast()) {
+                throw ValidationException::withMessages(['license_key' => 'Associated subscription has expired.']);
+            }
+
             $existing = LicenseDevice::where('license_id', $license->id)
                 ->where('device_uid', $deviceUid)
+                ->lockForUpdate()
                 ->first();
 
             if ($existing && $existing->status === LicenseDevice::STATUS_REVOKED) {
@@ -168,13 +238,29 @@ class LicenseService
                 ]);
             }
 
-            if (!$existing) {
-                $activeCount = $license->activeDevices()->count();
-                if ($activeCount >= $license->max_devices) {
-                    throw ValidationException::withMessages([
-                        'device_uid' => "Device limit reached ({$license->max_devices} max). Deactivate an existing device first.",
-                    ]);
-                }
+            // Active count strictly inside locked transaction prevents simultaneous race activation
+            $activeCount = LicenseDevice::where('license_id', $license->id)
+                ->where('status', LicenseDevice::STATUS_ACTIVE)
+                ->lockForUpdate()
+                ->count();
+
+            $isAlreadyActiveSameDevice = $existing && $existing->status === LicenseDevice::STATUS_ACTIVE;
+            if (!$isAlreadyActiveSameDevice && $activeCount >= (int) $license->max_devices) {
+                throw ValidationException::withMessages([
+                    'device_uid' => "Device limit reached ({$license->max_devices} max). Deactivate an existing device first.",
+                ]);
+            }
+
+            // Protect against silent public-key swap on an active device
+            if ($isAlreadyActiveSameDevice
+                && !empty($existing->public_key_fingerprint)
+                && !empty($keyInspection['fingerprint'])
+                && $keyInspection['is_asymmetric']
+                && !hash_equals($existing->public_key_fingerprint, $keyInspection['fingerprint'])
+            ) {
+                throw ValidationException::withMessages([
+                    'device_public_key' => 'Public key mismatch for already bound device UID. Request a license transfer to replace keys.',
+                ]);
             }
 
             $device = LicenseDevice::updateOrCreate(
@@ -183,7 +269,13 @@ class LicenseService
                     'shop_id' => $license->shop_id,
                     'device_name' => $deviceName,
                     'os_info' => $osInfo,
+                    'hardware_fingerprint' => $hardwareFingerprint,
+                    'public_key' => $keyInspection['pem'] ?? $existing?->public_key,
+                    'public_key_fingerprint' => $keyInspection['fingerprint'] ?? $existing?->public_key_fingerprint,
+                    'key_protection_mode' => $keyProtectionMode ?: ($keyInspection['is_asymmetric'] ? 'dpapi' : ($existing?->key_protection_mode ?: 'legacy')),
                     'token_hash' => $tokenHash,
+                    'token_expires_at' => $tokenExpiresAt,
+                    'token_rotated_at' => now(),
                     'status' => LicenseDevice::STATUS_ACTIVE,
                     'activated_at' => now(),
                     'last_seen_at' => now(),
@@ -194,29 +286,49 @@ class LicenseService
                 $license->update(['status' => License::STATUS_ACTIVE]);
             }
 
+            $cert = $crypto->issueSignedCertificate($license, $device);
+            $lease = $crypto->issueOfflineLease($license, $device);
+
             LicenseActivation::create([
                 'license_id' => $license->id,
                 'device_id' => $device->id,
                 'ip_address' => $ipAddress,
                 'action' => 'activated',
-                'details' => ['device_name' => $deviceName, 'os_info' => $osInfo],
+                'details' => [
+                    'device_name' => $deviceName,
+                    'os_info' => $osInfo,
+                    'certificate_id' => $cert['certificate_id'],
+                    'key_protection_mode' => $device->key_protection_mode,
+                ],
                 'created_at' => now(),
             ]);
 
-            return $device;
-        });
+            LicenseEvent::create([
+                'license_id' => $license->id,
+                'event_type' => 'device.activated',
+                'metadata' => [
+                    'device_id' => $device->id,
+                    'device_uid' => $device->device_uid,
+                    'certificate_id' => $cert['certificate_id'],
+                ],
+                'created_at' => now(),
+            ]);
 
-        return [
-            'license' => $license->fresh(['shop', 'plan']),
-            'device' => $device,
-            'device_token' => $plainDeviceToken,
-            'offline_grace_until' => now()->addHours($license->offline_grace_hours)->toIso8601String(),
-        ];
+            return [
+                'license' => $license->fresh(['shop', 'plan']),
+                'device' => $device->fresh(),
+                'device_token' => $plainDeviceToken,
+                'certificate' => $cert['certificate'],
+                'offline_lease' => $lease,
+                'offline_grace_until' => $lease['expires_at'],
+                'public_keys' => $crypto->publicVerificationKeys(),
+            ];
+        });
     }
 
     public function verifyDevice(LicenseDevice $device, ?string $ipAddress = null): array
     {
-        $license = $device->license()->with('shop', 'plan')->firstOrFail();
+        $license = $device->license()->with('shop', 'plan', 'subscription')->firstOrFail();
 
         if ($device->status !== LicenseDevice::STATUS_ACTIVE) {
             return ['valid' => false, 'reason' => "Device is {$device->status}."];
@@ -233,11 +345,24 @@ class LicenseService
             return ['valid' => false, 'reason' => "License is {$license->status}."];
         }
 
+        if ($license->subscription && $license->subscription->status !== Subscription::STATUS_ACTIVE) {
+            return ['valid' => false, 'reason' => 'Subscription is inactive.'];
+        }
+
         if ($license->shop?->status === Shop::STATUS_SUSPENDED) {
             return ['valid' => false, 'reason' => 'Shop is suspended.'];
         }
 
+        $crypto = $this->crypto();
         $device->forceFill(['last_seen_at' => now()])->save();
+
+        // Re-issue fresh signed offline lease & ensure certificate matches current license state/expiry
+        $certPayload = $device->certificate_payload;
+        if (empty($certPayload) || ($device->certificate_expires_at && $device->certificate_expires_at->isPast())) {
+            $cert = $crypto->issueSignedCertificate($license, $device);
+            $certPayload = $cert['certificate'];
+        }
+        $lease = $crypto->issueOfflineLease($license, $device);
 
         LicenseActivation::create([
             'license_id' => $license->id,
@@ -251,22 +376,30 @@ class LicenseService
             'valid' => true,
             'license_code' => $license->license_code,
             'status' => $license->status,
+            'server_time' => now()->utc()->toIso8601String(),
             'expires_at' => $license->expires_at?->toIso8601String(),
-            'offline_grace_until' => now()->addHours($license->offline_grace_hours)->toIso8601String(),
+            'offline_grace_until' => $lease['expires_at'],
+            'offline_lease' => $lease,
+            'certificate' => $certPayload,
+            'public_keys' => $crypto->publicVerificationKeys(),
             'limits' => [
                 'max_devices' => $license->max_devices,
                 'max_printers' => $license->max_printers,
                 'max_storage_mb' => $license->max_storage_mb,
                 'max_monthly_orders' => $license->max_monthly_orders,
+                'plan_version' => (int) ($license->plan_version ?? 1),
             ],
         ];
     }
 
     public function refreshDeviceToken(LicenseDevice $device): string
     {
+        $crypto = $this->crypto();
         $plainDeviceToken = bin2hex(random_bytes(32));
         $device->forceFill([
-            'token_hash' => hash('sha256', $plainDeviceToken),
+            'token_hash' => $crypto->hashSecretWithPepper($plainDeviceToken),
+            'token_expires_at' => now()->addDays((int) config('license.token_ttl_days', 90)),
+            'token_rotated_at' => now(),
             'last_seen_at' => now(),
         ])->save();
 
@@ -282,7 +415,10 @@ class LicenseService
 
     public function deactivateDevice(LicenseDevice $device, ?string $ipAddress = null): void
     {
-        $device->update(['status' => LicenseDevice::STATUS_DEACTIVATED]);
+        $device->update([
+            'status' => LicenseDevice::STATUS_DEACTIVATED,
+            'token_expires_at' => now(),
+        ]);
 
         LicenseActivation::create([
             'license_id' => $device->license_id,
@@ -291,18 +427,38 @@ class LicenseService
             'action' => 'deactivated',
             'created_at' => now(),
         ]);
+
+        LicenseEvent::create([
+            'license_id' => $device->license_id,
+            'event_type' => 'device.deactivated',
+            'metadata' => ['device_id' => $device->id, 'device_uid' => $device->device_uid],
+            'created_at' => now(),
+        ]);
     }
 
-    public function revokeDevice(LicenseDevice $device, ?User $actor = null): void
+    public function revokeDevice(LicenseDevice $device, ?User $actor = null, ?string $reason = null): void
     {
-        $device->update(['status' => LicenseDevice::STATUS_REVOKED]);
+        $device->update([
+            'status' => LicenseDevice::STATUS_REVOKED,
+            'token_expires_at' => now(),
+            'certificate_signature' => null,
+            'certificate_payload' => null,
+            'revoked_at' => now(),
+            'revocation_reason' => $reason ?: 'Revoked by administrator or shop owner',
+        ]);
 
         LicenseEvent::create([
             'license_id' => $device->license_id,
             'event_type' => 'device.revoked',
             'actor_id' => $actor?->id,
-            'metadata' => ['device_id' => $device->id, 'device_uid' => $device->device_uid],
+            'metadata' => ['device_id' => $device->id, 'device_uid' => $device->device_uid, 'reason' => $reason],
             'created_at' => now(),
+        ]);
+
+        AuditLog::record('device.revoked', $actor, $device, null, [
+            'device_uid' => $device->device_uid,
+            'shop_id' => $device->shop_id,
+            'reason' => $reason,
         ]);
     }
 
@@ -320,19 +476,33 @@ class LicenseService
         $amount = $plan->priceForCycle($billingCycle);
 
         return DB::transaction(function () use ($license, $plan, $billingCycle, $previousExpiry, $newExpiry, $amount, $actor) {
-            $license->update([
+            /** @var License $lockedLicense */
+            $lockedLicense = License::lockForUpdate()->findOrFail($license->id);
+
+            $lockedLicense->update([
                 'plan_id' => $plan->id,
+                'plan_version' => (int) ($plan->version ?? 1),
                 'type' => $billingCycle,
                 'status' => License::STATUS_ACTIVE,
                 'max_devices' => $plan->max_devices,
                 'max_printers' => $plan->max_printers,
                 'max_storage_mb' => $plan->max_storage_mb,
                 'max_monthly_orders' => $plan->max_monthly_orders,
+                'features_snapshot' => $plan->features ?? [],
                 'expires_at' => $newExpiry,
             ]);
 
+            if ($lockedLicense->subscription_id) {
+                Subscription::where('id', $lockedLicense->subscription_id)->update([
+                    'plan_id' => $plan->id,
+                    'plan_version' => (int) ($plan->version ?? 1),
+                    'status' => Subscription::STATUS_ACTIVE,
+                    'ends_at' => $newExpiry,
+                ]);
+            }
+
             LicenseRenewal::create([
-                'license_id' => $license->id,
+                'license_id' => $lockedLicense->id,
                 'plan_id' => $plan->id,
                 'previous_expires_at' => $previousExpiry,
                 'new_expires_at' => $newExpiry,
@@ -342,18 +512,24 @@ class LicenseService
             ]);
 
             LicenseEvent::create([
-                'license_id' => $license->id,
+                'license_id' => $lockedLicense->id,
                 'event_type' => 'license.renewed',
                 'actor_id' => $actor?->id,
-                'metadata' => ['plan' => $plan->slug, 'cycle' => $billingCycle, 'new_expires_at' => $newExpiry->toIso8601String()],
+                'metadata' => [
+                    'plan' => $plan->slug,
+                    'plan_version' => (int) ($plan->version ?? 1),
+                    'cycle' => $billingCycle,
+                    'new_expires_at' => $newExpiry->toIso8601String(),
+                ],
                 'created_at' => now(),
             ]);
 
-            AuditLog::record('license.renewed', $actor, $license, null, [
+            AuditLog::record('license.renewed', $actor, $lockedLicense, null, [
                 'new_expires_at' => $newExpiry->toIso8601String(),
+                'plan_version' => (int) ($plan->version ?? 1),
             ]);
 
-            return $license->fresh();
+            return $lockedLicense->fresh();
         });
     }
 
@@ -370,6 +546,50 @@ class LicenseService
             'created_at' => now(),
         ]);
 
-        AuditLog::record('license.status_changed', $actor, $license, ['status' => $oldStatus], ['status' => $status]);
+            AuditLog::record('license.status_changed', $actor, $license, ['status' => $oldStatus], [
+            'status' => $status,
+            'reason' => $reason,
+        ]);
+    }
+
+    /**
+     * Claim an active demo plan once for a newly registered shop without an existing license or prior trial.
+     *
+     * @return array{license: License, plain_key: string}
+     */
+    public function claimDemoPlan(Shop $shop, LicensePlan $plan, ?User $actor = null): array
+    {
+        if (!$plan->is_active || !$plan->is_demo) {
+            throw ValidationException::withMessages([
+                'plan' => 'No active demo plan is currently available.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($shop, $plan, $actor) {
+            Shop::lockForUpdate()->findOrFail($shop->id);
+
+            $hasLicense = License::where('shop_id', $shop->id)->exists();
+            $hasPriorTrial = Subscription::where('shop_id', $shop->id)
+                ->where('billing_cycle', 'trial')
+                ->exists();
+
+            if ($hasLicense || $hasPriorTrial) {
+                throw ValidationException::withMessages([
+                    'plan' => 'Demo plan has already been claimed or a license already exists for this shop.',
+                ]);
+            }
+
+            $days = max(1, (int) ($plan->demo_days ?: LicensePlan::daysForCycle('trial')));
+            $issued = $this->issueLicense($shop, $plan, 'trial', $days, $actor);
+
+            AuditLog::record('license.demo_claimed', $actor, $issued['license'], null, [
+                'shop_id' => $shop->id,
+                'plan_id' => $plan->id,
+                'demo_days' => $days,
+                'license_code' => $issued['license']->license_code,
+            ]);
+
+            return $issued;
+        });
     }
 }

@@ -40,39 +40,52 @@ class DocumentService
             ]);
         }
 
-        app(PlanQuotaService::class)->assertCanStoreBytes($shop, (int) $file->getSize());
+        $quota = app(PlanQuotaService::class);
+        $reservation = $quota->reserveStorageBytes($shop, (int) $file->getSize());
 
-        $hash = hash_file('sha256', $file->getRealPath());
-        $storedPath = Storage::disk('local')->putFile("private/shops/{$shop->id}/documents", $file);
+        $storedPath = null;
+        try {
+            $hash = hash_file('sha256', $file->getRealPath());
+            $storedPath = Storage::disk('local')->putFile("private/shops/{$shop->id}/documents", $file);
+            $actualBytes = (int) (Storage::disk('local')->size($storedPath) ?: $file->getSize());
 
-        $pageCount = $mime === 'application/pdf'
-            ? $this->countPdfPages($file->getRealPath())
-            : 1;
+            $pageCount = $mime === 'application/pdf'
+                ? $this->countPdfPages($file->getRealPath())
+                : 1;
 
-        $retentionHours = $shop->settings?->retention_hours ?? 24;
+            $retentionHours = $shop->settings?->retention_hours ?? 24;
 
-        $document = Document::create([
-            'shop_id' => $shop->id,
-            'customer_id' => $customer?->id,
-            'original_name' => $file->getClientOriginalName(),
-            'stored_path' => $storedPath,
-            'mime_type' => $mime,
-            'file_size_bytes' => $file->getSize(),
-            'file_hash' => $hash,
-            'page_count' => $pageCount,
-            'status' => 'processed',
-            'expires_at' => now()->addHours($retentionHours),
-        ]);
+            $document = Document::create([
+                'shop_id' => $shop->id,
+                'customer_id' => $customer?->id,
+                'original_name' => basename($file->getClientOriginalName()),
+                'stored_path' => $storedPath,
+                'mime_type' => $mime,
+                'file_size_bytes' => $actualBytes,
+                'file_hash' => $hash,
+                'page_count' => $pageCount,
+                'status' => 'processed',
+                'expires_at' => now()->addHours($retentionHours),
+            ]);
 
-        DocumentProcessingLog::create([
-            'document_id' => $document->id,
-            'step' => 'upload_and_inspect',
-            'status' => 'success',
-            'message' => "Stored privately ({$pageCount} page(s)).",
-            'created_at' => now(),
-        ]);
+            $quota->commitStorageReservation($reservation, $actualBytes);
 
-        return $document;
+            DocumentProcessingLog::create([
+                'document_id' => $document->id,
+                'step' => 'upload_and_inspect',
+                'status' => 'success',
+                'message' => "Stored privately ({$pageCount} page(s)).",
+                'created_at' => now(),
+            ]);
+
+            return $document;
+        } catch (\Throwable $e) {
+            $quota->releaseStorageReservation($reservation);
+            if ($storedPath && Storage::disk('local')->exists($storedPath)) {
+                Storage::disk('local')->delete($storedPath);
+            }
+            throw $e;
+        }
     }
 
     public function countPdfPages(string $path): int

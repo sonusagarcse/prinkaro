@@ -10,13 +10,13 @@ class PdfValidationError(Exception):
 class PdfProcessor:
     @staticmethod
     def verify_sha256(file_path: Path, expected_hash: str) -> bool:
-        if not expected_hash:
-            return True
+        if not expected_hash or len(expected_hash.strip()) != 64:
+            return False
         sha = hashlib.sha256()
         with open(file_path, "rb") as f:
             for chunk in iter(lambda: f.read(65536), b""):
                 sha.update(chunk)
-        return sha.hexdigest().lower() == expected_hash.lower()
+        return sha.hexdigest().lower() == expected_hash.strip().lower()
 
     @staticmethod
     def validate_pdf(file_path: Path) -> int:

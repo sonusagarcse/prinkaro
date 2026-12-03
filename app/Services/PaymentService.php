@@ -43,25 +43,49 @@ class PaymentService
         Document $document,
         array $config,
         ?Customer $customer = null,
-        string $source = 'qr_portal'
+        string $source = 'qr_portal',
+        ?string $idempotencyKey = null
     ): array {
-        app(PlanQuotaService::class)->assertCanCreateOrder($shop);
-
-        $calc = $this->pricingService->calculate($shop, $document, $config);
-        $gatewayEnabled = SiteSettingsService::isGatewayEnabled();
-
-        if ($gatewayEnabled) {
-            $keyId = (string) config('services.razorpay.key_id');
-            $keySecret = (string) config('services.razorpay.key_secret');
-            if ($keyId === '' || $keySecret === '') {
-                throw new RuntimeException('Razorpay credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured.');
-            }
-        } else {
-            $keyId = '';
-            $keySecret = '';
+        $shop->loadMissing('settings');
+        if (!($shop->settings?->online_payment_enabled ?? true)) {
+            throw ValidationException::withMessages([
+                'payment_mode' => 'Online payment is not enabled for this shop.',
+            ]);
         }
 
-        [$order, $payment] = DB::transaction(function () use ($shop, $document, $config, $customer, $calc, $source, $gatewayEnabled) {
+        $idempotencyKey = $idempotencyKey ?: ($config['idempotency_key'] ?? null);
+        if ($idempotencyKey) {
+            $existingOrder = Order::where('shop_id', $shop->id)
+                ->where('idempotency_key', $idempotencyKey)
+                ->first();
+            if ($existingOrder) {
+                $existingPayment = Payment::where('order_id', $existingOrder->id)->latest('id')->first();
+                return [
+                    'order' => $existingOrder->fresh(['items.settings']),
+                    'payment' => $existingPayment,
+                    'razorpay_order_id' => (string) ($existingPayment?->gateway_order_id ?? ''),
+                    'razorpay_key_id' => SiteSettingsService::isGatewayEnabled() ? (string) config('services.razorpay.key_id') : '',
+                    'amount_paise' => (int) ($existingPayment?->amount_paise ?? round(((float) $existingOrder->total_amount) * 100)),
+                    'bypassed' => ($existingPayment?->gateway === 'bypass'),
+                    'idempotent_replay' => true,
+                ];
+            }
+        }
+
+        $calc = $this->pricingService->calculate($shop, $document, $config);
+        if (!SiteSettingsService::isGatewayEnabled()) {
+            throw new RuntimeException('Online payment gateway is currently disabled. Please choose Cash Payment or try again later.');
+        }
+
+        $keyId = (string) config('services.razorpay.key_id');
+        $keySecret = (string) config('services.razorpay.key_secret');
+        if ($keyId === '' || $keySecret === '') {
+            throw new RuntimeException('Razorpay credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured.');
+        }
+
+        [$order, $payment] = DB::transaction(function () use ($shop, $document, $config, $customer, $calc, $source, $idempotencyKey) {
+            app(PlanQuotaService::class)->reserveMonthlyOrderSlot($shop);
+
             $orderNumber = 'PKO-' . date('Ymd') . '-' . strtoupper(Str::random(6));
 
             $order = Order::create([
@@ -76,7 +100,12 @@ class PaymentService
                 'currency' => $calc['currency'],
                 'status' => 'payment_pending',
                 'payment_status' => Payment::STATUS_PENDING,
+                'payment_mode' => Order::MODE_ONLINE,
+                'payment_method' => 'razorpay',
+                'approval_status' => Order::APPROVAL_NOT_REQUIRED,
+                'print_authorized' => false,
                 'source' => $source,
+                'idempotency_key' => $idempotencyKey,
             ]);
 
             $item = OrderItem::create([
@@ -114,7 +143,7 @@ class PaymentService
             $payment = Payment::create([
                 'order_id' => $order->id,
                 'shop_id' => $shop->id,
-                'gateway' => $gatewayEnabled ? 'razorpay' : 'bypass',
+                'gateway' => 'razorpay',
                 'amount' => $order->total_amount,
                 'currency' => $order->currency,
                 'status' => Payment::STATUS_PENDING,
@@ -125,21 +154,6 @@ class PaymentService
 
         $amountPaise = (int) round(((float) $order->total_amount) * 100);
         $payment->update(['amount_paise' => $amountPaise, 'net_amount_paise' => $amountPaise]);
-
-        if (!$gatewayEnabled) {
-            $bypassOrderId = 'bypass_ord_' . strtoupper(Str::random(12));
-            $payment->update(['gateway_order_id' => $bypassOrderId]);
-            $this->markPaymentSuccessful($payment, 'bypass_pay_' . strtoupper(Str::random(12)), 'test_bypass');
-
-            return [
-                'order' => $order->fresh(),
-                'payment' => $payment->fresh(),
-                'razorpay_order_id' => $bypassOrderId,
-                'razorpay_key_id' => '',
-                'amount_paise' => $amountPaise,
-                'bypassed' => true,
-            ];
-        }
 
         $orderPayload = [
             'amount' => $amountPaise,
@@ -222,44 +236,68 @@ class PaymentService
         $entity = $payload['payload']['payment']['entity'] ?? [];
         $eventId = $headerEventId ?: hash('sha256', $rawBody);
 
-        $existing = PaymentWebhook::where('event_id', $eventId)->first();
-        if ($existing && $existing->processed) {
-            return ['processed' => true, 'duplicate' => true, 'event_type' => $eventType];
-        }
+        return DB::transaction(function () use ($eventType, $entity, $eventId, $payload, $signature): array {
+            $existing = PaymentWebhook::where('event_id', $eventId)->lockForUpdate()->first();
+            if ($existing && $existing->processed) {
+                return ['processed' => true, 'duplicate' => true, 'event_type' => $eventType];
+            }
 
-        $webhook = $existing ?: PaymentWebhook::create([
-            'gateway' => 'razorpay',
-            'event_id' => $eventId,
-            'event_type' => $eventType,
-            'payload' => $payload,
-            'signature' => $signature,
-            'processed' => false,
-            'created_at' => now(),
-        ]);
+            if (!$existing) {
+                try {
+                    $webhook = PaymentWebhook::create([
+                        'gateway' => 'razorpay',
+                        'event_id' => $eventId,
+                        'event_type' => $eventType,
+                        'payload' => $payload,
+                        'signature' => $signature,
+                        'processed' => false,
+                        'created_at' => now(),
+                    ]);
+                } catch (\Illuminate\Database\QueryException $e) {
+                    $existing = PaymentWebhook::where('event_id', $eventId)->lockForUpdate()->first();
+                    if ($existing && $existing->processed) {
+                        return ['processed' => true, 'duplicate' => true, 'event_type' => $eventType];
+                    }
+                    $webhook = $existing;
+                }
+            } else {
+                $webhook = $existing;
+            }
 
-        $gatewayOrderId = $entity['order_id'] ?? ($payload['payload']['order']['entity']['id'] ?? null);
-        $gatewayPaymentId = $entity['id'] ?? null;
-        $method = $entity['method'] ?? null;
+            $gatewayOrderId = $entity['order_id'] ?? ($payload['payload']['order']['entity']['id'] ?? null);
+            $gatewayPaymentId = $entity['id'] ?? null;
+            $method = $entity['method'] ?? null;
 
-        if ($gatewayOrderId) {
-            $payment = Payment::where('gateway_order_id', $gatewayOrderId)->first();
-            if ($payment) {
-                if (in_array($eventType, ['payment.captured', 'order.paid'], true) && $gatewayPaymentId) {
-                    $this->markPaymentSuccessful($payment, (string) $gatewayPaymentId, $method);
-                } elseif ($eventType === 'payment.failed') {
-                    $this->markPaymentFailed($payment);
+            if ($gatewayOrderId) {
+                $payment = Payment::where('gateway_order_id', $gatewayOrderId)->first();
+                if ($payment) {
+                    if (in_array($eventType, ['payment.captured', 'order.paid'], true) && $gatewayPaymentId) {
+                        $this->markPaymentSuccessful($payment, (string) $gatewayPaymentId, $method);
+                    } elseif ($eventType === 'payment.failed') {
+                        $this->markPaymentFailed($payment);
+                    }
+                } else {
+                    // Check SaaS SubscriptionPayment (collected cleanly into platform revenue)
+                    $subPayment = \App\Models\SubscriptionPayment::where('gateway_order_id', $gatewayOrderId)->first();
+                    if ($subPayment && in_array($eventType, ['payment.captured', 'order.paid'], true) && $gatewayPaymentId) {
+                        app(SaasSubscriptionBillingService::class)->markSubscriptionPaid($subPayment, (string) $gatewayPaymentId);
+                    } elseif ($subPayment && $eventType === 'payment.failed' && $subPayment->status !== 'success') {
+                        $subPayment->update(['status' => 'failed']);
+                    }
                 }
             }
-        }
 
-        $this->routeService->handleRouteWebhookEvent($eventType, $payload);
+            $this->routeService->handleRouteWebhookEvent($eventType, $payload);
 
-        $webhook->update([
-            'processed' => true,
-            'processed_at' => now(),
-        ]);
+            if ($webhook) {
+                $webhook->update([
+                    'processed' => true,
+                    'processed_at' => now(),
+                ]);
+            }
 
-        return ['processed' => true, 'duplicate' => false, 'event_type' => $eventType];
+            return ['processed' => true, 'duplicate' => false, 'event_type' => $eventType];
+        });
     }
 
     public function markPaymentSuccessful(Payment $payment, string $gatewayPaymentId, ?string $method = null): PrintJob
@@ -267,11 +305,21 @@ class PaymentService
         return DB::transaction(function () use ($payment, $gatewayPaymentId, $method) {
             /** @var Payment $locked */
             $locked = Payment::lockForUpdate()->findOrFail($payment->id);
-            $order = Order::with('items.settings')->lockForUpdate()->findOrFail($locked->order_id);
+            $order = Order::with('items.settings', 'items.document', 'shop')->lockForUpdate()->findOrFail($locked->order_id);
 
             $existingJob = PrintJob::where('order_id', $order->id)->first();
             if ($locked->status === Payment::STATUS_SUCCESS && $existingJob) {
+                app(RevenueLedgerService::class)->recordOnlinePrintAuthorized($order, $existingJob);
                 return $existingJob;
+            }
+
+            if ((int) $locked->shop_id !== (int) $order->shop_id) {
+                throw ValidationException::withMessages(['payment' => 'Payment shop mismatch.']);
+            }
+
+            $expectedPaise = (int) round(((float) $order->total_amount) * 100);
+            if ($locked->amount_paise > 0 && $expectedPaise > 0 && (int) $locked->amount_paise !== $expectedPaise) {
+                throw ValidationException::withMessages(['payment' => 'Payment amount mismatch against order total.']);
             }
 
             $locked->update([
@@ -286,7 +334,14 @@ class PaymentService
             $order->update([
                 'payment_status' => 'paid',
                 'status' => 'paid',
+                'payment_mode' => Order::MODE_ONLINE,
+                'payment_method' => $method ?? ($locked->gateway === 'bypass' ? 'bypass' : 'razorpay'),
+                'approval_status' => Order::APPROVAL_NOT_REQUIRED,
+                'print_authorized' => true,
+                'print_authorized_at' => $order->print_authorized_at ?? now(),
             ]);
+
+            app(PrintAuthorizationService::class)->assertOrderAuthorizedForPrint($order->fresh(['items.document', 'shop']), $order->shop);
 
             OrderStatusLog::create([
                 'order_id' => $order->id,
@@ -366,6 +421,7 @@ class PaymentService
 
             $this->routeService->recordTransferForPayment($locked->fresh());
             $this->routingService->routeJob($job);
+            app(RevenueLedgerService::class)->recordOnlinePrintAuthorized($order->fresh(), $job);
 
             return $job->fresh();
         });
@@ -377,8 +433,17 @@ class PaymentService
             return;
         }
 
-        $payment->update(['status' => Payment::STATUS_FAILED]);
-        $payment->order?->update(['payment_status' => 'failed', 'status' => 'failed']);
+        DB::transaction(function () use ($payment): void {
+            $locked = Payment::lockForUpdate()->findOrFail($payment->id);
+            if ($locked->status === Payment::STATUS_SUCCESS || $locked->status === Payment::STATUS_FAILED) {
+                return;
+            }
+            $locked->update(['status' => Payment::STATUS_FAILED]);
+            if ($locked->order) {
+                $locked->order->update(['payment_status' => 'failed', 'status' => 'failed']);
+                app(PlanQuotaService::class)->releaseMonthlyOrderSlot($locked->order->shop);
+            }
+        });
     }
 
     public function refundPayment(Payment $payment, ?float $amount = null, ?string $reason = null, ?User $actor = null): Refund
@@ -421,7 +486,11 @@ class PaymentService
             ]);
 
             $payment->update(['status' => Payment::STATUS_REFUNDED]);
-            $payment->order?->update(['payment_status' => 'refunded', 'status' => 'refunded']);
+            if ($payment->order) {
+                $payment->order->update(['payment_status' => 'refunded', 'status' => 'refunded', 'print_authorized' => false]);
+                app(PlanQuotaService::class)->releaseMonthlyOrderSlot($payment->order->shop);
+                app(RevenueLedgerService::class)->recordRefundReversal($payment->order, (float) $refundAmount, $gatewayRefundId);
+            }
 
             PrintJob::where('order_id', $payment->order_id)
                 ->whereIn('status', [PrintJob::STATUS_QUEUED, PrintJob::STATUS_ASSIGNED, PrintJob::STATUS_FAILED])

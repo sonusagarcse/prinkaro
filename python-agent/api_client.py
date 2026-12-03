@@ -1,6 +1,9 @@
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import urlparse
 import requests
+
+from config import is_allowed_server_url
 
 
 class ApiError(Exception):
@@ -10,26 +13,50 @@ class ApiError(Exception):
 
 
 class PrintKaroApiClient:
-    def __init__(self, base_url: str, device_uid: str = "", device_token: str = "", timeout: int = 15):
+    def __init__(
+        self,
+        base_url: str,
+        device_uid: str = "",
+        device_token: str = "",
+        timeout: int = 15,
+        enforce_https: bool = False,
+    ):
         self.base_url = base_url.rstrip("/")
+        if enforce_https and not is_allowed_server_url(self.base_url):
+            raise ValueError("Insecure HTTP URL blocked for non-localhost server. Use HTTPS.")
         self.device_uid = device_uid
         self.device_token = device_token
         self.timeout = timeout
         self.session = requests.Session()
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, include_auth: bool = True) -> dict[str, str]:
         headers = {"Accept": "application/json"}
-        if self.device_uid:
-            headers["X-Device-UID"] = self.device_uid
-        if self.device_token:
-            headers["X-Device-Token"] = self.device_token
+        if include_auth:
+            if self.device_uid:
+                headers["X-Device-UID"] = self.device_uid
+            if self.device_token:
+                headers["X-Device-Token"] = self.device_token
         return headers
 
-    def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+    def _same_origin(self, url: str) -> bool:
+        target = urlparse(url)
+        base = urlparse(self.base_url)
+        return target.scheme == base.scheme and target.netloc == base.netloc
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        extra_headers: Optional[dict[str, str]] = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
         url = f"{self.base_url}/api/v1{path}"
+        headers = self._headers()
+        if extra_headers:
+            headers.update(extra_headers)
         try:
             resp = self.session.request(
-                method, url, headers=self._headers(), timeout=self.timeout, **kwargs
+                method, url, headers=headers, timeout=self.timeout, **kwargs
             )
         except requests.RequestException as exc:
             raise ApiError(f"Network error: {exc}") from exc
@@ -44,17 +71,33 @@ class PrintKaroApiClient:
             raise ApiError(msg, status_code=resp.status_code)
         return data
 
-    def activate_license(self, license_key: str, device_uid: str, device_name: str, os_info: str) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            "/license/activate",
-            json={
-                "license_key": license_key,
-                "device_uid": device_uid,
-                "device_name": device_name,
-                "os_info": os_info,
-            },
-        )
+    def fetch_public_keys(self) -> dict[str, Any]:
+        return self._request("GET", "/license/public-keys")
+
+    def activate_license(
+        self,
+        license_key: str,
+        device_uid: str,
+        device_name: str,
+        os_info: str,
+        device_public_key: str = "",
+        key_protection_mode: str = "",
+        hardware_fingerprint: str = "",
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "license_key": license_key,
+            "device_uid": device_uid,
+            "device_name": device_name,
+            "os_info": os_info,
+        }
+        if device_public_key:
+            payload["device_public_key"] = device_public_key
+        if key_protection_mode:
+            payload["key_protection_mode"] = key_protection_mode
+        if hardware_fingerprint:
+            payload["hardware_fingerprint"] = hardware_fingerprint
+
+        return self._request("POST", "/license/activate", json=payload)
 
     def activate_transfer(
         self,
@@ -63,18 +106,40 @@ class PrintKaroApiClient:
         device_name: str,
         device_public_key: str,
         os_info: str,
+        key_protection_mode: str = "",
+        hardware_fingerprint: str = "",
     ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "transfer_token": transfer_token,
+            "device_uid": device_uid,
+            "device_name": device_name,
+            "device_public_key": device_public_key,
+            "os_info": os_info,
+        }
+        if key_protection_mode:
+            payload["key_protection_mode"] = key_protection_mode
+        if hardware_fingerprint:
+            payload["hardware_fingerprint"] = hardware_fingerprint
+
+        return self._request("POST", "/license/transfer-activate", json=payload)
+
+    def request_challenge(self, action: str = "auth_proof") -> dict[str, Any]:
+        res = self._request("POST", "/device/challenge", json={"action": action})
+        return res.get("data", {})
+
+    def verify_challenge(self, challenge_id: str, signature: str, action: str = "auth_proof") -> dict[str, Any]:
         return self._request(
             "POST",
-            "/license/transfer-activate",
-            json={
-                "transfer_token": transfer_token,
-                "device_uid": device_uid,
-                "device_name": device_name,
-                "device_public_key": device_public_key,
-                "os_info": os_info,
-            },
+            "/device/verify-challenge",
+            json={"challenge_id": challenge_id, "signature": signature, "action": action},
         )
+
+    def refresh_device_token(self, challenge_id: str = "", signature: str = "") -> dict[str, Any]:
+        extra = {}
+        if challenge_id and signature:
+            extra["X-Device-Challenge"] = challenge_id
+            extra["X-Device-Signature"] = signature
+        return self._request("POST", "/device/refresh-token", extra_headers=extra)
 
     def verify_license(self) -> dict[str, Any]:
         return self._request("POST", "/license/verify")
@@ -82,8 +147,12 @@ class PrintKaroApiClient:
     def check_version(self) -> dict[str, Any]:
         return self._request("GET", "/agent/version")
 
-    def deactivate_license(self) -> dict[str, Any]:
-        return self._request("POST", "/license/deactivate")
+    def deactivate_license(self, challenge_id: str = "", signature: str = "") -> dict[str, Any]:
+        extra = {}
+        if challenge_id and signature:
+            extra["X-Device-Challenge"] = challenge_id
+            extra["X-Device-Signature"] = signature
+        return self._request("POST", "/license/deactivate", extra_headers=extra)
 
     def connect_agent(self, agent_name: str, version: str, system_info: dict, printers: list[dict]) -> dict[str, Any]:
         return self._request(
@@ -161,8 +230,21 @@ class PrintKaroApiClient:
         return self._request("POST", f"/agent/duplex-jobs/{duplex_job_id}/confirm-reinsertion")
 
     def download_file(self, download_url: str, dest_path: Path) -> Path:
+        if not is_allowed_server_url(download_url) and not download_url.startswith("http://localhost") and not download_url.startswith("http://127.0.0.1"):
+            raise ApiError("Blocked insecure or unsupported download URL scheme.")
+
+        # Never forward device bearer token to third-party origins
+        include_auth = self._same_origin(download_url)
         try:
-            resp = self.session.get(download_url, headers=self._headers(), stream=True, timeout=30)
+            resp = self.session.get(
+                download_url,
+                headers=self._headers(include_auth=include_auth),
+                stream=True,
+                timeout=30,
+                allow_redirects=False,
+            )
+            if resp.is_redirect or resp.is_permanent_redirect:
+                raise ApiError("Redirects blocked during secure file download.")
             resp.raise_for_status()
             dest_path.parent.mkdir(parents=True, exist_ok=True)
             with open(dest_path, "wb") as f:

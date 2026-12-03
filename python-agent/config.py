@@ -1,9 +1,14 @@
+import base64
 import json
 import os
 import subprocess
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from crypto_utils import dpapi_available, dpapi_protect, dpapi_unprotect
 
 try:
     import winreg
@@ -12,7 +17,7 @@ except ImportError:
 
 
 APP_NAME = "PrintKaroAgent"
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.1.0"
 
 
 def get_resource_path(relative_path: str) -> Path:
@@ -25,6 +30,15 @@ def get_app_data_dir() -> Path:
     path = Path(base) / APP_NAME
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def is_allowed_server_url(url: str) -> bool:
+    parsed = urlparse((url or "").strip())
+    if parsed.scheme == "https" and bool(parsed.netloc):
+        return True
+    if parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1"):
+        return True
+    return False
 
 
 def set_windows_autostart(enabled: bool) -> None:
@@ -50,20 +64,40 @@ def create_desktop_shortcut() -> bool:
     if sys.platform != "win32":
         return False
     desktop = Path.home() / "Desktop"
-    shortcut = desktop / "PrintKaro Agent.lnk"
-    target = sys.executable if getattr(sys, "frozen", False) else str(Path(__file__).resolve().parent / "main.py")
-    icon = str(get_resource_path("assets/printkaro.ico"))
+    shortcut = str(desktop / "PrintKaro Agent.lnk").replace("'", "''")
+    target = (sys.executable if getattr(sys, "frozen", False) else str(Path(__file__).resolve().parent / "main.py")).replace("'", "''")
+    icon = str(get_resource_path("assets/printkaro.ico")).replace("'", "''")
     ps_cmd = (
-        f'$s=(New-Object -COM WScript.Shell).CreateShortcut("{shortcut}");'
-        f'$s.TargetPath="{target}";'
-        f'$s.IconLocation="{icon}";'
-        f'$s.Save()'
+        f"$s=(New-Object -COM WScript.Shell).CreateShortcut('{shortcut}');"
+        f"$s.TargetPath='{target}';"
+        f"$s.IconLocation='{icon}';"
+        "$s.Save()"
     )
     try:
         subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], check=True, creationflags=0x08000000)
         return True
     except Exception:
         return False
+
+
+def _protect_token(token: str) -> str:
+    if not token:
+        return ""
+    if dpapi_available():
+        blob = dpapi_protect(token.encode("utf-8"))
+        return "dpapi:" + base64.b64encode(blob).decode("ascii")
+    return token
+
+
+def _unprotect_token(stored: str) -> str:
+    if not stored:
+        return ""
+    if stored.startswith("dpapi:"):
+        if not dpapi_available():
+            return ""
+        raw = base64.b64decode(stored[6:])
+        return dpapi_unprotect(raw).decode("utf-8")
+    return stored
 
 
 @dataclass
@@ -75,6 +109,12 @@ class AgentConfig:
     shop_name: str = ""
     license_code: str = ""
     offline_grace_until: str = ""
+    certificate: dict[str, Any] = field(default_factory=dict)
+    offline_lease: dict[str, Any] = field(default_factory=dict)
+    trusted_public_keys: dict[str, str] = field(default_factory=dict)
+    last_trusted_server_time: str = ""
+    last_monotonic_sec: float = 0.0
+    key_protection_mode: str = ""
     poll_interval_sec: int = 5
     heartbeat_interval_sec: int = 30
     auto_start: bool = False
@@ -92,9 +132,18 @@ class AgentConfig:
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
             valid_fields = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}
+            if "device_token" in valid_fields:
+                try:
+                    valid_fields["device_token"] = _unprotect_token(str(valid_fields["device_token"]))
+                except Exception:
+                    valid_fields["device_token"] = ""
             return cls(**valid_fields)
         except Exception:
             return cls()
 
     def save(self) -> None:
-        self.config_path().write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        raw = asdict(self)
+        raw["device_token"] = _protect_token(self.device_token)
+        tmp = self.config_path().with_suffix(".tmp")
+        tmp.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+        tmp.replace(self.config_path())

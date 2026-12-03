@@ -17,10 +17,81 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class LicenseTransferService
 {
+    /** @var array<string, list<string>> */
+    public const ALLOWED_TRANSITIONS = [
+        LicenseTransferRequest::STATUS_PENDING => [
+            LicenseTransferRequest::STATUS_UNDER_REVIEW,
+            LicenseTransferRequest::STATUS_MORE_INFO,
+            LicenseTransferRequest::STATUS_PENDING_ACTIVATION,
+            LicenseTransferRequest::STATUS_REJECTED,
+            LicenseTransferRequest::STATUS_CANCELLED,
+        ],
+        LicenseTransferRequest::STATUS_UNDER_REVIEW => [
+            LicenseTransferRequest::STATUS_MORE_INFO,
+            LicenseTransferRequest::STATUS_PENDING_ACTIVATION,
+            LicenseTransferRequest::STATUS_REJECTED,
+            LicenseTransferRequest::STATUS_CANCELLED,
+        ],
+        LicenseTransferRequest::STATUS_MORE_INFO => [
+            LicenseTransferRequest::STATUS_UNDER_REVIEW,
+            LicenseTransferRequest::STATUS_PENDING_ACTIVATION,
+            LicenseTransferRequest::STATUS_REJECTED,
+            LicenseTransferRequest::STATUS_CANCELLED,
+        ],
+        LicenseTransferRequest::STATUS_APPROVED => [
+            LicenseTransferRequest::STATUS_PENDING_ACTIVATION,
+            LicenseTransferRequest::STATUS_EXPIRED,
+        ],
+        LicenseTransferRequest::STATUS_PENDING_ACTIVATION => [
+            LicenseTransferRequest::STATUS_COMPLETED,
+            LicenseTransferRequest::STATUS_EXPIRED,
+            LicenseTransferRequest::STATUS_CANCELLED,
+        ],
+        LicenseTransferRequest::STATUS_EXPIRED => [
+            LicenseTransferRequest::STATUS_PENDING_ACTIVATION,
+        ],
+        LicenseTransferRequest::STATUS_COMPLETED => [],
+        LicenseTransferRequest::STATUS_REJECTED => [],
+        LicenseTransferRequest::STATUS_CANCELLED => [],
+    ];
+
+    public function assertValidTransition(string $fromStatus, string $toStatus): void
+    {
+        $allowed = self::ALLOWED_TRANSITIONS[$fromStatus] ?? [];
+        if (!in_array($toStatus, $allowed, true)) {
+            throw ValidationException::withMessages([
+                'status' => "Invalid transfer state transition from {$fromStatus} to {$toStatus}.",
+            ]);
+        }
+    }
+
+    public function expireOverdueTransfers(): int
+    {
+        return DB::transaction(function () {
+            $overdue = LicenseTransferRequest::where('status', LicenseTransferRequest::STATUS_PENDING_ACTIVATION)
+                ->whereNotNull('authorization_expires_at')
+                ->where('authorization_expires_at', '<', now())
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($overdue as $transfer) {
+                $transfer->update(['status' => LicenseTransferRequest::STATUS_EXPIRED]);
+                AuditLog::record('license.transfer_expired', null, $transfer, [
+                    'status' => LicenseTransferRequest::STATUS_PENDING_ACTIVATION,
+                ], [
+                    'status' => LicenseTransferRequest::STATUS_EXPIRED,
+                    'correlation_id' => $transfer->correlation_id,
+                ]);
+            }
+
+            return $overdue->count();
+        });
+    }
     public function getPolicyConfig(): array
     {
         return [
@@ -122,6 +193,7 @@ class LicenseTransferService
             ?? $license->devices()->latest('id')->first();
 
         $transfer = LicenseTransferRequest::create([
+            'correlation_id' => 'COR-' . strtoupper(Str::random(12)),
             'license_id' => $license->id,
             'shop_id' => $shop->id,
             'old_device_id' => $oldDevice?->id,
@@ -207,15 +279,7 @@ class LicenseTransferService
             /** @var License $license */
             $license = License::with('shop')->lockForUpdate()->findOrFail($lockedTransfer->license_id);
 
-            if (!in_array($lockedTransfer->status, [
-                LicenseTransferRequest::STATUS_PENDING,
-                LicenseTransferRequest::STATUS_UNDER_REVIEW,
-                LicenseTransferRequest::STATUS_MORE_INFO,
-            ], true)) {
-                throw ValidationException::withMessages([
-                    'status' => "Transfer request is already {$lockedTransfer->status} and cannot be approved again.",
-                ]);
-            }
+            $this->assertValidTransition($lockedTransfer->status, LicenseTransferRequest::STATUS_PENDING_ACTIVATION);
 
             if ($license->isExpired() || $license->status === License::STATUS_EXPIRED || $license->status === License::STATUS_REVOKED) {
                 throw ValidationException::withMessages([
@@ -242,10 +306,15 @@ class LicenseTransferService
                 ->get();
 
             foreach ($revokedDevices as $oldDev) {
+                $crypto = app(LicenseCryptoService::class);
                 $oldDev->update([
                     'status' => LicenseDevice::STATUS_REVOKED,
-                    'token_hash' => hash('sha256', 'REVOKED_' . bin2hex(random_bytes(16))),
+                    'token_hash' => $crypto->hashSecretWithPepper('REVOKED_' . bin2hex(random_bytes(16))),
+                    'token_expires_at' => now(),
                     'certificate_signature' => null,
+                    'certificate_payload' => null,
+                    'revoked_at' => now(),
+                    'revocation_reason' => "Revoked for approved transfer {$lockedTransfer->shortCode()}",
                 ]);
 
                 LicenseActivation::create([
@@ -265,6 +334,7 @@ class LicenseTransferService
 
             $plainToken = 'PKT-' . strtoupper(bin2hex(random_bytes(16)));
             $expiresAt = now()->addHours($policy['token_ttl_hours']);
+            $crypto = app(LicenseCryptoService::class);
 
             $lockedTransfer->update([
                 'status' => LicenseTransferRequest::STATUS_PENDING_ACTIVATION,
@@ -272,7 +342,7 @@ class LicenseTransferService
                 'reviewed_at' => now(),
                 'reviewed_by' => $admin->id,
                 'approval_note' => $approvalNote,
-                'authorization_token_hash' => hash('sha256', $plainToken),
+                'authorization_token_hash' => $crypto->hashSecretWithPepper($plainToken),
                 'authorization_expires_at' => $expiresAt,
             ]);
 
@@ -326,13 +396,7 @@ class LicenseTransferService
         return DB::transaction(function () use ($transfer, $admin, $rejectionReason, $httpRequest) {
             /** @var LicenseTransferRequest $locked */
             $locked = LicenseTransferRequest::lockForUpdate()->findOrFail($transfer->id);
-            if (!in_array($locked->status, [
-                LicenseTransferRequest::STATUS_PENDING,
-                LicenseTransferRequest::STATUS_UNDER_REVIEW,
-                LicenseTransferRequest::STATUS_MORE_INFO,
-            ], true)) {
-                throw ValidationException::withMessages(['status' => "Cannot reject request in {$locked->status} state."]);
-            }
+            $this->assertValidTransition($locked->status, LicenseTransferRequest::STATUS_REJECTED);
 
             $oldStatus = $locked->status;
             $locked->update([
@@ -369,6 +433,8 @@ class LicenseTransferService
             throw ValidationException::withMessages(['info_request_note' => 'Please enter what additional information is required.']);
         }
 
+        $this->assertValidTransition($transfer->status, LicenseTransferRequest::STATUS_MORE_INFO);
+
         $oldStatus = $transfer->status;
         $transfer->update([
             'status' => LicenseTransferRequest::STATUS_MORE_INFO,
@@ -404,6 +470,8 @@ class LicenseTransferService
         if ((int) $transfer->shop_id !== (int) $shop->id) {
             abort(403);
         }
+
+        $this->assertValidTransition($transfer->status, LicenseTransferRequest::STATUS_UNDER_REVIEW);
 
         $updates = [
             'additional_notes' => trim(($transfer->additional_notes ? $transfer->additional_notes . "\n\n" : '') . "[Shop Reply]: " . $notes),
@@ -465,10 +533,11 @@ class LicenseTransferService
 
             $plainToken = 'PKT-' . strtoupper(bin2hex(random_bytes(16)));
             $expiresAt = now()->addHours($policy['token_ttl_hours']);
+            $crypto = app(LicenseCryptoService::class);
 
             $locked->update([
                 'status' => LicenseTransferRequest::STATUS_PENDING_ACTIVATION,
-                'authorization_token_hash' => hash('sha256', $plainToken),
+                'authorization_token_hash' => $crypto->hashSecretWithPepper($plainToken),
                 'authorization_expires_at' => $expiresAt,
                 'authorization_used_at' => null,
                 'approval_note' => trim(($locked->approval_note ? $locked->approval_note . ' | ' : '') . "Recovery Reissue: {$note}"),
@@ -521,9 +590,10 @@ class LicenseTransferService
             $expiresAt = $locked->authorization_expires_at && $locked->authorization_expires_at->isFuture()
                 ? $locked->authorization_expires_at
                 : now()->addHours($policy['token_ttl_hours']);
+            $crypto = app(LicenseCryptoService::class);
 
             $locked->update([
-                'authorization_token_hash' => hash('sha256', $plainToken),
+                'authorization_token_hash' => $crypto->hashSecretWithPepper($plainToken),
                 'authorization_expires_at' => $expiresAt,
                 'authorization_used_at' => null,
             ]);
@@ -539,7 +609,7 @@ class LicenseTransferService
     /**
      * Bind a new device using a single-use approved transfer authorization token.
      *
-     * @return array{license: License, device: LicenseDevice, device_token: string, certificate: array<string, mixed>, offline_grace_until: string, transfer: LicenseTransferRequest}
+     * @return array{license: License, device: LicenseDevice, device_token: string, certificate: array<string, mixed>, offline_lease: array<string, mixed>, offline_grace_until: string, public_keys: array<string, string>, transfer: LicenseTransferRequest}
      */
     public function activateNewDeviceWithTransfer(
         string $transferToken,
@@ -547,16 +617,36 @@ class LicenseTransferService
         string $deviceName,
         ?string $publicKey = null,
         ?string $osInfo = null,
-        ?string $ipAddress = null
+        ?string $ipAddress = null,
+        ?string $keyProtectionMode = null,
+        ?string $hardwareFingerprint = null
     ): array {
-        $tokenHash = hash('sha256', strtoupper(trim($transferToken)));
+        $crypto = app(LicenseCryptoService::class);
+        $normalizedToken = strtoupper(trim($transferToken));
+        $pepperedHash = $crypto->hashSecretWithPepper($normalizedToken);
+        $legacyHash = hash('sha256', $normalizedToken);
+        $keyInspection = $crypto->inspectDevicePublicKey($publicKey);
+
         $failureRecord = null;
         $markExpired = false;
 
         try {
-            return DB::transaction(function () use ($tokenHash, $deviceUid, $deviceName, $publicKey, $osInfo, $ipAddress, &$failureRecord, &$markExpired) {
+            return DB::transaction(function () use (
+                $pepperedHash,
+                $legacyHash,
+                $deviceUid,
+                $deviceName,
+                $osInfo,
+                $ipAddress,
+                $keyInspection,
+                $keyProtectionMode,
+                $hardwareFingerprint,
+                $crypto,
+                &$failureRecord,
+                &$markExpired
+            ) {
                 /** @var LicenseTransferRequest|null $transfer */
-                $transfer = LicenseTransferRequest::where('authorization_token_hash', $tokenHash)
+                $transfer = LicenseTransferRequest::whereIn('authorization_token_hash', [$pepperedHash, $legacyHash])
                     ->lockForUpdate()
                     ->first();
 
@@ -592,13 +682,17 @@ class LicenseTransferService
                 if ($transfer->old_device_id) {
                     LicenseDevice::where('id', $transfer->old_device_id)->update([
                         'status' => LicenseDevice::STATUS_REVOKED,
+                        'token_hash' => $crypto->hashSecretWithPepper('REVOKED_' . bin2hex(random_bytes(16))),
+                        'token_expires_at' => now(),
                         'certificate_signature' => null,
+                        'certificate_payload' => null,
+                        'revoked_at' => now(),
+                        'revocation_reason' => "Transfer completed ({$transfer->shortCode()})",
                     ]);
                 }
 
                 $plainDeviceToken = bin2hex(random_bytes(32));
-                $deviceTokenHash = hash('sha256', $plainDeviceToken);
-                $certSignature = $this->signDeviceCertificate($license, $deviceUid, $publicKey);
+                $deviceTokenHash = $crypto->hashSecretWithPepper($plainDeviceToken);
 
                 $device = LicenseDevice::updateOrCreate(
                     ['license_id' => $license->id, 'device_uid' => $deviceUid],
@@ -606,9 +700,13 @@ class LicenseTransferService
                         'shop_id' => $license->shop_id,
                         'device_name' => $deviceName,
                         'os_info' => $osInfo,
-                        'public_key' => $publicKey,
+                        'hardware_fingerprint' => $hardwareFingerprint,
+                        'public_key' => $keyInspection['pem'],
+                        'public_key_fingerprint' => $keyInspection['fingerprint'],
+                        'key_protection_mode' => $keyProtectionMode ?: ($keyInspection['is_asymmetric'] ? 'dpapi' : 'legacy'),
                         'token_hash' => $deviceTokenHash,
-                        'certificate_signature' => $certSignature,
+                        'token_expires_at' => now()->addDays((int) config('license.token_ttl_days', 90)),
+                        'token_rotated_at' => now(),
                         'status' => LicenseDevice::STATUS_ACTIVE,
                         'activated_at' => now(),
                         'last_seen_at' => now(),
@@ -617,6 +715,9 @@ class LicenseTransferService
 
                 // Preserve original expires_at & plan_id! Only transition status back to ACTIVE.
                 $license->update(['status' => License::STATUS_ACTIVE]);
+
+                $cert = $crypto->issueSignedCertificate($license, $device);
+                $lease = $crypto->issueOfflineLease($license, $device);
 
                 $transfer->update([
                     'status' => LicenseTransferRequest::STATUS_COMPLETED,
@@ -634,8 +735,10 @@ class LicenseTransferService
                     'action' => 'transfer_activated',
                     'details' => [
                         'transfer_uuid' => $transfer->uuid,
+                        'correlation_id' => $transfer->correlation_id,
+                        'certificate_id' => $cert['certificate_id'],
                         'device_name' => $deviceName,
-                        'has_public_key' => !empty($publicKey),
+                        'has_public_key' => $keyInspection['is_asymmetric'],
                     ],
                     'created_at' => now(),
                 ]);
@@ -645,8 +748,10 @@ class LicenseTransferService
                     'event_type' => 'license.transfer_completed',
                     'metadata' => [
                         'transfer_uuid' => $transfer->uuid,
+                        'correlation_id' => $transfer->correlation_id,
                         'old_device_id' => $transfer->old_device_id,
                         'new_device_id' => $device->id,
+                        'certificate_id' => $cert['certificate_id'],
                     ],
                     'created_at' => now(),
                 ]);
@@ -655,6 +760,7 @@ class LicenseTransferService
                     'new_device_id' => $device->id,
                     'new_device_uid' => $device->device_uid,
                     'expires_at' => $license->expires_at?->toIso8601String(),
+                    'correlation_id' => $transfer->correlation_id,
                 ]);
 
                 $this->notifyShopOwner(
@@ -665,19 +771,14 @@ class LicenseTransferService
                     ['transfer_id' => $transfer->id, 'device_id' => $device->id]
                 );
 
-                $offlineGraceUntil = now()->addHours($license->offline_grace_hours)->toIso8601String();
-
                 return [
                     'license' => $license->fresh(['shop', 'plan']),
-                    'device' => $device,
+                    'device' => $device->fresh(),
                     'device_token' => $plainDeviceToken,
-                    'certificate' => [
-                        'license_code' => $license->license_code,
-                        'device_uid' => $device->device_uid,
-                        'expires_at' => $license->expires_at?->toIso8601String(),
-                        'signature' => $certSignature,
-                    ],
-                    'offline_grace_until' => $offlineGraceUntil,
+                    'certificate' => $cert['certificate'],
+                    'offline_lease' => $lease,
+                    'offline_grace_until' => $lease['expires_at'],
+                    'public_keys' => $crypto->publicVerificationKeys(),
                     'transfer' => $transfer->fresh(),
                 ];
             });
@@ -698,7 +799,10 @@ class LicenseTransferService
     private function recordFailure(LicenseTransferRequest $transfer, string $reason): void
     {
         $transfer->increment('failed_activation_count');
-        $transfer->update(['last_activation_error' => $reason]);
+        $transfer->update([
+            'last_activation_error' => $reason,
+            'last_failed_at' => now(),
+        ]);
 
         $this->notifyAdmins(
             'admin.license_transfer_activation_failed',
@@ -706,18 +810,6 @@ class LicenseTransferService
             "New device activation failed for {$transfer->shortCode()}: {$reason}",
             ['transfer_id' => $transfer->id]
         );
-    }
-
-    private function signDeviceCertificate(License $license, string $deviceUid, ?string $publicKey): string
-    {
-        $payload = implode('|', [
-            $license->license_code,
-            $deviceUid,
-            (string) $publicKey,
-            (string) $license->expires_at?->toIso8601String(),
-        ]);
-
-        return hash_hmac('sha256', $payload, (string) config('app.key'));
     }
 
     private function notifyShopOwner(?Shop $shop, string $type, string $title, string $body, array $data = []): void

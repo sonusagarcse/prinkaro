@@ -69,39 +69,56 @@ class AgentController extends Controller
         );
 
         $syncedPrinters = [];
-        $maxPrinters = $license->max_printers;
-        $enabledCount = Printer::where('shop_id', $shop->id)->where('is_enabled', true)->count();
+        $maxPrinters = (int) $license->max_printers;
 
-        foreach ($validated['printers'] ?? [] as $pData) {
-            $existing = Printer::where('shop_id', $shop->id)->where('name', $pData['name'])->first();
-            $shouldEnable = $existing ? $existing->is_enabled : ($enabledCount < $maxPrinters);
-            if (!$existing && $shouldEnable) {
-                $enabledCount++;
+        DB::transaction(function () use ($shop, $agent, $validated, $maxPrinters, &$syncedPrinters): void {
+            $enabledCount = Printer::where('shop_id', $shop->id)
+                ->where('is_enabled', true)
+                ->lockForUpdate()
+                ->count();
+
+            foreach ($validated['printers'] ?? [] as $pData) {
+                $name = trim((string) $pData['name']);
+                $port = isset($pData['port_name']) ? mb_substr((string) $pData['port_name'], 0, 100) : null;
+                $hwKey = hash('sha256', strtolower($name) . '|' . strtolower((string) $port));
+
+                $existing = Printer::where('shop_id', $shop->id)
+                    ->where(function ($q) use ($name, $hwKey): void {
+                        $q->where('name', $name)->orWhere('device_hardware_key', $hwKey);
+                    })
+                    ->lockForUpdate()
+                    ->first();
+
+                $shouldEnable = $existing ? $existing->is_enabled : ($enabledCount < $maxPrinters);
+                if (!$existing && $shouldEnable) {
+                    $enabledCount++;
+                }
+
+                $printer = Printer::updateOrCreate(
+                    ['shop_id' => $shop->id, 'name' => $existing ? $existing->name : $name],
+                    [
+                        'print_agent_id' => $agent->id,
+                        'driver_name' => isset($pData['driver_name']) ? mb_substr($pData['driver_name'], 0, 180) : null,
+                        'port_name' => $port,
+                        'device_hardware_key' => $hwKey,
+                        'is_default' => (bool) ($pData['is_default'] ?? false),
+                        'status' => $pData['status'] ?? Printer::STATUS_UNKNOWN,
+                        'is_enabled' => $shouldEnable,
+                    ]
+                );
+
+                if (!$existing) {
+                    PrinterCapability::create([
+                        'printer_id' => $printer->id,
+                        'supports_color' => (bool) ($pData['supports_color'] ?? false),
+                        'supports_duplex' => (bool) ($pData['supports_duplex'] ?? false),
+                        'supported_paper_sizes' => $pData['supported_paper_sizes'] ?? ['A4'],
+                    ]);
+                }
+
+                $syncedPrinters[] = $printer->load('capabilities');
             }
-
-            $printer = Printer::updateOrCreate(
-                ['shop_id' => $shop->id, 'name' => $pData['name']],
-                [
-                    'print_agent_id' => $agent->id,
-                    'driver_name' => isset($pData['driver_name']) ? mb_substr($pData['driver_name'], 0, 180) : null,
-                    'port_name' => isset($pData['port_name']) ? mb_substr($pData['port_name'], 0, 100) : null,
-                    'is_default' => (bool) ($pData['is_default'] ?? false),
-                    'status' => $pData['status'] ?? Printer::STATUS_UNKNOWN,
-                    'is_enabled' => $shouldEnable,
-                ]
-            );
-
-            if (!$existing) {
-                PrinterCapability::create([
-                    'printer_id' => $printer->id,
-                    'supports_color' => (bool) ($pData['supports_color'] ?? false),
-                    'supports_duplex' => (bool) ($pData['supports_duplex'] ?? false),
-                    'supported_paper_sizes' => $pData['supported_paper_sizes'] ?? ['A4'],
-                ]);
-            }
-
-            $syncedPrinters[] = $printer->load('capabilities');
-        }
+        });
 
         return response()->json([
             'success' => true,
@@ -182,15 +199,19 @@ class AgentController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
+        /** @var License $license */
+        $license = $request->attributes->get('current_license');
         $shop->loadMissing('settings');
 
         $autoPrint = $shop->settings?->auto_print_enabled ?? true;
+        $authService = app(\App\Services\PrintAuthorizationService::class);
 
-        $jobs = PrintJob::with(['document', 'printer', 'order'])
+        $jobs = PrintJob::with(['document', 'printer', 'order.items.document', 'shop'])
             ->where('shop_id', $shop->id)
             ->where('status', PrintJob::STATUS_QUEUED)
             ->whereHas('order', function ($q) use ($autoPrint) {
-                $q->where('payment_status', 'paid');
+                $q->where('payment_status', 'paid')
+                  ->where('approval_status', '!=', \App\Models\Order::APPROVAL_REJECTED);
                 if (!$autoPrint) {
                     $q->where('source', 'manual');
                 }
@@ -199,6 +220,8 @@ class AgentController extends Controller
             ->orderBy('id')
             ->limit(20)
             ->get()
+            ->filter(fn (PrintJob $job) => $authService->canDispatchPrintJob($job, $license))
+            ->values()
             ->map(fn (PrintJob $job) => [
                 'id' => $job->id,
                 'job_uid' => $job->job_uid,
@@ -232,11 +255,17 @@ class AgentController extends Controller
             return response()->json(['success' => false, 'message' => 'Cross-tenant job access denied.'], Response::HTTP_FORBIDDEN);
         }
 
-        $claimed = DB::transaction(function () use ($job, $device) {
+        $license = $request->attributes->get('current_license');
+        $authService = app(\App\Services\PrintAuthorizationService::class);
+
+        $claimed = DB::transaction(function () use ($job, $device, $license, $authService) {
             /** @var PrintJob $locked */
-            $locked = PrintJob::lockForUpdate()->findOrFail($job->id);
+            $locked = PrintJob::with(['order.items.document', 'document', 'shop'])->lockForUpdate()->findOrFail($job->id);
             if ($locked->status !== PrintJob::STATUS_QUEUED) {
                 return null;
+            }
+            if (!$authService->canDispatchPrintJob($locked, $license)) {
+                return false;
             }
 
             $locked->update([
@@ -255,6 +284,13 @@ class AgentController extends Controller
 
             return $locked->load('document', 'printer');
         });
+
+        if ($claimed === false) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Order is not authorized for printing.',
+            ], Response::HTTP_FORBIDDEN);
+        }
 
         if (!$claimed) {
             return response()->json([
@@ -296,7 +332,7 @@ class AgentController extends Controller
             return response()->json(['success' => false, 'message' => 'Document not found.'], Response::HTTP_NOT_FOUND);
         }
 
-        return Storage::disk('local')->response($doc->stored_path, $doc->original_name, [
+        return Storage::disk('local')->response($doc->stored_path, basename((string) $doc->original_name), [
             'Content-Type' => $doc->mime_type,
         ]);
     }
@@ -398,6 +434,7 @@ class AgentController extends Controller
                     'job_uid' => $dj->printJob?->job_uid,
                     'order_number' => $dj->printJob?->order?->order_number,
                     'document_name' => $dj->printJob?->document?->original_name,
+                    'file_hash' => $dj->printJob?->document?->file_hash,
                     'mime_type' => $dj->printJob?->document?->mime_type,
                     'download_url' => $downloadUrl,
                     'printer_id' => $dj->printer_id,
@@ -512,15 +549,23 @@ class AgentController extends Controller
         }
 
         $sha256 = file_exists($exePath) ? hash_file('sha256', $exePath) : null;
-        $latest = \App\Models\SystemSetting::getValue('agent_latest_version', '1.0.3');
+        $latest = (string) \App\Models\SystemSetting::getValue('agent_latest_version', '1.1.0');
+        $downloadUrl = route('agent.download');
+        $minSupported = (string) config('license.min_agent_version', '1.0.0');
+
+        $crypto = app(\App\Services\LicenseCryptoService::class);
+        $manifest = $crypto->signUpdateManifest($latest, $downloadUrl, $sha256, $minSupported);
 
         return response()->json([
             'success' => true,
             'data' => [
                 'latest_version' => $latest,
-                'download_url' => route('agent.download'),
+                'min_supported_version' => $minSupported,
+                'download_url' => $downloadUrl,
                 'sha256' => $sha256,
                 'release_notes' => "v{$latest}: Latest PrintKaro Windows Print Agent.",
+                'manifest' => $manifest,
+                'public_keys' => $crypto->publicVerificationKeys(),
             ],
         ]);
     }

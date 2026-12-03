@@ -137,8 +137,11 @@
             </div>
         </div>
     @else
-        <div class="card card-pk p-4">
-            <p class="mb-0 text-muted">No license has been issued to this shop yet. Contact PrintKaro Super Admin to activate your plan.</p>
+        <div class="card card-pk p-4 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
+            <p class="mb-0 text-muted">No license has been issued to this shop yet. Claim a free demo (if available) or purchase a plan to generate your license code.</p>
+            <a href="{{ route('shop.plans.index') }}" class="btn btn-pk-primary btn-sm flex-shrink-0">
+                <i class="bi bi-bag-check me-1"></i> Claim Demo / Purchase Plan
+            </a>
         </div>
     @endif
 </div>

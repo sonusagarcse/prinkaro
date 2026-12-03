@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Shop;
 
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
 use App\Models\License;
 use App\Models\LicenseDevice;
 use App\Models\Shop;
@@ -30,7 +31,17 @@ class ShopLicenseController extends Controller
             ->first();
 
         $quota = app(\App\Services\PlanQuotaService::class)->getUsageSummary($shop);
-        $licenseKeyPlain = ($license && $license->isValidForUse()) ? $license->decryptPlainKey() : null;
+
+        $licenseKeyPlain = null;
+        if ($license && $license->isValidForUse() && Gate::allows('manageStaff', $shop)) {
+            $licenseKeyPlain = $license->decryptPlainKey();
+            if ($licenseKeyPlain !== null) {
+                AuditLog::record('license.key_viewed', $request->user(), $license, null, [
+                    'surface' => 'shop.license.index',
+                    'shop_id' => $shop->id,
+                ], $request);
+            }
+        }
 
         return view('shop.license', compact('shop', 'license', 'quota', 'licenseKeyPlain'));
     }

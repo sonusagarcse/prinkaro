@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\Document;
 use App\Models\Order;
 use App\Models\Shop;
+use App\Services\CashOrderService;
 use App\Services\PaymentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -15,8 +16,10 @@ use Symfony\Component\HttpFoundation\Response;
 
 class OrderAndPaymentController extends Controller
 {
-    public function __construct(private readonly PaymentService $paymentService)
-    {
+    public function __construct(
+        private readonly PaymentService $paymentService,
+        private readonly CashOrderService $cashOrderService
+    ) {
     }
 
     public function createOrder(Request $request): JsonResponse
@@ -36,11 +39,29 @@ class OrderAndPaymentController extends Controller
             'coupon_code' => ['nullable', 'string', 'max:50'],
             'customer_name' => ['nullable', 'string', 'max:120'],
             'customer_mobile' => ['nullable', 'string', 'max:20'],
+            'payment_mode' => ['nullable', 'in:online,cash'],
+            'idempotency_key' => ['nullable', 'string', 'max:100'],
         ]);
 
         $shop = Shop::with('settings')->where('slug', $validated['shop_slug'])->firstOrFail();
         if ($shop->status !== Shop::STATUS_ACTIVE || !$shop->qr_enabled) {
             return response()->json(['success' => false, 'message' => 'Shop is not accepting orders.'], Response::HTTP_FORBIDDEN);
+        }
+
+        $paymentMode = $validated['payment_mode'] ?? Order::MODE_ONLINE;
+        $onlineOn = (bool) ($shop->settings?->online_payment_enabled ?? true);
+        $cashOn = (bool) ($shop->settings?->cash_payment_enabled ?? false);
+
+        if (!$onlineOn && !$cashOn) {
+            return response()->json(['success' => false, 'message' => 'Checkout is currently unavailable: no payment method is enabled by this shop.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        if ($paymentMode === Order::MODE_ONLINE && !$onlineOn) {
+            return response()->json(['success' => false, 'message' => 'Online payment is disabled for this shop.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        if ($paymentMode === Order::MODE_CASH && !$cashOn) {
+            return response()->json(['success' => false, 'message' => 'Cash payment is disabled for this shop.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         $document = Document::where('id', $validated['document_id'])
@@ -55,8 +76,39 @@ class OrderAndPaymentController extends Controller
             );
         }
 
+        $idempotencyKey = $validated['idempotency_key'] ?? ($request->header('X-Idempotency-Key') ?: null);
+        $safeIdem = $idempotencyKey ? mb_substr((string) $idempotencyKey, 0, 100) : null;
+
+        if ($paymentMode === Order::MODE_CASH) {
+            $order = $this->cashOrderService->createCashOrder($shop, $document, $validated, $customer, $safeIdem);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Cash print order submitted! Show your Print Code to the shopkeeper.',
+                'data' => [
+                    'order_id' => $order->id,
+                    'order_number' => $order->order_number,
+                    'payment_mode' => Order::MODE_CASH,
+                    'print_code' => $order->print_code,
+                    'approval_status' => $order->approval_status,
+                    'payment_status' => $order->payment_status,
+                    'print_authorized' => false,
+                    'total_amount' => $order->total_amount,
+                    'currency' => $order->currency,
+                    'tracking_url' => route('customer.orders.track', $order->order_number),
+                ],
+            ], Response::HTTP_CREATED);
+        }
+
         try {
-            $result = $this->paymentService->createOrderAndRazorpayOrder($shop, $document, $validated, $customer);
+            $result = $this->paymentService->createOrderAndRazorpayOrder(
+                $shop,
+                $document,
+                $validated,
+                $customer,
+                'qr_portal',
+                $safeIdem
+            );
         } catch (RuntimeException $e) {
             return response()->json([
                 'success' => false,
@@ -66,15 +118,13 @@ class OrderAndPaymentController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => !empty($result['bypassed'])
-                ? 'Gateway bypassed (Test Mode). Print job queued directly!'
-                : 'Order created. Complete Razorpay payment to queue print job.',
+            'message' => 'Order created. Complete Razorpay payment to queue print job.',
             'data' => [
                 'order_id' => $result['order']->id,
                 'order_number' => $result['order']->order_number,
+                'payment_mode' => Order::MODE_ONLINE,
                 'total_amount' => $result['order']->total_amount,
                 'currency' => $result['order']->currency,
-                'gateway_bypassed' => !empty($result['bypassed']),
                 'razorpay_order_id' => $result['razorpay_order_id'],
                 'razorpay_key_id' => $result['razorpay_key_id'],
                 'amount_paise' => $result['amount_paise'],
@@ -93,6 +143,11 @@ class OrderAndPaymentController extends Controller
             'success' => true,
             'data' => [
                 'order_number' => $order->order_number,
+                'print_code' => $order->print_code,
+                'payment_mode' => $order->payment_mode ?: Order::MODE_ONLINE,
+                'approval_status' => $order->approval_status,
+                'print_authorized' => (bool) $order->print_authorized,
+                'rejection_reason' => $order->rejection_reason,
                 'status' => $order->status,
                 'payment_status' => $order->payment_status,
                 'total_amount' => $order->total_amount,

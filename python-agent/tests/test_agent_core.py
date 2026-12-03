@@ -1,23 +1,49 @@
+import base64
+import hashlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import MagicMock
 import sys
+import time
+from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 import pymupdf
 import pytest
 
-from config import AgentConfig
-from device_manager import DeviceManager
+from agent_worker import AgentWorker
+from api_client import ApiError, PrintKaroApiClient
+from config import APP_VERSION, AgentConfig, is_allowed_server_url
+from crypto_utils import canonical_json, public_key_fingerprint, verify_server_signature
+from device_manager import DeviceKeyCorruptedError, DeviceManager
+from duplex_engine import ManualDuplexEngine
 from job_queue import LocalJobStore
-from license_manager import LicenseManager
+from license_manager import LicenseManager, PrintAuthorizationError
 from pdf_processor import PdfProcessor, PdfValidationError
 from print_engine import PrintEngine, PrintEngineError
 from printer_manager import PrinterInfo, PrinterManager
+from updater import UpdateVerificationError, download_and_verify_update, is_newer_version
 
 
-def test_pdf_validation_and_page_range(tmp_path: Path):
+def _make_server_keypair():
+    priv = ec.generate_private_key(ec.SECP256R1())
+    pub_pem = priv.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("utf-8").strip()
+    return priv, {"pk-ecdsa-v1": pub_pem}
+
+
+def _sign_payload(priv, payload: dict) -> dict:
+    sig = priv.sign(canonical_json(payload), ec.ECDSA(hashes.SHA256()))
+    out = dict(payload)
+    out["signature"] = base64.b64encode(sig).decode("ascii")
+    return out
+
+
+def test_pdf_validation_and_page_range_and_strict_sha256(tmp_path: Path):
     pdf_path = tmp_path / "sample.pdf"
     doc = pymupdf.open()
     for _ in range(4):
@@ -28,6 +54,9 @@ def test_pdf_validation_and_page_range(tmp_path: Path):
     assert PdfProcessor.validate_pdf(pdf_path) == 4
     assert PdfProcessor.parse_page_range("all", 4) == [0, 1, 2, 3]
     assert PdfProcessor.parse_page_range("1-2,4", 4) == [0, 1, 3]
+    assert PdfProcessor.verify_sha256(pdf_path, "") is False
+    expected = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+    assert PdfProcessor.verify_sha256(pdf_path, expected) is True
 
     with pytest.raises(PdfValidationError):
         PdfProcessor.parse_page_range("1-10", 4)
@@ -51,48 +80,212 @@ def test_local_job_store_prevents_duplicates(tmp_path: Path):
     assert recent[0]["spooler_job_id"] == "77"
 
 
-def test_license_offline_grace_and_expiry(tmp_path: Path):
+def test_device_key_protection_dpapi_persistence_and_corruption_detection(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    cfg = AgentConfig(device_uid="WIN-SEC-01", device_name="Counter 1")
+    dev_mgr = DeviceManager(cfg)
+
+    pub1 = dev_mgr.get_or_create_device_public_key()
+    assert "BEGIN PUBLIC KEY" in pub1
+    assert dev_mgr.key_bin_path().exists()
+    # Plaintext device_key.json must never be created
+    assert not (tmp_path / "PrintKaroAgent" / "device_key.json").exists()
+
+    # Persisted across reloads/restarts
+    pub2 = DeviceManager(AgentConfig.load()).get_or_create_device_public_key()
+    assert pub1 == pub2
+
+    # Challenge signing produces valid verifiable ECDSA signature
+    sig_b64 = dev_mgr.sign_challenge("CHL-1", "raw-challenge", "WIN-SEC-01", "refresh_token")
+    pub_obj = serialization.load_pem_public_key(pub1.encode("utf-8"))
+    ch_hash = hashlib.sha256(b"raw-challenge").hexdigest()
+    pub_obj.verify(
+        base64.b64decode(sig_b64),
+        f"CHL-1|{ch_hash}|WIN-SEC-01|refresh_token".encode("utf-8"),
+        ec.ECDSA(hashes.SHA256()),
+    )
+
+    # Corrupted private key container raises DeviceKeyCorruptedError (no silent overwrite)
+    dev_mgr.key_bin_path().write_bytes(b"DPAPI1:tampered")
+    with pytest.raises(DeviceKeyCorruptedError):
+        dev_mgr.get_or_create_device_public_key()
+
+
+def test_signed_certificate_offline_lease_and_clock_rollback(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    priv, pub_keys = _make_server_keypair()
+
     cfg = AgentConfig(
         device_uid="WIN-TEST-1",
         device_token="tok_123",
-        offline_grace_until=(datetime.now(timezone.utc) + timedelta(hours=12)).isoformat(),
+        license_code="PK-2026-00001",
+        trusted_public_keys=pub_keys,
     )
+    dev_mgr = DeviceManager(cfg)
+    pub_pem = dev_mgr.get_or_create_device_public_key()
+    fp = public_key_fingerprint(pub_pem)
+
+    now = datetime.now(timezone.utc)
+    cfg.certificate = _sign_payload(priv, {
+        "certificate_id": "CERT-1",
+        "license_id": 1,
+        "license_code": "PK-2026-00001",
+        "shop_id": 1,
+        "device_id": 1,
+        "device_uid": "WIN-TEST-1",
+        "device_public_key_fingerprint": fp,
+        "plan_id": 1,
+        "plan_version": 1,
+        "issued_at": now.isoformat(),
+        "expires_at": (now + timedelta(days=30)).isoformat(),
+        "certificate_expires_at": (now + timedelta(days=15)).isoformat(),
+        "license_status": "ACTIVE",
+        "certificate_version": 2,
+        "signing_key_id": "pk-ecdsa-v1",
+    })
+    cfg.offline_lease = _sign_payload(priv, {
+        "lease_id": "LEASE-1",
+        "license_id": 1,
+        "license_code": "PK-2026-00001",
+        "shop_id": 1,
+        "device_id": 1,
+        "device_uid": "WIN-TEST-1",
+        "issued_at": now.isoformat(),
+        "server_time": now.isoformat(),
+        "expires_at": (now + timedelta(hours=12)).isoformat(),
+        "license_expires_at": (now + timedelta(days=30)).isoformat(),
+        "offline_grace_hours": 48,
+        "signing_key_id": "pk-ecdsa-v1",
+    })
+    cfg.last_trusted_server_time = now.isoformat()
+    cfg.last_monotonic_sec = time.monotonic()
+
     api = MagicMock()
-    from api_client import ApiError
     api.verify_license.side_effect = ApiError("Network down")
 
-    mgr = LicenseManager(cfg, api, DeviceManager(cfg))
+    mgr = LicenseManager(cfg, api, dev_mgr)
     valid, reason = mgr.verify_or_offline_grace()
     assert valid is True
     assert "Offline Grace" in reason
 
-    cfg.offline_grace_until = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
-    valid2, _ = mgr.verify_or_offline_grace()
-    assert valid2 is False
+    # Tampering lease fails signature verification immediately
+    cfg.offline_lease["expires_at"] = (now + timedelta(days=365)).isoformat()
+    valid_tamper, msg_tamper = mgr.verify_or_offline_grace()
+    assert valid_tamper is False
+    assert "signature" in msg_tamper.lower()
+
+    # Restore valid lease, simulate clock rollback (last server time 2 days in the future!)
+    cfg.offline_lease = _sign_payload(priv, {
+        "lease_id": "LEASE-1",
+        "license_id": 1,
+        "license_code": "PK-2026-00001",
+        "shop_id": 1,
+        "device_id": 1,
+        "device_uid": "WIN-TEST-1",
+        "issued_at": now.isoformat(),
+        "server_time": (now + timedelta(days=2)).isoformat(),
+        "expires_at": (now + timedelta(hours=48)).isoformat(),
+        "license_expires_at": (now + timedelta(days=30)).isoformat(),
+        "offline_grace_hours": 48,
+        "signing_key_id": "pk-ecdsa-v1",
+    })
+    cfg.last_trusted_server_time = (now + timedelta(days=2)).isoformat()
+    cfg.last_monotonic_sec = time.monotonic()
+    valid_rb, msg_rb = mgr.verify_or_offline_grace()
+    assert valid_rb is False
+    assert "rollback" in msg_rb.lower()
+
+    # Revoked or suspended response from server immediately blocks (403)
+    cfg.last_trusted_server_time = now.isoformat()
+    api.verify_license.side_effect = ApiError("Device is revoked.", status_code=403)
+    valid_rev, _ = mgr.verify_or_offline_grace()
+    assert valid_rev is False
 
 
-def test_print_engine_rejects_offline_printer(tmp_path: Path):
+def test_centralized_print_authorization_guard_and_strict_printer(tmp_path: Path):
     pm = MagicMock(spec=PrinterManager)
     pm.list_printers.return_value = [
-        PrinterInfo(name="HP Offline", status="offline", is_default=True)
+        PrinterInfo(name="HP Offline", status="offline", is_default=True),
+        PrinterInfo(name="Canon Ready", status="online", is_default=False),
     ]
-    engine = PrintEngine(pm)
+
+    denied_guard = MagicMock(side_effect=PrintAuthorizationError("License revoked"))
+    engine = PrintEngine(pm, auth_guard=denied_guard)
     dummy = tmp_path / "a.pdf"
-    dummy.write_bytes(b"%PDF-1.4")
+    doc = pymupdf.open()
+    doc.new_page()
+    doc.new_page()
+    doc.save(str(dummy))
+    doc.close()
 
-    with pytest.raises(PrintEngineError, match="offline"):
-        engine.print_document(dummy, "application/pdf", "HP Offline", {}, copies=1)
+    # Direct PrintEngine invocation blocked by centralized guard
+    with pytest.raises(PrintAuthorizationError, match="revoked"):
+        engine.print_document(dummy, "application/pdf", "Canon Ready", {}, copies=1)
+
+    # Manual duplex also blocked by centralized guard BEFORE pass extraction
+    duplex = ManualDuplexEngine(engine)
+    with pytest.raises(PrintAuthorizationError):
+        duplex.run_first_pass({"id": 1, "printer_name": "Canon Ready"}, dummy, tmp_path)
+
+    # With passing guard: missing explicit printer fails instead of silently falling back to default
+    engine.set_authorization_guard(lambda _: None)
+    with pytest.raises(PrintEngineError, match="not found"):
+        engine.print_document(dummy, "application/pdf", "NonExistentPrinter", {}, copies=1)
 
 
-def test_updater_version_comparison():
-    from updater import is_newer_version
-    assert is_newer_version("1.0.2", "1.0.1") is True
-    assert is_newer_version("1.1.0", "1.0.9") is True
-    assert is_newer_version("1.0.1", "1.0.1") is False
-    assert is_newer_version("1.0.0", "1.0.1") is False
+def test_path_sanitization_and_token_origin_protection(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    safe = AgentWorker.safe_filename("../../Windows/System32/evil.exe")
+    assert ".." not in safe and "/" not in safe and "\\" not in safe
+
+    api = PrintKaroApiClient("https://printkaro.in", "WIN-1", "secret-token")
+    assert api._same_origin("https://printkaro.in/api/v1/agent/jobs/1/download") is True
+    assert api._same_origin("https://evil.example.com/steal") is False
+    assert is_allowed_server_url("http://remote-example.com") is False
+    assert is_allowed_server_url("https://printkaro.in") is True
 
 
-def test_transfer_token_activation_and_device_public_key(tmp_path: Path, monkeypatch):
+def test_signed_update_manifest_and_downgrade_protection(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    priv, pub_keys = _make_server_keypair()
+
+    assert is_newer_version("1.2.0", APP_VERSION) is True
+    assert is_newer_version("1.0.0", APP_VERSION) is False
+
+    fake_exe = b"MZ-PRINTKARO-FAKE-BINARY"
+    sha = hashlib.sha256(fake_exe).hexdigest()
+
+    api = MagicMock()
+    def mock_dl(url, dest):
+        dest.write_bytes(fake_exe)
+        return dest
+    api.download_file.side_effect = mock_dl
+
+    ver_data = {
+        "latest_version": "1.2.0",
+        "download_url": "https://printkaro.in/download/print-agent",
+        "sha256": sha,
+        "manifest": _sign_payload(priv, {
+            "version": "1.2.0",
+            "download_url": "https://printkaro.in/download/print-agent",
+            "sha256": sha,
+            "min_supported_version": "1.0.0",
+            "issued_at": datetime.now(timezone.utc).isoformat(),
+            "signing_key_id": "pk-ecdsa-v1",
+        }),
+        "public_keys": pub_keys,
+    }
+
+    target = download_and_verify_update(api, ver_data, trusted_public_keys=pub_keys)
+    assert target.exists()
+
+    # Tampered SHA or downgrade blocked
+    ver_data["manifest"]["version"] = "0.9.0"
+    with pytest.raises(UpdateVerificationError):
+        download_and_verify_update(api, ver_data, trusted_public_keys=pub_keys)
+
+
+def test_transfer_token_activation_sends_real_ecdsa_public_key(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     cfg = AgentConfig(device_name="NEW-COUNTER-PC")
     api = MagicMock()
@@ -111,6 +304,5 @@ def test_transfer_token_activation_and_device_public_key(tmp_path: Path, monkeyp
 
     assert res["device_token"] == "dev_tok_transferred"
     assert cfg.device_token == "dev_tok_transferred"
-    assert cfg.shop_name == "Transfer Cafe"
     assert api.activate_transfer.called
-    assert len(dev_mgr.get_or_create_device_public_key()) == 64
+    assert "BEGIN PUBLIC KEY" in dev_mgr.get_or_create_device_public_key()

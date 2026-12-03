@@ -7,145 +7,251 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="{{ asset('css/printing-journey.css') }}" rel="stylesheet">
     <style>
         :root {
-            --stone-50: #fafaf9;
-            --stone-100: #f5f5f4;
-            --stone-200: #e7e5e4;
-            --stone-600: #57534e;
-            --stone-800: #292524;
-            --stone-900: #1c1917;
-            --stone-950: #0c0a09;
-            --rose-600: #e11d48;
-            --rose-700: #be123c;
+            --mint-50: #f3fbf6;
+            --mint-100: #e8f6ee;
+            --mint-200: #d1fae5;
+            --slate-50: #f8fafc;
+            --slate-100: #f1f5f9;
+            --slate-200: #e2e8f0;
+            --slate-600: #475569;
+            --slate-700: #334155;
+            --slate-800: #1e293b;
+            --slate-900: #0f172a;
+            --slate-950: #020617;
+            --emerald-500: #22c55e;
+            --emerald-600: #16a34a;
+            --emerald-700: #15803d;
         }
         body {
             font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-            background-color: var(--stone-50);
-            color: var(--stone-900);
+            background-color: #ffffff;
+            color: var(--slate-900);
             line-height: 1.6;
         }
-        .nav-stone {
-            background: rgba(250, 250, 249, 0.92);
+        .pk-nav-shell {
+            position: sticky;
+            top: 0;
+            z-index: 1030;
+            padding: 10px 0;
+            transition: transform 0.28s ease, opacity 0.24s ease, padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+            background: rgba(232, 246, 238, 0.85);
             backdrop-filter: blur(12px);
-            border-bottom: 1px solid var(--stone-200);
+            -webkit-backdrop-filter: blur(12px);
+        }
+        .pk-nav-inner {
+            transition: max-width 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+                        border-radius 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+                        background-color 0.35s ease,
+                        box-shadow 0.35s ease,
+                        border-color 0.35s ease,
+                        padding 0.35s ease;
+            border: 1px solid transparent;
+        }
+        .pk-nav-shell.is-scrolled {
+            background: transparent;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+            padding: 12px 12px;
+        }
+        .pk-nav-shell.is-scrolled .pk-nav-inner {
+            max-width: 1040px;
+            background: rgba(255, 255, 255, 0.92);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border: 1px solid rgba(15, 23, 42, 0.08);
+            border-radius: 999px;
+            padding-left: 20px !important;
+            padding-right: 20px !important;
+            box-shadow: 0 14px 36px -12px rgba(15, 23, 42, 0.14);
+        }
+        @media (max-width: 991.98px) {
+            .pk-nav-shell.is-mobile-hidden {
+                transform: translateY(-115%);
+                opacity: 0;
+                pointer-events: none;
+            }
+            .pk-nav-shell.is-scrolled .pk-nav-inner {
+                border-radius: 22px;
+            }
         }
         .brand-mark {
             width: 36px; height: 36px; border-radius: 10px;
-            background: var(--stone-900); color: #fff;
+            background: var(--emerald-600); color: #fff;
             display: inline-flex; align-items: center; justify-content: center;
+            box-shadow: 0 6px 14px -4px rgba(22, 163, 74, 0.45);
         }
-        .btn-rose {
-            background: var(--rose-600); color: #fff; border: 0;
-            font-weight: 700; border-radius: 10px; padding: 10px 20px;
+        .btn-emerald, .btn-rose {
+            background: var(--emerald-600); color: #fff; border: 0;
+            font-weight: 700; border-radius: 999px; padding: 10px 22px;
+            transition: transform 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
         }
-        .btn-rose:hover { background: var(--rose-700); color: #fff; }
-        .btn-stone-outline {
-            background: #fff; color: var(--stone-900);
-            border: 1px solid var(--stone-200); font-weight: 600; border-radius: 10px; padding: 10px 20px;
+        .btn-emerald:hover, .btn-rose:hover {
+            background: var(--emerald-700); color: #fff;
+            transform: translateY(-1px);
+            box-shadow: 0 10px 22px -8px rgba(22, 163, 74, 0.55);
         }
-        .btn-stone-outline:hover { background: var(--stone-100); color: var(--stone-950); }
+        .btn-clean-outline, .btn-stone-outline {
+            background: #fff; color: var(--slate-900);
+            border: 1px solid var(--slate-200); font-weight: 600; border-radius: 999px; padding: 10px 22px;
+            transition: background-color 0.2s ease, border-color 0.2s ease;
+        }
+        .btn-clean-outline:hover, .btn-stone-outline:hover {
+            background: var(--slate-100); color: var(--slate-950); border-color: #cbd5e1;
+        }
+        .hero-mint {
+            background:
+                radial-gradient(60% 70% at 85% 20%, rgba(34, 197, 94, 0.14), transparent 70%),
+                linear-gradient(180deg, var(--mint-100) 0%, #f5fbf7 75%, #ffffff 100%);
+        }
         .hero-title {
-            font-size: clamp(2.1rem, 4vw, 3.25rem);
-            font-weight: 800; letter-spacing: -0.03em; line-height: 1.14; color: var(--stone-950);
+            font-size: clamp(1.78rem, 6.4vw, 3.45rem);
+            font-weight: 800; letter-spacing: -0.035em; line-height: 1.14; color: var(--slate-950);
         }
-        .stone-card {
+        section h2 {
+            font-size: clamp(1.38rem, 4.4vw, 2.05rem);
+            line-height: 1.22;
+            letter-spacing: -0.02em;
+        }
+        @media (max-width: 767.98px) {
+            .hero-mint { padding-top: 2rem !important; padding-bottom: 2.25rem !important; }
+            .hero-mint .fs-5 { font-size: 0.98rem !important; line-height: 1.55; }
+            .hero-mint .btn-lg { font-size: 0.92rem; padding: 0.65rem 1.25rem; }
+            .hero-studio-card { padding: 8px; border-radius: 20px; }
+            .hero-float-pill { left: 14px; right: 14px; bottom: 14px; padding: 10px 12px; }
+            .check-pill { font-size: 0.76rem; padding: 5px 11px; }
+            .dark-showcase .btn-lg { font-size: 0.88rem !important; padding: 0.72rem 1.1rem !important; width: 100%; justify-content: center; }
+            #compare th, #compare td { padding: 0.65rem 0.75rem !important; font-size: 0.8rem; }
+        }
+        .hero-studio-card {
+            position: relative;
             background: #fff;
-            border: 1px solid var(--stone-200);
+            border: 1px solid rgba(15, 23, 42, 0.08);
+            border-radius: 26px;
+            padding: 12px;
+            box-shadow: 0 28px 60px -18px rgba(15, 23, 42, 0.16);
+        }
+        .hero-studio-img {
+            width: 100%;
+            height: 360px;
+            object-fit: cover;
             border-radius: 18px;
+            display: block;
+        }
+        @media (max-width: 991.98px) {
+            .hero-studio-img { height: 270px; }
+        }
+        .hero-float-pill {
+            position: absolute;
+            left: 24px;
+            right: 24px;
+            bottom: 24px;
+            background: rgba(255, 255, 255, 0.94);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(15, 23, 42, 0.08);
+            border-radius: 16px;
+            padding: 12px 14px;
+            box-shadow: 0 12px 28px -8px rgba(15, 23, 42, 0.18);
+        }
+        .clean-card, .stone-card {
+            background: #fff;
+            border: 1px solid var(--slate-200);
+            border-radius: 20px;
+            transition: transform 0.25s ease, box-shadow 0.25s ease;
+        }
+        .clean-card:hover, .stone-card:hover {
+            box-shadow: 0 18px 38px -18px rgba(15, 23, 42, 0.12);
         }
         .dark-showcase {
-            background: #141211;
+            background: linear-gradient(135deg, #0f172a 0%, #111827 100%);
             color: #fff;
-            border: 1px solid var(--stone-800);
-            border-radius: 24px;
-        }
-        .standee-frame {
-            background: #fff;
-            border: 2px solid var(--stone-900);
-            border-radius: 20px;
-            padding: 20px;
-            box-shadow: 0 20px 40px -15px rgba(12, 10, 9, 0.14);
+            border: 1px solid var(--slate-800);
+            border-radius: 26px;
         }
         .step-num {
-            width: 32px; height: 32px; border-radius: 8px;
-            background: var(--stone-900); color: #fff;
-            font-weight: 800; font-size: 0.85rem;
+            width: 36px; height: 36px; border-radius: 12px;
+            background: var(--mint-100); color: var(--emerald-700);
+            font-weight: 800; font-size: 0.9rem;
             display: inline-flex; align-items: center; justify-content: center;
         }
         .check-pill {
             display: inline-flex; align-items: center; gap: 6px;
-            font-size: 0.85rem; font-weight: 600; color: var(--stone-800);
-            background: #fff; border: 1px solid var(--stone-200);
-            padding: 6px 12px; border-radius: 999px;
+            font-size: 0.85rem; font-weight: 600; color: var(--slate-800);
+            background: #fff; border: 1px solid rgba(15, 23, 42, 0.08);
+            padding: 7px 14px; border-radius: 999px;
+            box-shadow: 0 4px 12px -6px rgba(15, 23, 42, 0.08);
         }
         .pricing-featured {
-            border: 2px solid var(--rose-600);
-            box-shadow: 0 18px 36px -12px rgba(225, 29, 72, 0.16);
+            border: 2px solid var(--emerald-600);
+            box-shadow: 0 20px 42px -14px rgba(22, 163, 74, 0.18);
         }
         .accordion-button:not(.collapsed) {
-            background-color: var(--stone-100);
-            color: var(--stone-950);
+            background-color: var(--mint-50);
+            color: var(--slate-950);
             box-shadow: none;
         }
     </style>
 </head>
 <body>
 @if(!empty($site['announcement_banner']))
-    <div class="text-center py-2 px-3 small fw-semibold text-white" style="background: var(--rose-600);">
+    <div class="text-center py-2 px-3 small fw-semibold text-white" style="background: var(--slate-900);">
         {{ $site['announcement_banner'] }}
     </div>
 @endif
 
-<nav class="navbar navbar-expand-lg nav-stone sticky-top py-2">
-    <div class="container">
-        <a class="navbar-brand d-flex align-items-center gap-2 fw-bold text-dark" href="{{ route('home') }}">
-            <span class="brand-mark"><i class="bi bi-qr-code-scan"></i></span>
-            <span>{{ $site['site_brand_name'] }}</span>
-        </a>
-        <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav">
-            <span class="navbar-toggler-icon"></span>
-        </button>
-        <div class="collapse navbar-collapse" id="mainNav">
-            <ul class="navbar-nav mx-auto gap-lg-3 fw-medium small">
-                <li class="nav-item"><a class="nav-link text-dark" href="#how-it-works">How It Works</a></li>
-                <li class="nav-item"><a class="nav-link text-dark" href="#compare">Compare</a></li>
-                <li class="nav-item"><a class="nav-link text-dark" href="#pricing">Pricing</a></li>
-                <li class="nav-item"><a class="nav-link text-dark" href="{{ route('about') }}">About</a></li>
-                <li class="nav-item"><a class="nav-link text-dark" href="{{ route('contact') }}">Contact</a></li>
-            </ul>
-            <div class="d-flex align-items-center gap-2 mt-3 mt-lg-0">
-                @auth
-                    <a href="{{ auth()->user()->dashboardRoute() }}" class="btn btn-rose btn-sm px-3">Open Dashboard</a>
-                @else
-                    <a href="{{ route('login') }}" class="btn btn-stone-outline btn-sm px-3">Login</a>
-                    <a href="{{ route('register') }}" class="btn btn-rose btn-sm px-3">Start Free Trial</a>
-                @endauth
+<header id="pkNavbar" class="pk-nav-shell">
+    <nav class="navbar navbar-expand-lg py-1">
+        <div class="container pk-nav-inner py-1">
+            <a class="navbar-brand d-flex align-items-center gap-2 fw-bold text-dark" href="{{ route('home') }}">
+                <span class="brand-mark"><i class="bi bi-qr-code-scan"></i></span>
+                <span>{{ $site['site_brand_name'] }}</span>
+            </a>
+            <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="mainNav">
+                <ul class="navbar-nav mx-auto gap-lg-3 fw-medium small">
+                    <li class="nav-item"><a class="nav-link text-dark" href="#how-it-works">How It Works</a></li>
+                    <li class="nav-item"><a class="nav-link text-dark" href="#compare">Compare</a></li>
+                    <li class="nav-item"><a class="nav-link text-dark" href="#pricing">Pricing</a></li>
+                    <li class="nav-item"><a class="nav-link text-dark" href="{{ route('about') }}">About</a></li>
+                    <li class="nav-item"><a class="nav-link text-dark" href="{{ route('contact') }}">Contact</a></li>
+                </ul>
+                <div class="d-flex align-items-center gap-2 mt-3 mt-lg-0">
+                    @auth
+                        <a href="{{ auth()->user()->dashboardRoute() }}" class="btn btn-emerald btn-sm px-3">Open Dashboard</a>
+                    @else
+                        <a href="{{ route('login') }}" class="btn btn-clean-outline btn-sm px-3">Login</a>
+                        <a href="{{ route('register') }}" class="btn btn-emerald btn-sm px-3">Start Free Trial</a>
+                    @endauth
+                </div>
             </div>
         </div>
-    </div>
-</nav>
+    </nav>
+</header>
 
-<section class="py-5">
-    <div class="container py-lg-3">
+<section class="hero-mint py-5">
+    <div class="container py-lg-4">
         <div class="row align-items-center g-5">
-            <div class="col-lg-7">
-                <div class="d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill bg-white border mb-3 small fw-semibold">
+            <div class="col-lg-6">
+                <div class="d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill bg-white border mb-3 small fw-semibold shadow-sm">
                     <span class="rounded-circle bg-success d-inline-block" style="width:8px;height:8px;"></span>
                     <span>{{ $site['hero_badge'] }}</span>
                 </div>
                 <h1 class="hero-title mb-3">
                     {{ $site['hero_title_line1'] }}<br>
-                    <span style="color: var(--rose-600);">{{ $site['hero_title_highlight'] }}</span> {{ $site['hero_title_line2'] }}
+                    <span style="color: var(--emerald-600);">{{ $site['hero_title_highlight'] }}</span> {{ $site['hero_title_line2'] }}
                 </h1>
-                <p class="fs-5 mb-4" style="color: var(--stone-600); max-width: 600px;">
+                <p class="fs-5 mb-4" style="color: var(--slate-600); max-width: 580px;">
                     {{ $site['hero_subtitle'] }}
                 </p>
                 <div class="d-flex flex-wrap gap-3 mb-4">
-                    <a href="{{ route('register') }}" class="btn btn-rose btn-lg px-4">
+                    <a href="{{ route('register') }}" class="btn btn-emerald btn-lg px-4">
                         {{ $site['hero_cta_primary'] }} <i class="bi bi-arrow-right ms-1"></i>
                     </a>
-                    <a href="#how-it-works" class="btn btn-stone-outline btn-lg px-4">
+                    <a href="#how-it-works" class="btn btn-clean-outline btn-lg px-4">
                         {{ $site['hero_cta_secondary'] }}
                     </a>
                 </div>
@@ -156,32 +262,18 @@
                 </div>
             </div>
 
-            <div class="col-lg-5">
-                <div class="standee-frame">
-                    <div class="d-flex justify-content-between align-items-center pb-3 mb-3 border-bottom">
-                        <div>
-                            <div class="small text-uppercase fw-bold" style="color: var(--rose-600); letter-spacing: .06em;">Counter Standee Preview</div>
-                            <div class="fw-bold">{{ $site['demo_shop_name'] }}</div>
-                        </div>
-                        <span class="badge bg-dark">LIVE AGENT</span>
-                    </div>
-                    <div class="row g-3 align-items-center">
-                        <div class="col-5 text-center p-3 rounded-3" style="background: var(--stone-100);">
-                            <i class="bi bi-qr-code" style="font-size: 4.5rem; color: var(--stone-950);"></i>
-                            <div class="fw-bold small mt-1">SCAN TO PRINT</div>
-                            <div class="text-muted" style="font-size: 0.7rem;">UPI &bull; PDF &bull; Photo</div>
-                        </div>
-                        <div class="col-7">
-                            <div class="p-2 px-3 rounded-3 mb-2 border" style="background: var(--stone-50);">
-                                <div class="d-flex justify-content-between small fw-bold">
-                                    <span>{{ $site['demo_file_name'] }}</span>
-                                    <span class="text-success">PAID ₹{{ $site['demo_amount'] }}</span>
-                                </div>
-                                <div class="text-muted" style="font-size: 0.75rem;">A4 &bull; B&amp;W &bull; 2 Pages &bull; UPI</div>
+            <div class="col-lg-6">
+                <div class="hero-studio-card">
+                    <img src="{{ asset('images/hero-printkaro.jpg') }}" alt="PrintKaro QR Automated Print Counter" class="hero-studio-img">
+                    <div class="hero-float-pill">
+                        <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap">
+                            <div>
+                                <div class="text-uppercase fw-bold" style="font-size: 0.68rem; color: var(--emerald-700); letter-spacing: .06em;">Counter Standee Preview &bull; {{ $site['demo_shop_name'] }}</div>
+                                <div class="fw-bold text-dark small">{{ $site['demo_file_name'] }} <span class="text-muted fw-normal">&bull; A4 &bull; B&amp;W &bull; 2 Pages</span></div>
                             </div>
-                            <div class="p-2 px-3 rounded-3 border bg-white">
-                                <div class="small fw-semibold"><i class="bi bi-printer-fill text-primary me-1"></i> Canon / HP Spooler</div>
-                                <div class="text-success fw-bold" style="font-size: 0.75rem;">Auto-routed in 0.4s &rarr; Printing</div>
+                            <div class="text-end">
+                                <span class="badge rounded-pill" style="background: var(--mint-100); color: var(--emerald-700);">PAID ₹{{ $site['demo_amount'] }}</span>
+                                <div class="text-success fw-bold" style="font-size: 0.72rem;">Auto-routed in 0.4s &rarr; Printing</div>
                             </div>
                         </div>
                     </div>
@@ -190,6 +282,8 @@
         </div>
     </div>
 </section>
+
+<x-printing-journey-3d />
 
 <section id="how-it-works" class="py-5 border-top border-bottom bg-white">
     <div class="container py-2">
@@ -232,34 +326,55 @@
 
 <section class="py-5">
     <div class="container">
-        <div class="dark-showcase p-4 p-lg-5">
-            <div class="row align-items-center g-4">
+        <div class="dark-showcase p-4 p-lg-5 position-relative overflow-hidden" style="background: radial-gradient(75% 90% at 100% 0%, rgba(22, 163, 74, 0.18), transparent 60%), linear-gradient(135deg, #0f172a 0%, #0b1320 100%); border: 1px solid rgba(255,255,255,0.08);">
+            <div class="row align-items-center g-4 g-lg-5">
                 <div class="col-lg-7">
-                    <span class="badge mb-2" style="background: rgba(225, 29, 72, 0.2); color: #fda4af;">SMART ROUTING + WINDOWS AGENT</span>
-                    <h2 class="fw-bold mb-3">Dukaan Ka Print Ab Apne Aap — Even With Multiple Printers</h2>
-                    <p class="text-white-50 mb-4">
-                        Have 2 or 3 printers? PrintKaro's Smart Printer Routing automatically sends Color jobs to Color printers, balances load across busy queues, and fails over if one printer runs out of paper.
+                    <span class="badge rounded-pill px-3 py-2 mb-3 fw-semibold" style="background: rgba(34, 197, 94, 0.14); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.28); letter-spacing: 0.06em;">
+                        <i class="bi bi-windows me-1"></i> WINDOWS PRINT AGENT
+                    </span>
+                    <h2 class="fw-bold mb-2" style="letter-spacing: -0.025em;">Auto-Print Across Multiple Printers</h2>
+                    <p class="text-white-50 mb-4" style="max-width: 480px;">
+                        Automatically picks the fastest idle printer, balances queues, and prints paid jobs in seconds.
                     </p>
-                    <div class="d-flex flex-wrap gap-2 mb-4">
-                        <span class="badge bg-dark border border-secondary px-3 py-2">Outbound HTTPS (No Port Forwarding)</span>
-                        <span class="badge bg-dark border border-secondary px-3 py-2">48h Offline License Grace</span>
-                        <span class="badge bg-dark border border-secondary px-3 py-2">Auto-Delete Sensitive Docs</span>
+
+                    <div class="d-flex flex-wrap gap-3 small text-white-50 mb-4">
+                        <span><i class="bi bi-check-circle-fill text-success me-1"></i> Smart Load Balancing</span>
+                        <span><i class="bi bi-check-circle-fill text-success me-1"></i> Auto Paper Failover</span>
+                        <span><i class="bi bi-check-circle-fill text-success me-1"></i> Encrypted Outbound Sync</span>
                     </div>
-                    <a href="{{ route('agent.download') }}" class="btn btn-rose btn-sm px-4 py-2">
-                        <i class="bi bi-windows me-1"></i> Download Windows Print Agent (.exe)
-                    </a>
+
+                    <div class="d-flex flex-wrap align-items-center gap-3">
+                        <a href="{{ route('agent.download') }}" class="btn btn-lg d-inline-flex align-items-center gap-2 px-4 py-3 fw-bold rounded-pill text-white" style="background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%); border: 1px solid rgba(255, 255, 255, 0.28); box-shadow: 0 14px 34px -6px rgba(34, 197, 94, 0.6);">
+                            <i class="bi bi-windows fs-5"></i>
+                            <span>Download Windows Print Agent (.exe)</span>
+                            <i class="bi bi-download ms-1"></i>
+                        </a>
+                        <span class="small text-white-50">Windows 10 / 11 &bull; Plug &amp; Play</span>
+                    </div>
                 </div>
+
                 <div class="col-lg-5">
-                    <div class="p-4 rounded-4" style="background: #1c1917; border: 1px solid #292524;">
-                        <div class="small text-white-50 mb-2">Live Load Balancing Decision</div>
-                        <div class="d-flex justify-content-between py-2 border-bottom border-secondary small">
-                            <span>Canon Color (10 queued)</span><span class="text-warning">Busy</span>
+                    <div class="p-3 p-sm-4 rounded-4" style="background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.1); backdrop-filter: blur(10px);">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <span class="small fw-semibold text-white-50">Smart Queue Router</span>
+                            <span class="badge rounded-pill" style="background: rgba(34, 197, 94, 0.18); color: #4ade80;">
+                                <i class="bi bi-circle-fill me-1" style="font-size: 0.45rem;"></i> Live
+                            </span>
                         </div>
-                        <div class="d-flex justify-content-between py-2 border-bottom border-secondary small">
-                            <span>Epson Color (2 queued)</span><span class="text-success fw-bold">Selected &check;</span>
-                        </div>
-                        <div class="d-flex justify-content-between pt-2 small">
-                            <span>HP LaserJet (B&amp;W Only)</span><span class="text-secondary">Skipped</span>
+
+                        <div class="d-grid gap-2 small">
+                            <div class="d-flex justify-content-between align-items-center px-3 py-2 rounded-3" style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);">
+                                <span class="text-white-50"><i class="bi bi-printer me-2"></i>Canon Color <span class="opacity-75">(10 queued)</span></span>
+                                <span class="text-warning fw-semibold">Busy</span>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center px-3 py-2 rounded-3" style="background: rgba(34, 197, 94, 0.14); border: 1px solid rgba(34, 197, 94, 0.4);">
+                                <span class="text-white fw-semibold"><i class="bi bi-printer-fill text-success me-2"></i>Epson Color <span class="text-white-50 fw-normal">(2 queued)</span></span>
+                                <span class="badge rounded-pill bg-success">Selected &check;</span>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center px-3 py-2 rounded-3" style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);">
+                                <span class="text-white-50"><i class="bi bi-printer me-2"></i>HP LaserJet <span class="opacity-75">(B&amp;W)</span></span>
+                                <span class="text-secondary">Standby</span>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -273,11 +388,11 @@
         <h2 class="fw-bold mb-4">Traditional Counter vs PrintKaro Automated Kiosk</h2>
         <div class="table-responsive stone-card">
             <table class="table mb-0 align-middle">
-                <thead style="background: var(--stone-100);">
+                <thead style="background: var(--mint-50);">
                     <tr>
                         <th class="p-3">Daily Counter Problem</th>
                         <th class="p-3 text-muted">Traditional (WhatsApp / Pendrive)</th>
-                        <th class="p-3" style="color: var(--rose-600);">PrintKaro Automated</th>
+                        <th class="p-3" style="color: var(--emerald-700);">PrintKaro Automated</th>
                     </tr>
                 </thead>
                 <tbody class="small">
@@ -313,28 +428,28 @@
         <div class="row g-3">
             <div class="col-md-3">
                 <div class="stone-card p-4 h-100">
-                    <i class="bi bi-pc-display fs-3 mb-2 d-block" style="color: var(--rose-600);"></i>
+                    <i class="bi bi-pc-display fs-3 mb-2 d-block" style="color: var(--emerald-600);"></i>
                     <h6 class="fw-bold">Cyber Cafes</h6>
                     <p class="small text-muted mb-0">Stop crowding at your main PC during exam form &amp; admit card rush.</p>
                 </div>
             </div>
             <div class="col-md-3">
                 <div class="stone-card p-4 h-100">
-                    <i class="bi bi-building-check fs-3 mb-2 d-block" style="color: var(--rose-600);"></i>
+                    <i class="bi bi-building-check fs-3 mb-2 d-block" style="color: var(--emerald-600);"></i>
                     <h6 class="fw-bold">CSC &amp; Digital Seva</h6>
                     <p class="small text-muted mb-0">Keep working on e-Mitra / Jan Seva portals while walk-in prints run automatically.</p>
                 </div>
             </div>
             <div class="col-md-3">
                 <div class="stone-card p-4 h-100">
-                    <i class="bi bi-files fs-3 mb-2 d-block" style="color: var(--rose-600);"></i>
+                    <i class="bi bi-files fs-3 mb-2 d-block" style="color: var(--emerald-600);"></i>
                     <h6 class="fw-bold">College Xerox Shops</h6>
                     <p class="small text-muted mb-0">Handle 50-page notes, double-sided discounts, and multi-printer queues effortlessly.</p>
                 </div>
             </div>
             <div class="col-md-3">
                 <div class="stone-card p-4 h-100">
-                    <i class="bi bi-shop fs-3 mb-2 d-block" style="color: var(--rose-600);"></i>
+                    <i class="bi bi-shop fs-3 mb-2 d-block" style="color: var(--emerald-600);"></i>
                     <h6 class="fw-bold">Multi-Branch Stores</h6>
                     <p class="small text-muted mb-0">Manage staff roles, printers, pricing, and revenue reports from one cloud dashboard.</p>
                 </div>
@@ -356,7 +471,7 @@
                         <div class="d-flex justify-content-between align-items-center mb-2">
                             <h5 class="fw-bold mb-0">{{ $plan->name }}</h5>
                             @if($plan->slug === 'professional')
-                                <span class="badge" style="background: var(--rose-600);">MOST POPULAR</span>
+                                <span class="badge rounded-pill" style="background: var(--emerald-600);">MOST POPULAR</span>
                             @endif
                         </div>
                         <p class="small text-muted">{{ $plan->description }}</p>
@@ -378,6 +493,64 @@
             @endforeach
         </div>
     </div>
+</section>
+
+<section id="reviews" class="py-5 border-top bg-white">
+    <div class="container mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-end gap-2">
+            <div>
+                <span class="pj3d-eyebrow mb-2">Verified Shop Owners</span>
+                <h2 class="fw-bold mb-1">Trusted by Cyber Cafes &amp; Print Shops</h2>
+                <p class="text-muted mb-0 small">Real feedback submitted directly from PrintKaro shop dashboards.</p>
+            </div>
+            @if(($reviews ?? collect())->isNotEmpty())
+                <div class="small fw-semibold text-dark">
+                    <span class="text-warning">&#9733;</span>
+                    {{ number_format((float) $reviews->avg('rating'), 1) }} / 5.0
+                    <span class="text-muted">({{ $reviews->count() }} review{{ $reviews->count() > 1 ? 's' : '' }})</span>
+                </div>
+            @endif
+        </div>
+    </div>
+
+    @if(($reviews ?? collect())->isEmpty())
+        <div class="container">
+            <div class="stone-card p-4 text-center">
+                <p class="mb-2 fw-semibold">No shop reviews published yet.</p>
+                <p class="small text-muted mb-0">Registered shop owners can submit a review anytime from <strong>Shop Dashboard &rarr; Share Review</strong>.</p>
+            </div>
+        </div>
+    @elseif($reviews->count() === 1)
+        @php $rev = $reviews->first(); @endphp
+        <div class="container">
+            <div class="pk-review-card mx-auto">
+                <div class="text-warning mb-2">{{ str_repeat('★', $rev->rating) }}<span class="text-muted">{{ str_repeat('☆', 5 - $rev->rating) }}</span></div>
+                @if($rev->title)<div class="fw-bold mb-1">{{ $rev->title }}</div>@endif
+                <p class="small text-muted mb-3">"{{ $rev->comment }}"</p>
+                <div class="small fw-bold">{{ $rev->reviewer_name }}</div>
+                <div class="text-muted" style="font-size: 0.75rem;">{{ $rev->shop_name_snapshot }} @if($rev->city_snapshot)&bull; {{ $rev->city_snapshot }}@endif</div>
+            </div>
+        </div>
+    @else
+        <div class="pk-reviews-marquee">
+            <div class="pk-reviews-track">
+                @foreach([$reviews, $reviews] as $group)
+                    @foreach($group as $rev)
+                        <div class="pk-review-card">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="text-warning">{{ str_repeat('★', $rev->rating) }}<span class="text-muted">{{ str_repeat('☆', 5 - $rev->rating) }}</span></span>
+                                <span class="badge bg-light text-dark border" style="font-size: 0.68rem;">Verified Shop</span>
+                            </div>
+                            @if($rev->title)<div class="fw-bold small mb-1">{{ $rev->title }}</div>@endif
+                            <p class="small text-muted mb-3">"{{ $rev->comment }}"</p>
+                            <div class="small fw-bold">{{ $rev->reviewer_name }}</div>
+                            <div class="text-muted" style="font-size: 0.75rem;">{{ $rev->shop_name_snapshot }} @if($rev->city_snapshot)&bull; {{ $rev->city_snapshot }}@endif</div>
+                        </div>
+                    @endforeach
+                @endforeach
+            </div>
+        </div>
+    @endif
 </section>
 
 <section id="faq" class="py-5">
@@ -437,5 +610,44 @@
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+    (function () {
+        const nav = document.getElementById('pkNavbar');
+        const menu = document.getElementById('mainNav');
+        if (!nav) return;
+
+        let lastY = window.scrollY || 0;
+        const syncNav = () => {
+            const y = Math.max(0, window.scrollY || 0);
+            nav.classList.toggle('is-scrolled', y > 24);
+
+            const isMobile = window.innerWidth < 992;
+            const menuOpen = menu && menu.classList.contains('show');
+            const delta = y - lastY;
+
+            if (!isMobile || menuOpen || y <= 72) {
+                nav.classList.remove('is-mobile-hidden');
+                lastY = y;
+            } else if (delta >= 4) {
+                nav.classList.add('is-mobile-hidden');
+                lastY = y;
+            } else if (delta <= -4) {
+                nav.classList.remove('is-mobile-hidden');
+                lastY = y;
+            }
+        };
+
+        syncNav();
+        window.addEventListener('scroll', syncNav, { passive: true });
+        window.addEventListener('resize', syncNav, { passive: true });
+        window.addEventListener('pageshow', syncNav);
+        if (menu) {
+            menu.addEventListener('show.bs.collapse', () => nav.classList.remove('is-mobile-hidden'));
+        }
+    })();
+</script>
+<script defer src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
+<script defer src="{{ asset('js/printing-journey-animation.js') }}"></script>
 </body>
 </html>

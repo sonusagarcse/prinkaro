@@ -1,3 +1,4 @@
+import re
 import time
 from pathlib import Path
 from PySide6.QtCore import QThread, Signal
@@ -39,13 +40,28 @@ class AgentWorker(QThread):
         self.device_mgr = device_mgr
         self.printer_mgr = printer_mgr
         self.print_engine = print_engine
+        self.print_engine.set_authorization_guard(self.license_mgr.authorize_print_execution)
         self.job_store = job_store
         self.logger = logger
         self._running = True
         self._force_connect = False
         self._update_checked = False
-        self.temp_dir = get_app_data_dir() / "temp"
+        self._active_jobs_count = 0
+        self.temp_dir = (get_app_data_dir() / "temp").resolve()
         self.temp_dir.mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def safe_filename(raw_name: str, fallback: str = "document.pdf") -> str:
+        base = Path(str(raw_name or fallback)).name
+        cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", base).lstrip(".")
+        return cleaned[:120] or fallback
+
+    def safe_temp_path(self, raw_name: str, prefix: str = "") -> Path:
+        safe_name = self.safe_filename(raw_name)
+        candidate = (self.temp_dir / f"{prefix}{safe_name}").resolve()
+        if not candidate.is_relative_to(self.temp_dir):
+            raise RuntimeError("Blocked unsafe document path outside agent temp directory.")
+        return candidate
 
     def trigger_sync(self) -> None:
         self._force_connect = True
@@ -89,13 +105,17 @@ class AgentWorker(QThread):
                     if not self._update_checked:
                         self._update_checked = True
                         try:
-                            from updater import is_newer_version
+                            from updater import is_newer_version, verify_update_manifest
                             ver_data = self.api.check_version().get("data", {})
+                            if ver_data.get("public_keys"):
+                                self.config.trusted_public_keys = ver_data["public_keys"]
+                                self.config.save()
                             latest = ver_data.get("latest_version", "")
                             if latest and is_newer_version(latest, APP_VERSION):
+                                verify_update_manifest(ver_data, self.config.trusted_public_keys, APP_VERSION)
                                 self.update_available.emit(ver_data)
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            self.logger.warning(f"Update check skipped/rejected: {exc}")
                 except ApiError as exc:
                     self.status_changed.emit(f"Offline ({reason})")
                     self.log_message.emit(f"Sync/Connect failed: {exc}")
@@ -110,7 +130,7 @@ class AgentWorker(QThread):
                     self.api.send_heartbeat(
                         cpu_percent=metrics["cpu_percent"],
                         memory_percent=metrics["memory_percent"],
-                        active_jobs_count=0,
+                        active_jobs_count=self._active_jobs_count,
                         printers_snapshot=[p.to_api_dict() for p in printers],
                     )
                     last_heartbeat = now
@@ -127,8 +147,8 @@ class AgentWorker(QThread):
                 try:
                     duplex_jobs = self.api.fetch_duplex_jobs()
                     self.duplex_jobs_updated.emit(duplex_jobs)
-                except ApiError:
-                    pass
+                except ApiError as exc:
+                    self.logger.warning(f"Duplex poll failed: {exc}")
             except ApiError as exc:
                 self.status_changed.emit("Reconnecting...")
                 self.logger.warning(f"Job poll failed: {exc}")
@@ -138,16 +158,17 @@ class AgentWorker(QThread):
 
     def _process_job(self, job: dict) -> None:
         job_id = int(job["id"])
-        job_uid = str(job["job_uid"])
+        job_uid = self.safe_filename(str(job["job_uid"]), fallback=f"job_{job_id}")
 
         if self.job_store.has_processed(job_id):
             return
 
         doc_info = job.get("document") or {}
-        doc_name = doc_info.get("original_name") or f"{job_uid}.pdf"
+        doc_name = self.safe_filename(doc_info.get("original_name") or f"{job_uid}.pdf")
         printer_name = job.get("printer_name") or self.config.default_printer or ""
-        temp_file = self.temp_dir / f"{job_uid}_{doc_name}"
+        temp_file = self.safe_temp_path(doc_name, prefix=f"{job_uid}_")
 
+        self._active_jobs_count += 1
         try:
             accepted = self.api.accept_job(job_id)
             download_url = accepted["download_url"]
@@ -194,6 +215,7 @@ class AgentWorker(QThread):
                 pass
             self.log_message.emit(f"Job {job_uid} FAILED: {err_msg}")
         finally:
+            self._active_jobs_count = max(0, self._active_jobs_count - 1)
             if temp_file.exists():
                 try:
                     temp_file.unlink()
@@ -203,36 +225,47 @@ class AgentWorker(QThread):
     def execute_manual_duplex_pass(self, job_data: dict, pass_number: int) -> str:
         duplex_id = int(job_data["id"])
         download_url = job_data.get("download_url")
+        expected_hash = str(job_data.get("file_hash") or "")
         if not download_url:
             raise RuntimeError("Missing document download URL for duplex job.")
 
-        source_pdf = self.temp_dir / f"duplex_{duplex_id}_source.pdf"
+        source_pdf = self.safe_temp_path(f"duplex_{duplex_id}_source.pdf")
+        if source_pdf.exists() and expected_hash and not PdfProcessor.verify_sha256(source_pdf, expected_hash):
+            source_pdf.unlink(missing_ok=True)
+
         if not source_pdf.exists():
             self.api.download_file(download_url, source_pdf)
+            if expected_hash and not PdfProcessor.verify_sha256(source_pdf, expected_hash):
+                source_pdf.unlink(missing_ok=True)
+                raise RuntimeError("Downloaded duplex source PDF failed SHA-256 verification.")
 
         engine = ManualDuplexEngine(self.print_engine)
         if pass_number == 1:
             self.api.update_duplex_job_status(duplex_id, 1, "printing")
+            pass1_pdf = None
             try:
-                _, spooler_id = engine.run_first_pass(job_data, source_pdf, self.temp_dir)
+                pass1_pdf, spooler_id = engine.run_first_pass(job_data, source_pdf, self.temp_dir)
                 self.api.update_duplex_job_status(duplex_id, 1, "submitted")
                 self.log_message.emit(f"Duplex #{duplex_id} Pass 1 submitted ({spooler_id}). Waiting for paper reinsertion.")
                 return spooler_id
             except Exception as exc:
                 self.api.update_duplex_job_status(duplex_id, 1, "failed", str(exc))
                 raise
+            finally:
+                if pass1_pdf is not None:
+                    pass1_pdf.unlink(missing_ok=True)
         else:
             self.api.update_duplex_job_status(duplex_id, 2, "printing")
+            pass2_pdf = None
             try:
-                _, spooler_id = engine.run_second_pass(job_data, source_pdf, self.temp_dir)
+                pass2_pdf, spooler_id = engine.run_second_pass(job_data, source_pdf, self.temp_dir)
                 self.api.update_duplex_job_status(duplex_id, 2, "completed")
                 self.log_message.emit(f"Duplex #{duplex_id} Pass 2 completed ({spooler_id}).")
-                if source_pdf.exists():
-                    try:
-                        source_pdf.unlink()
-                    except OSError:
-                        pass
                 return str(spooler_id)
             except Exception as exc:
                 self.api.update_duplex_job_status(duplex_id, 2, "failed", str(exc))
                 raise
+            finally:
+                if pass2_pdf is not None:
+                    pass2_pdf.unlink(missing_ok=True)
+                source_pdf.unlink(missing_ok=True)

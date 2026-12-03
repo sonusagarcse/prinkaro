@@ -9,8 +9,17 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Order extends Model
 {
+    public const MODE_ONLINE = 'online';
+    public const MODE_CASH = 'cash';
+
+    public const APPROVAL_NOT_REQUIRED = 'not_required';
+    public const APPROVAL_PENDING = 'pending';
+    public const APPROVAL_APPROVED = 'approved';
+    public const APPROVAL_REJECTED = 'rejected';
+
     protected $fillable = [
         'order_number',
+        'print_code',
         'shop_id',
         'customer_id',
         'coupon_id',
@@ -21,7 +30,20 @@ class Order extends Model
         'currency',
         'status',
         'payment_status',
+        'payment_mode',
+        'payment_method',
+        'approval_status',
+        'print_authorized',
+        'print_authorized_at',
+        'cash_received_at',
+        'cash_received_by',
+        'approved_at',
+        'approved_by',
+        'rejected_at',
+        'rejected_by',
+        'rejection_reason',
         'source',
+        'idempotency_key',
     ];
 
     protected function casts(): array
@@ -31,6 +53,11 @@ class Order extends Model
             'discount_amount' => 'decimal:2',
             'tax_amount' => 'decimal:2',
             'total_amount' => 'decimal:2',
+            'print_authorized' => 'boolean',
+            'print_authorized_at' => 'datetime',
+            'cash_received_at' => 'datetime',
+            'approved_at' => 'datetime',
+            'rejected_at' => 'datetime',
         ];
     }
 
@@ -72,5 +99,30 @@ class Order extends Model
     public function printJobs(): HasMany
     {
         return $this->hasMany(PrintJob::class);
+    }
+
+    public function approvalLogs(): HasMany
+    {
+        return $this->hasMany(OrderApprovalLog::class);
+    }
+
+    public function cashReceiver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'cash_received_by');
+    }
+
+    public function approver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function rejector(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'rejected_by');
+    }
+
+    public function revenueEntries(): HasMany
+    {
+        return $this->hasMany(ShopRevenueEntry::class);
     }
 }

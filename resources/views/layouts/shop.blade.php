@@ -208,6 +208,14 @@
                 <i class="bi bi-book-half"></i><span>Smart Duplex</span>
             </a>
 
+            <div class="sidebar-section">Cash Order Management</div>
+            <a href="{{ route('shop.cash-orders.search') }}" class="sidebar-link {{ request()->routeIs('shop.cash-orders.search*') ? 'active' : '' }}">
+                <i class="bi bi-search"></i><span>Search Print Code</span>
+            </a>
+            <a href="{{ route('shop.cash-orders.pending') }}" class="sidebar-link {{ request()->routeIs('shop.cash-orders.pending') || request()->routeIs('shop.cash-orders.show') ? 'active' : '' }}">
+                <i class="bi bi-cash-coin"></i><span>Pending Cash Orders</span>
+            </a>
+
             <div class="sidebar-section">Portal &amp; Billing</div>
             <a href="{{ route('shop.qr.index') }}" class="sidebar-link {{ request()->routeIs('shop.qr.*') ? 'active' : '' }}">
                 <i class="bi bi-qr-code"></i><span>Shop QR Code</span>
@@ -230,6 +238,9 @@
             <a href="{{ route('shop.reports.index') }}" class="sidebar-link {{ request()->routeIs('shop.reports.*') ? 'active' : '' }}">
                 <i class="bi bi-bar-chart-line"></i><span>Reports &amp; CSV</span>
             </a>
+            <a href="{{ route('shop.reviews.index') }}" class="sidebar-link {{ request()->routeIs('shop.reviews.*') ? 'active' : '' }}">
+                <i class="bi bi-star-half"></i><span>Share Review</span>
+            </a>
 
             <div class="sidebar-section">Administration</div>
             @if(isset($shop) && auth()->user()->can('manageStaff', $shop))
@@ -240,7 +251,13 @@
             <a href="{{ route('shop.license.index') }}" class="sidebar-link {{ request()->routeIs('shop.license.*') ? 'active' : '' }}">
                 <i class="bi bi-key"></i><span>License &amp; Devices</span>
             </a>
+            <a href="{{ route('shop.plans.index') }}" class="sidebar-link {{ request()->routeIs('shop.plans.*') ? 'active' : '' }}">
+                <i class="bi bi-bag-check"></i><span>Purchase Plan</span>
+            </a>
             @if(isset($shop) && auth()->user()->can('update', $shop))
+                <a href="{{ route('shop.payment-settings.edit') }}" class="sidebar-link {{ request()->routeIs('shop.payment-settings.*') ? 'active' : '' }}">
+                    <i class="bi bi-wallet2"></i><span>Payment Settings</span>
+                </a>
                 <a href="{{ route('shop.profile.edit') }}" class="sidebar-link {{ request()->routeIs('shop.profile.*') ? 'active' : '' }}">
                     <i class="bi bi-gear"></i><span>Shop Settings</span>
                 </a>

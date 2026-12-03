@@ -1,0 +1,179 @@
+<?php
+
+namespace App\Http\Controllers\Shop;
+
+use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
+use App\Models\License;
+use App\Models\LicensePlan;
+use App\Models\Shop;
+use App\Models\Subscription;
+use App\Services\LicenseService;
+use App\Services\SaasSubscriptionBillingService;
+use App\Services\SiteSettingsService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
+use RuntimeException;
+
+class ShopPlanController extends Controller
+{
+    public function __construct(
+        private readonly LicenseService $licenseService,
+        private readonly SaasSubscriptionBillingService $billingService
+    ) {
+    }
+
+    public function index(Request $request): View
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('view', $shop);
+
+        $license = License::with('plan')
+            ->where('shop_id', $shop->id)
+            ->latest()
+            ->first();
+
+        $canManage = Gate::allows('manageStaff', $shop);
+        $licenseKeyPlain = null;
+        if ($license && $license->isValidForUse() && $canManage) {
+            $licenseKeyPlain = $license->decryptPlainKey();
+            if ($licenseKeyPlain !== null) {
+                AuditLog::record('license.key_viewed', $request->user(), $license, null, [
+                    'surface' => 'shop.plans.index',
+                    'shop_id' => $shop->id,
+                ], $request);
+            }
+        }
+
+        $hasPriorTrial = Subscription::where('shop_id', $shop->id)
+            ->where('billing_cycle', 'trial')
+            ->exists();
+
+        $availableDemoPlan = (!$license && !$hasPriorTrial)
+            ? LicensePlan::activeDemoPlan()
+            : null;
+
+        $plans = LicensePlan::where('is_active', true)
+            ->where('is_demo', false)
+            ->orderBy('price_monthly')
+            ->get();
+
+        $gatewayEnabled = SiteSettingsService::isGatewayEnabled();
+
+        return view('shop.plans', compact(
+            'shop',
+            'license',
+            'licenseKeyPlain',
+            'canManage',
+            'availableDemoPlan',
+            'plans',
+            'gatewayEnabled'
+        ));
+    }
+
+    public function claimDemo(Request $request): RedirectResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('manageStaff', $shop);
+
+        $demoPlan = LicensePlan::activeDemoPlan();
+        if (!$demoPlan) {
+            return back()->with('error', 'No free demo plan is currently available. Please purchase a plan below.');
+        }
+
+        try {
+            $issued = $this->licenseService->claimDemoPlan($shop, $demoPlan, $request->user());
+        } catch (ValidationException $e) {
+            return back()->withErrors($e->errors());
+        }
+
+        return redirect()
+            ->route('shop.plans.index')
+            ->with('success', "Demo plan claimed! Your license code is {$issued['license']->license_code}.");
+    }
+
+    public function createOrder(Request $request): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('manageStaff', $shop);
+
+        $validated = $request->validate([
+            'plan_id' => ['required', 'integer', 'exists:license_plans,id'],
+            'billing_cycle' => ['required', 'in:monthly,quarterly,half_yearly,annual'],
+        ]);
+
+        $plan = LicensePlan::where('id', $validated['plan_id'])
+            ->where('is_active', true)
+            ->where('is_demo', false)
+            ->firstOrFail();
+
+        try {
+            $result = $this->billingService->createSubscriptionOrder(
+                $shop,
+                $plan,
+                $validated['billing_cycle']
+            );
+        } catch (RuntimeException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 503);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'razorpay_order_id' => $result['razorpay_order_id'],
+                'razorpay_key_id' => $result['razorpay_key_id'],
+                'amount_paise' => $result['amount_paise'],
+                'plan_name' => $plan->name,
+                'billing_cycle' => $validated['billing_cycle'],
+                'shop_name' => $shop->name,
+                'email' => $shop->email ?? $request->user()->email,
+                'phone' => $shop->mobile ?? $request->user()->phone ?? '',
+            ],
+        ]);
+    }
+
+    public function verifyPayment(Request $request): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('manageStaff', $shop);
+
+        $validated = $request->validate([
+            'razorpay_order_id' => ['required', 'string', 'max:100'],
+            'razorpay_payment_id' => ['required', 'string', 'max:100'],
+            'razorpay_signature' => ['required', 'string', 'max:255'],
+        ]);
+
+        $this->billingService->verifySubscriptionCheckoutSignature(
+            $shop,
+            $validated['razorpay_order_id'],
+            $validated['razorpay_payment_id'],
+            $validated['razorpay_signature'],
+            $request->user()
+        );
+
+        $license = License::where('shop_id', $shop->id)->latest()->first();
+        $code = $license?->license_code ?? '';
+
+        session()->flash('success', "Plan purchased & activated! Your license code is {$code}.");
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Subscription activated successfully.',
+            'data' => [
+                'license_code' => $code,
+                'redirect_url' => route('shop.plans.index'),
+            ],
+        ]);
+    }
+}

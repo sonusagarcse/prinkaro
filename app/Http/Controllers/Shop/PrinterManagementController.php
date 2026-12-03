@@ -44,13 +44,23 @@ class PrinterManagementController extends Controller
 
         app(\App\Services\PlanQuotaService::class)->assertCanEnablePrinter($shop);
 
+        $hwKey = hash('sha256', strtolower(trim($validated['name'])) . '|' . strtolower(trim((string) ($validated['port_name'] ?? ''))));
+        $duplicate = $shop->printers()->where(function ($q) use ($validated, $hwKey): void {
+            $q->where('name', trim($validated['name']))->orWhere('device_hardware_key', $hwKey);
+        })->exists();
+
+        if ($duplicate) {
+            return back()->withErrors(['printer' => "A printer named '{$validated['name']}' is already registered for this shop."]);
+        }
+
         $isFirst = !$shop->printers()->exists();
 
         $printer = Printer::create([
             'shop_id' => $shop->id,
-            'name' => $validated['name'],
+            'name' => trim($validated['name']),
             'driver_name' => $validated['driver_name'] ?? null,
             'port_name' => $validated['port_name'] ?? null,
+            'device_hardware_key' => $hwKey,
             'is_default' => $isFirst,
             'status' => Printer::STATUS_UNKNOWN,
             'is_enabled' => true,

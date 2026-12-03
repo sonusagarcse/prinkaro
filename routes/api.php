@@ -28,6 +28,7 @@ Route::prefix('v1')->group(function () {
     });
 
     // License & Device API
+    Route::get('/license/public-keys', [LicenseController::class, 'publicKeys']);
     Route::post('/license/activate', [LicenseController::class, 'activate'])->middleware('throttle:15,1');
     Route::post('/license/transfer-activate', [LicenseController::class, 'transferActivate'])->middleware('throttle:15,1');
     Route::get('/agent/version', [AgentController::class, 'version']);
@@ -35,6 +36,8 @@ Route::prefix('v1')->group(function () {
     Route::middleware('device.auth')->group(function () {
         Route::post('/license/verify', [LicenseController::class, 'verify']);
         Route::post('/license/deactivate', [LicenseController::class, 'deactivate']);
+        Route::post('/device/challenge', [DeviceController::class, 'challenge'])->middleware('throttle:30,1');
+        Route::post('/device/verify-challenge', [DeviceController::class, 'verifyChallenge'])->middleware('throttle:30,1');
         Route::post('/device/heartbeat', [DeviceController::class, 'heartbeat']);
         Route::post('/device/refresh-token', [DeviceController::class, 'refreshToken']);
 

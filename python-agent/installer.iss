@@ -1,8 +1,9 @@
 [Setup]
 AppName=PrintKaro Agent
-AppVersion=1.0.0
+AppVersion=1.1.0
 AppPublisher=PrintKaro
-DefaultDirName={autopf}\PrintKaro Agent
+DefaultDirName={localappdata}\Programs\PrintKaro Agent
+PrivilegesRequired=lowest
 DefaultGroupName=PrintKaro Agent
 OutputDir=dist
 OutputBaseFilename=PrintKaro-Agent-Setup

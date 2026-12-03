@@ -307,35 +307,100 @@
         </div>
     </div>
 
-    <!-- Step 3: Summary & Pay -->
-    <div class="md-card">
-        @if(!($gatewayEnabled ?? true))
-            <div class="alert alert-info small mb-3">
-                <i class="bi bi-lightning-charge-fill me-1"></i>
-                <strong>Test Mode (Gateway Bypassed):</strong> Payment gateway is OFF. Clicking below will queue your print job directly.
+    <!-- Step 3: Summary & Choose Your Payment Method -->
+    @php
+        $onlineEnabled = (bool) ($shop->settings?->online_payment_enabled ?? true);
+        $cashEnabled = (bool) ($shop->settings?->cash_payment_enabled ?? false);
+        $defaultPayMode = $onlineEnabled ? 'online' : ($cashEnabled ? 'cash' : '');
+    @endphp
+    <div class="md-card" id="checkoutCard">
+        <div class="d-flex align-items-center gap-2 mb-3">
+            <span class="badge rounded-pill bg-primary">3</span>
+            <h6 class="fw-bold mb-0">Choose Your Payment Method</h6>
+        </div>
+
+        @if(!$onlineEnabled && !$cashEnabled)
+            <div class="alert alert-danger small mb-0">
+                <i class="bi bi-exclamation-octagon-fill me-1"></i>
+                <strong>Checkout Unavailable:</strong> This shop has not enabled Online or Cash payment yet. Please contact the counter staff.
             </div>
+        @else
+            <input type="hidden" id="selectedPaymentMode" value="{{ $defaultPayMode }}">
+            <div class="row g-2 mb-3">
+                @if($onlineEnabled)
+                    <div class="{{ $cashEnabled ? 'col-6' : 'col-12' }}">
+                        <button type="button" class="mode-btn {{ $defaultPayMode === 'online' ? 'active' : '' }}" data-paymode="online" onclick="selectPaymentMode('online')">
+                            <i class="bi bi-credit-card-2-front fs-4 d-block mb-1 text-primary"></i>
+                            <div class="fw-bold small">Online Payment</div>
+                            <div class="text-muted" style="font-size: 0.72rem;">Pay securely online &bull; Auto-print after payment</div>
+                        </button>
+                    </div>
+                @endif
+                @if($cashEnabled)
+                    <div class="{{ $onlineEnabled ? 'col-6' : 'col-12' }}">
+                        <button type="button" class="mode-btn {{ $defaultPayMode === 'cash' ? 'active' : '' }}" data-paymode="cash" onclick="selectPaymentMode('cash')">
+                            <i class="bi bi-cash-coin fs-4 d-block mb-1 text-success"></i>
+                            <div class="fw-bold small">Cash Payment</div>
+                            <div class="text-muted" style="font-size: 0.72rem;">Get Print Code &bull; Pay at counter</div>
+                        </button>
+                    </div>
+                @endif
+            </div>
+
+            @if(!($gatewayEnabled ?? true) && $onlineEnabled)
+                <div class="alert alert-warning small mb-3">
+                    <i class="bi bi-exclamation-circle me-1"></i>
+                    Online payment gateway is currently disabled by administrator.{{ $cashEnabled ? ' Please select Cash Payment.' : '' }}
+                </div>
+            @endif
+            <div id="priceError" class="alert alert-danger small d-none"></div>
+            <div class="d-flex justify-content-between small text-muted mb-1">
+                <span>Selected Pages &times; Copies</span>
+                <span id="summarySides">-</span>
+            </div>
+            <div class="d-flex justify-content-between small text-muted mb-1">
+                <span>Physical Sheets</span>
+                <span id="summarySheets">-</span>
+            </div>
+            <div class="d-flex justify-content-between small text-muted mb-2">
+                <span>Discount / Tax</span>
+                <span id="summaryExtras">-</span>
+            </div>
+            <hr class="my-2">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <span class="fw-bold">Payment Amount</span>
+                <span class="fw-bold fs-4 text-primary" id="summaryTotal">₹0.00</span>
+            </div>
+            <button type="button" id="payNowBtn" class="btn btn-pay w-100" disabled>
+                <i class="bi bi-lock-fill me-1"></i> Pay &amp; Print Now
+            </button>
         @endif
-        <div id="priceError" class="alert alert-danger small d-none"></div>
-        <div class="d-flex justify-content-between small text-muted mb-1">
-            <span>Selected Pages &times; Copies</span>
-            <span id="summarySides">-</span>
+    </div>
+
+    <!-- Cash Order Confirmation Screen -->
+    <div class="md-card d-none text-center" id="cashConfirmationCard">
+        <div class="badge bg-warning text-dark px-3 py-2 rounded-pill mb-2">AWAITING SHOPKEEPER APPROVAL</div>
+        <h5 class="fw-bold mb-1">YOUR PRINT ORDER IS SUBMITTED</h5>
+        <p class="small text-muted mb-3">Show this Print Code to the shopkeeper and pay at the counter.</p>
+        <div class="p-3 rounded-4 bg-light border border-2 border-dark mb-3">
+            <div class="small text-uppercase text-muted fw-bold">Your Print Code</div>
+            <div class="display-5 fw-bold text-dark my-1 user-select-all" id="cashPrintCode">PK-000000</div>
+            <button type="button" class="btn btn-outline-dark btn-sm rounded-pill mt-1" onclick="copyCashPrintCode()">
+                <i class="bi bi-clipboard me-1"></i> Copy Print Code
+            </button>
         </div>
-        <div class="d-flex justify-content-between small text-muted mb-1">
-            <span>Physical Sheets</span>
-            <span id="summarySheets">-</span>
+        <div class="text-start small bg-light rounded-3 p-3 mb-3 d-grid gap-1">
+            <div class="d-flex justify-content-between"><span class="text-muted">Order ID</span><strong id="cashOrderNumber"></strong></div>
+            <div class="d-flex justify-content-between"><span class="text-muted">Shop</span><strong>{{ $shop->name }}</strong></div>
+            <div class="d-flex justify-content-between"><span class="text-muted">Payment Method</span><strong>Cash (Counter)</strong></div>
+            <div class="d-flex justify-content-between"><span class="text-muted">Total Amount</span><strong id="cashTotalAmount"></strong></div>
         </div>
-        <div class="d-flex justify-content-between small text-muted mb-2">
-            <span>Discount / Tax</span>
-            <span id="summaryExtras">-</span>
-        </div>
-        <hr class="my-2">
-        <div class="d-flex justify-content-between align-items-center mb-3">
-            <span class="fw-bold">Total Payable</span>
-            <span class="fw-bold fs-4 text-primary" id="summaryTotal">₹0.00</span>
-        </div>
-        <button type="button" id="payNowBtn" class="btn btn-pay w-100" disabled>
-            <i class="bi bi-lock-fill me-1"></i> Pay &amp; Print Now
-        </button>
+        <p class="small text-muted mb-3">
+            Your document has been submitted successfully. Please show your Print Code to the shopkeeper and pay at the counter. Printing will start only after the shopkeeper reviews your document, receives the cash payment, and approves the order.
+        </p>
+        <a href="#" id="cashTrackBtn" class="btn btn-primary w-100 fw-bold rounded-pill py-2">
+            <i class="bi bi-geo-alt me-1"></i> Track Order Status
+        </a>
     </div>
 </div>
 
@@ -700,11 +765,10 @@ async function calculatePrice() {
         document.getElementById('summarySheets').textContent = `${d.sheets_count} sheet(s)`;
         document.getElementById('summaryExtras').textContent = `-₹${d.discount_amount.toFixed(2)} / +₹${d.tax_amount.toFixed(2)} tax`;
         document.getElementById('summaryTotal').textContent = `₹${d.total_amount.toFixed(2)}`;
-        const gatewayOn = {{ ($gatewayEnabled ?? true) ? 'true' : 'false' }};
         const payBtn = document.getElementById('payNowBtn');
-        payBtn.disabled = false;
-        if (!gatewayOn) {
-            payBtn.innerHTML = '<i class="bi bi-printer-fill me-1"></i> Bypass Payment &amp; Print Now (Test)';
+        if (payBtn) {
+            payBtn.disabled = false;
+            updatePayButtonLabel();
         }
     } catch (err) {
         errBox.textContent = 'Price calculation error.';
@@ -712,10 +776,39 @@ async function calculatePrice() {
     }
 }
 
-document.getElementById('payNowBtn').addEventListener('click', async () => {
+function selectPaymentMode(mode) {
+    const input = document.getElementById('selectedPaymentMode');
+    if (input) input.value = mode;
+    document.querySelectorAll('[data-paymode]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.paymode === mode);
+    });
+    updatePayButtonLabel();
+}
+
+function updatePayButtonLabel() {
+    const payBtn = document.getElementById('payNowBtn');
+    const modeInput = document.getElementById('selectedPaymentMode');
+    if (!payBtn || !modeInput) return;
+    const mode = modeInput.value;
+
+    if (mode === 'cash') {
+        payBtn.innerHTML = '<i class="bi bi-upc-scan me-1"></i> Get Print Code &amp; Pay Cash at Counter';
+    } else {
+        payBtn.innerHTML = '<i class="bi bi-lock-fill me-1"></i> Pay Online &amp; Print Now';
+    }
+}
+
+function copyCashPrintCode() {
+    const code = document.getElementById('cashPrintCode')?.textContent || '';
+    if (code) navigator.clipboard?.writeText(code);
+}
+
+const payNowBtnEl = document.getElementById('payNowBtn');
+if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
     if (!uploadedDocId) return;
     const btn = document.getElementById('payNowBtn');
     const errBox = document.getElementById('priceError');
+    const paymentMode = document.getElementById('selectedPaymentMode')?.value || 'online';
     btn.disabled = true;
     errBox.classList.add('d-none');
 
@@ -729,6 +822,7 @@ document.getElementById('payNowBtn').addEventListener('click', async () => {
         copies: parseInt(document.getElementById('copies').value || '1', 10),
         page_range: document.getElementById('pageRange').value || 'all',
         coupon_code: document.getElementById('couponCode').value || null,
+        payment_mode: paymentMode,
     };
 
     const res = await fetch(`${API_BASE}/orders`, {
@@ -739,15 +833,20 @@ document.getElementById('payNowBtn').addEventListener('click', async () => {
     const json = await res.json();
 
     if (!res.ok || !json.success) {
-        errBox.textContent = json.message || 'Could not initiate payment.';
+        errBox.textContent = json.message || 'Could not initiate order.';
         errBox.classList.remove('d-none');
         btn.disabled = false;
         return;
     }
 
     const d = json.data;
-    if (d.gateway_bypassed) {
-        window.location.href = d.tracking_url;
+    if (d.payment_mode === 'cash') {
+        document.getElementById('checkoutCard').classList.add('d-none');
+        document.getElementById('cashPrintCode').textContent = d.print_code;
+        document.getElementById('cashOrderNumber').textContent = d.order_number;
+        document.getElementById('cashTotalAmount').textContent = `₹${Number(d.total_amount).toFixed(2)}`;
+        document.getElementById('cashTrackBtn').href = d.tracking_url;
+        document.getElementById('cashConfirmationCard').classList.remove('d-none');
         return;
     }
 

@@ -114,26 +114,59 @@ class AdminDashboardController extends Controller
             'max_printers' => ['required', 'integer', 'min:1'],
             'max_storage_mb' => ['required', 'integer', 'min:100'],
             'max_monthly_orders' => ['required', 'integer', 'min:10'],
+            'is_active' => ['nullable', 'boolean'],
+            'is_demo' => ['nullable', 'boolean'],
+            'demo_days' => ['nullable', 'integer', 'min:1', 'max:365'],
+            'apply_to_existing' => ['nullable', 'boolean'],
+            'override_reason' => ['nullable', 'string', 'max:500'],
         ]);
 
-        $plan->update($validated);
+        $newVersion = ((int) ($plan->version ?? 1)) + 1;
+        $applyExisting = $request->boolean('apply_to_existing');
 
-        License::where('plan_id', $plan->id)
-            ->whereIn('status', [
-                License::STATUS_ACTIVE,
-                License::STATUS_PENDING_ACTIVATION,
-                License::STATUS_TRANSFER_PENDING_ACTIVATION,
-            ])
-            ->update([
-                'max_devices' => $validated['max_devices'],
-                'max_printers' => $validated['max_printers'],
-                'max_storage_mb' => $validated['max_storage_mb'],
-                'max_monthly_orders' => $validated['max_monthly_orders'],
+        if ($applyExisting && trim((string) ($validated['override_reason'] ?? '')) === '') {
+            return back()->withErrors([
+                'override_reason' => 'An override reason is required when modifying entitlements on existing active licenses.',
             ]);
+        }
 
-        AuditLog::record('admin.plan.updated', $request->user(), $plan, null, $validated, $request);
+        $plan->update([
+            'price_monthly' => $validated['price_monthly'],
+            'max_devices' => $validated['max_devices'],
+            'max_printers' => $validated['max_printers'],
+            'max_storage_mb' => $validated['max_storage_mb'],
+            'max_monthly_orders' => $validated['max_monthly_orders'],
+            'is_active' => $request->has('is_active') ? $request->boolean('is_active') : $plan->is_active,
+            'is_demo' => $request->has('is_demo') ? $request->boolean('is_demo') : $plan->is_demo,
+            'demo_days' => (int) ($validated['demo_days'] ?? $plan->demo_days ?? 14),
+            'version' => $newVersion,
+        ]);
 
-        return back()->with('success', "Plan '{$plan->name}' updated.");
+        // Preserve existing subscribers' purchased entitlements unless explicit admin override with reason is requested.
+        if ($applyExisting) {
+            License::where('plan_id', $plan->id)
+                ->whereIn('status', [
+                    License::STATUS_ACTIVE,
+                    License::STATUS_PENDING_ACTIVATION,
+                    License::STATUS_TRANSFER_PENDING_ACTIVATION,
+                ])
+                ->update([
+                    'plan_version' => $newVersion,
+                    'max_devices' => $validated['max_devices'],
+                    'max_printers' => $validated['max_printers'],
+                    'max_storage_mb' => $validated['max_storage_mb'],
+                    'max_monthly_orders' => $validated['max_monthly_orders'],
+                ]);
+        }
+
+        AuditLog::record('admin.plan.updated', $request->user(), $plan, null, [
+            'version' => $newVersion,
+            'apply_to_existing' => $applyExisting,
+            'override_reason' => $validated['override_reason'] ?? null,
+            'limits' => $validated,
+        ], $request);
+
+        return back()->with('success', "Plan '{$plan->name}' updated to v{$newVersion}. Existing customer entitlements preserved.");
     }
 
     public function auditLogs(): View

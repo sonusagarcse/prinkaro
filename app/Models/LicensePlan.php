@@ -21,6 +21,9 @@ class LicensePlan extends Model
         'max_monthly_orders',
         'features',
         'is_active',
+        'is_demo',
+        'demo_days',
+        'version',
     ];
 
     protected function casts(): array
@@ -32,6 +35,8 @@ class LicensePlan extends Model
             'price_annual' => 'decimal:2',
             'features' => 'array',
             'is_active' => 'boolean',
+            'is_demo' => 'boolean',
+            'demo_days' => 'integer',
         ];
     }
 
@@ -54,6 +59,14 @@ class LicensePlan extends Model
             'trial' => 0,
             default => $this->price_monthly,
         };
+    }
+
+    public static function activeDemoPlan(): ?self
+    {
+        return static::where('is_active', true)
+            ->where('is_demo', true)
+            ->orderBy('id')
+            ->first();
     }
 
     public static function daysForCycle(string $cycle): int

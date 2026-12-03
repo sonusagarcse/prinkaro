@@ -106,11 +106,11 @@ class AdminModulesAndCmsTest extends TestCase
             ->assertOk()
             ->assertSee('GATEWAY OFF');
 
-        // Bypass mode queues print job directly without Razorpay
+        // When Razorpay gateway is OFF, online payment requests must NOT bypass payment or queue print jobs
         $ownerRole = Role::where('slug', Role::SHOP_OWNER)->firstOrFail();
         $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
         $shop = Shop::create([
-            'owner_id' => $owner->id, 'name' => 'Bypass Cafe', 'mobile' => '9876500000',
+            'owner_id' => $owner->id, 'name' => 'NoBypass Cafe', 'mobile' => '9876500000',
             'address' => 'Road', 'city' => 'Gaya', 'district' => 'Gaya', 'state' => 'Bihar', 'pin_code' => '824206',
             'status' => Shop::STATUS_ACTIVE, 'qr_enabled' => true,
         ]);
@@ -119,20 +119,17 @@ class AdminModulesAndCmsTest extends TestCase
             'mime_type' => 'application/pdf', 'file_size_bytes' => 1024, 'file_hash' => hash('sha256', 'test'), 'page_count' => 2,
         ]);
 
-        $res = $this->postJson('/api/v1/orders', [
+        $this->postJson('/api/v1/orders', [
             'shop_slug' => $shop->slug,
             'document_id' => $doc->id,
             'paper_size' => 'A4',
             'print_mode' => 'bw',
             'print_side' => 'single',
             'copies' => 1,
-        ])->assertCreated()
-            ->assertJsonPath('data.gateway_bypassed', true);
+            'payment_mode' => 'online',
+        ])->assertStatus(503);
 
-        $this->assertDatabaseHas('print_jobs', [
-            'order_id' => $res->json('data.order_id'),
-            'status' => PrintJob::STATUS_QUEUED,
-        ]);
+        $this->assertEquals(0, PrintJob::where('shop_id', $shop->id)->count());
     }
 
     public function test_admin_can_inspect_merchant_kyc_details_and_inquiries(): void

@@ -87,6 +87,10 @@ class ManualDuplexEngine:
         self.print_engine = print_engine
 
     def run_first_pass(self, job_data: dict[str, Any], source_pdf: Path, work_dir: Path) -> tuple[Path, str]:
+        guard = getattr(self.print_engine, "auth_guard", None)
+        if callable(guard):
+            guard(job_data.get("printer_name"))
+
         profile = job_data.get("profile") or {}
         orientation = profile.get("paper_orientation") or profile.get("page_orientation") or "portrait"
         odd_pages = job_data.get("odd_pages") or []
@@ -113,6 +117,10 @@ class ManualDuplexEngine:
         return pass1_pdf, spooler_id
 
     def run_second_pass(self, job_data: dict[str, Any], source_pdf: Path, work_dir: Path) -> tuple[Optional[Path], Optional[str]]:
+        guard = getattr(self.print_engine, "auth_guard", None)
+        if callable(guard):
+            guard(job_data.get("printer_name"))
+
         if not job_data.get("operator_confirmation"):
             raise PermissionError("Cannot execute Second Pass without operator paper-reinsertion confirmation.")
 

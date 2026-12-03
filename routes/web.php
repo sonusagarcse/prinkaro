@@ -8,27 +8,37 @@ use App\Http\Controllers\Admin\LicenseTransferController as AdminLicenseTransfer
 use App\Http\Controllers\Auth\WebAuthController;
 use App\Http\Controllers\Customer\CustomerPortalController;
 use App\Http\Controllers\Customer\OrderTrackingController;
+use App\Http\Controllers\Shop\CashOrderController;
 use App\Http\Controllers\Shop\DuplexManagementController;
 use App\Http\Controllers\Shop\LicenseTransferController as ShopLicenseTransferController;
 use App\Http\Controllers\Shop\MerchantOnboardingController;
 use App\Http\Controllers\Shop\OrderAndQueueController;
 use App\Http\Controllers\Shop\PaymentHistoryController;
+use App\Http\Controllers\Shop\PaymentSettingsController;
 use App\Http\Controllers\Shop\PricingController;
 use App\Http\Controllers\Shop\PrinterManagementController;
 use App\Http\Controllers\Shop\PrinterRoutingController;
 use App\Http\Controllers\Shop\QrCodeController;
 use App\Http\Controllers\Shop\ReportController;
+use App\Http\Controllers\Shop\ReviewController as ShopReviewController;
 use App\Http\Controllers\Shop\SettlementDashboardController;
 use App\Http\Controllers\Shop\ShopDashboardController;
 use App\Http\Controllers\Shop\ShopLicenseController;
 use App\Http\Controllers\Shop\ShopOnboardingController;
+use App\Http\Controllers\Shop\ShopPlanController;
 use App\Http\Controllers\Shop\ShopProfileController;
 use App\Http\Controllers\Shop\StaffController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
-    $plans = \App\Models\LicensePlan::where('is_active', true)->orderBy('price_monthly')->get();
-    return view('welcome', compact('plans'));
+    $plans = \App\Models\LicensePlan::where('is_active', true)->where('is_demo', false)->orderBy('price_monthly')->get();
+    $reviews = \App\Models\ShopReview::where('is_approved', true)
+        ->orderByDesc('is_featured')
+        ->latest('id')
+        ->limit(12)
+        ->get();
+
+    return view('welcome', compact('plans', 'reviews'));
 })->name('home');
 
 Route::view('/about', 'pages.about')->name('about');
@@ -126,8 +136,19 @@ Route::middleware(['auth', 'active'])->group(function () {
 
         Route::middleware('tenant')->group(function () {
             Route::get('/dashboard', [ShopDashboardController::class, 'index'])->name('dashboard');
+            Route::get('/revenue/live', [ShopDashboardController::class, 'liveRevenue'])->name('revenue.live');
             Route::get('/profile', [ShopProfileController::class, 'edit'])->name('profile.edit');
             Route::put('/profile', [ShopProfileController::class, 'update'])->name('profile.update');
+            Route::get('/payment-settings', [PaymentSettingsController::class, 'edit'])->name('payment-settings.edit');
+            Route::put('/payment-settings', [PaymentSettingsController::class, 'update'])->name('payment-settings.update');
+
+            Route::get('/cash-orders/search', [CashOrderController::class, 'search'])->name('cash-orders.search');
+            Route::post('/cash-orders/search', [CashOrderController::class, 'search'])->middleware('throttle:30,1')->name('cash-orders.search.submit');
+            Route::get('/cash-orders/pending', [CashOrderController::class, 'pending'])->name('cash-orders.pending');
+            Route::get('/cash-orders/{order}', [CashOrderController::class, 'show'])->name('cash-orders.show');
+            Route::get('/cash-orders/{order}/document/{document}', [CashOrderController::class, 'previewDocument'])->name('cash-orders.document');
+            Route::post('/cash-orders/{order}/approve', [CashOrderController::class, 'approve'])->name('cash-orders.approve');
+            Route::post('/cash-orders/{order}/reject', [CashOrderController::class, 'reject'])->name('cash-orders.reject');
 
             Route::get('/staff', [StaffController::class, 'index'])->name('staff.index');
             Route::post('/staff', [StaffController::class, 'store'])->name('staff.store');
@@ -136,6 +157,10 @@ Route::middleware(['auth', 'active'])->group(function () {
 
             Route::get('/license', [ShopLicenseController::class, 'index'])->name('license.index');
             Route::post('/license/devices/{device}/revoke', [ShopLicenseController::class, 'revokeDevice'])->name('license.devices.revoke');
+            Route::get('/plans', [ShopPlanController::class, 'index'])->name('plans.index');
+            Route::post('/plans/claim-demo', [ShopPlanController::class, 'claimDemo'])->name('plans.claim-demo');
+            Route::post('/plans/order', [ShopPlanController::class, 'createOrder'])->name('plans.order');
+            Route::post('/plans/verify', [ShopPlanController::class, 'verifyPayment'])->name('plans.verify');
             Route::get('/license/transfer', [ShopLicenseTransferController::class, 'index'])->name('license.transfer.index');
             Route::post('/license/transfer', [ShopLicenseTransferController::class, 'store'])->name('license.transfer.store');
             Route::post('/license/transfer/{transfer}/reply', [ShopLicenseTransferController::class, 'reply'])->name('license.transfer.reply');
@@ -187,6 +212,8 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::get('/customers', [ReportController::class, 'customers'])->name('customers.index');
             Route::get('/reports', [ReportController::class, 'reports'])->name('reports.index');
             Route::get('/reports/export', [ReportController::class, 'exportCsv'])->name('reports.export');
+            Route::get('/reviews', [ShopReviewController::class, 'index'])->name('reviews.index');
+            Route::post('/reviews', [ShopReviewController::class, 'store'])->name('reviews.store');
         });
     });
 
@@ -196,7 +223,7 @@ Route::middleware(['auth', 'active'])->group(function () {
 });
 
 Route::get('/shop/{slug}', [CustomerPortalController::class, 'show'])
-    ->where('slug', '^(?!dashboard|onboarding|profile|staff|license|qr|pricing|payments|merchant-onboarding|settlements|orders|queue|jobs|manual-print|printers|routing|duplex|customers|reports|switch$)[a-zA-Z0-9\-]+$')
+    ->where('slug', '^(?!dashboard|onboarding|profile|staff|license|plans|qr|pricing|payments|merchant-onboarding|settlements|orders|queue|jobs|manual-print|printers|routing|duplex|customers|reports|reviews|switch$)[a-zA-Z0-9\-]+$')
     ->name('customer.portal');
 
 Route::get('/orders/{orderNumber}', [OrderTrackingController::class, 'show'])->name('customer.orders.track');

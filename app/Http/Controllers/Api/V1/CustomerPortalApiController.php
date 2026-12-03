@@ -50,7 +50,10 @@ class CustomerPortalApiController extends Controller
 
     public function pricing(string $slug): JsonResponse
     {
-        $shop = Shop::where('slug', $slug)->where('status', Shop::STATUS_ACTIVE)->firstOrFail();
+        $shop = Shop::where('slug', $slug)
+            ->where('status', Shop::STATUS_ACTIVE)
+            ->where('qr_enabled', true)
+            ->firstOrFail();
         $this->pricingService->ensureDefaultRules($shop);
 
         return response()->json([
@@ -64,7 +67,10 @@ class CustomerPortalApiController extends Controller
 
     public function printers(string $slug): JsonResponse
     {
-        $shop = Shop::where('slug', $slug)->where('status', Shop::STATUS_ACTIVE)->firstOrFail();
+        $shop = Shop::where('slug', $slug)
+            ->where('status', Shop::STATUS_ACTIVE)
+            ->where('qr_enabled', true)
+            ->firstOrFail();
         $printers = $shop->printers()->with('capabilities')->where('is_enabled', true)->get();
 
         return response()->json([
@@ -170,6 +176,12 @@ class CustomerPortalApiController extends Controller
         ]);
 
         $shop = Shop::with('settings')->where('slug', $validated['shop_slug'])->firstOrFail();
+        if ($shop->status !== Shop::STATUS_ACTIVE || !$shop->qr_enabled) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Shop is not accepting orders.',
+            ], Response::HTTP_FORBIDDEN);
+        }
         $document = Document::where('id', $validated['document_id'])
             ->where('shop_id', $shop->id)
             ->firstOrFail();

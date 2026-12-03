@@ -86,5 +86,18 @@ class ShopDashboardOperationsTest extends TestCase
         $this->actingAs($owner)->get(route('shop.reports.export'))
             ->assertStatus(200)
             ->assertHeader('content-type', 'text/csv; charset=UTF-8');
+
+        // Shop owner submits review -> appears dynamically on homepage
+        $this->actingAs($owner)->post(route('shop.reviews.store'), [
+            'reviewer_name' => 'Raju',
+            'rating' => 5,
+            'title' => 'Super smooth QR printing!',
+            'comment' => 'Customers scan and pay in 10 seconds with zero counter crowding.',
+        ])->assertRedirect();
+
+        $this->get(route('home'))
+            ->assertOk()
+            ->assertSee('Super smooth QR printing!')
+            ->assertSee($shop->name);
     }
 }

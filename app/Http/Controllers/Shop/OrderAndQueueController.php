@@ -145,12 +145,12 @@ class OrderAndQueueController extends Controller
             'copies' => ['required', 'integer', 'min:1', 'max:200'],
         ]);
 
-        app(\App\Services\PlanQuotaService::class)->assertCanCreateOrder($shop);
-
         $document = $this->documentService->upload($shop, $request->file('file'));
         $calc = $this->pricingService->calculate($shop, $document, $validated);
 
         $job = DB::transaction(function () use ($shop, $document, $validated, $calc, $request) {
+            app(\App\Services\PlanQuotaService::class)->reserveMonthlyOrderSlot($shop);
+
             $order = Order::create([
                 'order_number' => 'PKM-' . date('Ymd') . '-' . strtoupper(Str::random(6)),
                 'shop_id' => $shop->id,

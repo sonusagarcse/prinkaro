@@ -22,6 +22,7 @@ class License extends Model
         'license_key_encrypted',
         'shop_id',
         'plan_id',
+        'plan_version',
         'subscription_id',
         'type',
         'status',
@@ -29,6 +30,7 @@ class License extends Model
         'max_printers',
         'max_storage_mb',
         'max_monthly_orders',
+        'features_snapshot',
         'offline_grace_hours',
         'issued_at',
         'expires_at',
@@ -44,6 +46,7 @@ class License extends Model
         return [
             'issued_at' => 'datetime',
             'expires_at' => 'datetime',
+            'features_snapshot' => 'array',
         ];
     }
 
@@ -105,14 +108,6 @@ class License extends Model
 
     public function decryptPlainKey(): ?string
     {
-        if (empty($this->license_key_encrypted)) {
-            return null;
-        }
-
-        try {
-            return Crypt::decryptString($this->license_key_encrypted);
-        } catch (\Throwable) {
-            return null;
-        }
+        return app(\App\Services\LicenseCryptoService::class)->decryptActivationKey($this->license_key_encrypted);
     }
 }
