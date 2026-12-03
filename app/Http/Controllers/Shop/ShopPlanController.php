@@ -58,10 +58,7 @@ class ShopPlanController extends Controller
             ? LicensePlan::activeDemoPlan()
             : null;
 
-        $plans = LicensePlan::where('is_active', true)
-            ->where('is_demo', false)
-            ->orderBy('price_monthly')
-            ->get();
+        $plans = LicensePlan::activePaidPlans();
 
         $gatewayEnabled = SiteSettingsService::isGatewayEnabled();
 

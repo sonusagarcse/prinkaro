@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Schema;
 
 class LicensePlan extends Model
 {
@@ -61,12 +62,35 @@ class LicensePlan extends Model
         };
     }
 
+    public static function hasDemoSchema(): bool
+    {
+        try {
+            return Schema::hasColumn('license_plans', 'is_demo');
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     public static function activeDemoPlan(): ?self
     {
+        if (!static::hasDemoSchema()) {
+            return null;
+        }
+
         return static::where('is_active', true)
             ->where('is_demo', true)
             ->orderBy('id')
             ->first();
+    }
+
+    public static function activePaidPlans()
+    {
+        $query = static::where('is_active', true);
+        if (static::hasDemoSchema()) {
+            $query->where('is_demo', false);
+        }
+
+        return $query->orderBy('price_monthly')->get();
     }
 
     public static function daysForCycle(string $cycle): int

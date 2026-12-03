@@ -31,7 +31,7 @@ use App\Http\Controllers\Shop\StaffController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
-    $plans = \App\Models\LicensePlan::where('is_active', true)->where('is_demo', false)->orderBy('price_monthly')->get();
+    $plans = \App\Models\LicensePlan::activePaidPlans();
     $reviews = \App\Models\ShopReview::where('is_approved', true)
         ->orderByDesc('is_featured')
         ->latest('id')
