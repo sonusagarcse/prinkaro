@@ -28,7 +28,7 @@ class OrderAndPaymentController extends Controller
             'shop_slug' => ['required', 'string', 'exists:shops,slug'],
             'document_id' => ['required', 'integer', 'exists:documents,id'],
             'printer_id' => ['nullable', 'integer'],
-            'print_category' => ['nullable', 'in:pdf,passport_photo'],
+            'print_category' => ['nullable', 'in:pdf,passport_photo,id_card'],
             'paper_size' => ['required', \App\Models\PricingRule::paperSizeValidationRule()],
             'print_mode' => ['required', 'in:bw,grayscale,color'],
             'print_side' => ['required', 'in:single,double,double_long,double_short'],
@@ -78,6 +78,19 @@ class OrderAndPaymentController extends Controller
         $document = Document::where('id', $validated['document_id'])
             ->where('shop_id', $shop->id)
             ->firstOrFail();
+
+        if (($validated['print_category'] ?? 'pdf') === 'passport_photo' && !empty($validated['photo_count_per_sheet'])) {
+            app(\App\Services\PassportPhotoService::class)->generateSheet(
+                $shop,
+                $document,
+                (string) $validated['paper_size'],
+                (int) $validated['photo_count_per_sheet']
+            );
+            $pCfg = $shop->settings ? $shop->settings->effectivePassportConfig() : [];
+            if (!empty($pCfg['passport_printer_id']) && empty($validated['printer_id'])) {
+                $validated['printer_id'] = (int) $pCfg['passport_printer_id'];
+            }
+        }
 
         $customer = null;
         if (!empty($validated['customer_mobile']) || !empty($validated['customer_name'])) {

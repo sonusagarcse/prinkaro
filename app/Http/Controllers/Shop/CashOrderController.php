@@ -99,7 +99,8 @@ class CashOrderController extends Controller
         ]);
 
         $document = $order->items->first()?->document;
-        $documentAvailable = $document && $document->stored_path && Storage::disk('local')->exists($document->stored_path);
+        $hasRendered = $document && !empty($document->rendered_pdf_path) && Storage::disk('local')->exists($document->rendered_pdf_path);
+        $documentAvailable = $hasRendered || ($document && $document->stored_path && Storage::disk('local')->exists($document->stored_path));
 
         return view('shop.cash-orders.show', compact('shop', 'order', 'document', 'documentAvailable'));
     }
@@ -118,12 +119,20 @@ class CashOrderController extends Controller
             abort(404, 'Document not linked to this order.');
         }
 
-        if (!$document->stored_path || !Storage::disk('local')->exists($document->stored_path)) {
+        $path = (!empty($document->rendered_pdf_path) && Storage::disk('local')->exists($document->rendered_pdf_path))
+            ? $document->rendered_pdf_path
+            : $document->stored_path;
+
+        if (!$path || !Storage::disk('local')->exists($path)) {
             abort(404, 'Document file not found in private storage.');
         }
 
-        return Storage::disk('local')->response($document->stored_path, basename((string) $document->original_name), [
-            'Content-Type' => $document->mime_type,
+        $mime = ($path === $document->rendered_pdf_path)
+            ? (str_ends_with(strtolower($path), '.pdf') ? 'application/pdf' : 'image/png')
+            : $document->mime_type;
+
+        return Storage::disk('local')->response($path, basename((string) $document->original_name), [
+            'Content-Type' => $mime,
         ]);
     }
 

@@ -45,10 +45,92 @@
                     <strong>Document Unavailable:</strong> The uploaded document file is missing or inaccessible in private storage. Approval is blocked.
                 </div>
             @elseif(str_contains((string) $document->mime_type, 'pdf'))
-                <iframe src="{{ route('shop.cash-orders.document', [$order, $document]) }}" class="w-100 rounded border" style="height: 540px;" title="Document PDF Preview"></iframe>
+                <div class="d-flex flex-wrap gap-2 mb-2 small">
+                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle">Pages: {{ $cfg?->page_range ?: 'all' }}</span>
+                    <span class="badge bg-secondary-subtle text-dark border">Orientation: {{ ucfirst($cfg?->orientation ?? 'auto') }}</span>
+                    <span class="badge bg-dark-subtle text-dark border">Mode: {{ strtoupper($cfg?->print_mode ?? 'bw') }}</span>
+                </div>
+                <div id="cashPdfCanvasList" class="bg-light rounded p-3 border text-center" style="max-height: 540px; overflow-y: auto;">
+                    <div class="text-muted small py-4" id="cashPdfLoading">Rendering customer-selected preview...</div>
+                </div>
+                <iframe id="cashPdfFallback" src="{{ route('shop.cash-orders.document', [$order, $document]) }}" class="w-100 rounded border d-none" style="height: 540px;" title="Document PDF Preview"></iframe>
+                <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+                <script>
+                    (async function () {
+                        const container = document.getElementById('cashPdfCanvasList');
+                        const fallback = document.getElementById('cashPdfFallback');
+                        const pageRange = @json($cfg?->page_range ?: 'all');
+                        const orientation = @json(strtolower((string) ($cfg?->orientation ?? 'auto')));
+                        const printMode = @json(strtolower((string) ($cfg?->print_mode ?? 'bw')));
+                        const pdfUrl = @json(route('shop.cash-orders.document', [$order, $document]));
+
+                        function parseRange(rangeStr, total) {
+                            const s = String(rangeStr || 'all').trim().toLowerCase();
+                            if (!s || s === 'all') return Array.from({ length: total }, (_, i) => i + 1);
+                            const pages = [];
+                            s.split(',').forEach(part => {
+                                part = part.trim();
+                                if (part.includes('-')) {
+                                    const [a, b] = part.split('-').map(n => parseInt(n.trim(), 10));
+                                    if (!isNaN(a) && !isNaN(b)) {
+                                        for (let p = Math.max(1, a); p <= Math.min(total, b); p++) pages.push(p);
+                                    }
+                                } else {
+                                    const p = parseInt(part, 10);
+                                    if (!isNaN(p) && p >= 1 && p <= total) pages.push(p);
+                                }
+                            });
+                            return pages.length ? [...new Set(pages)] : Array.from({ length: total }, (_, i) => i + 1);
+                        }
+
+                        try {
+                            if (typeof pdfjsLib === 'undefined') throw new Error('PDF.js unavailable');
+                            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+                            const pdf = await pdfjsLib.getDocument(pdfUrl).promise;
+                            const selected = parseRange(pageRange, pdf.numPages);
+                            container.innerHTML = '';
+
+                            for (const pageNum of selected) {
+                                const page = await pdf.getPage(pageNum);
+                                const baseVp = page.getViewport({ scale: 1 });
+                                let extraRot = 0;
+                                if (orientation === 'landscape' && baseVp.width < baseVp.height) extraRot = 90;
+                                if (orientation === 'portrait' && baseVp.width > baseVp.height) extraRot = 90;
+
+                                const vp = page.getViewport({ scale: 1.25, rotation: (page.rotate + extraRot) % 360 });
+                                const wrap = document.createElement('div');
+                                wrap.className = 'mb-3';
+                                const lbl = document.createElement('div');
+                                lbl.className = 'small text-muted mb-1 fw-semibold';
+                                lbl.textContent = `Page ${pageNum} (${orientation === 'auto' ? (vp.width > vp.height ? 'Landscape' : 'Portrait') : orientation})`;
+                                const canvas = document.createElement('canvas');
+                                canvas.width = vp.width;
+                                canvas.height = vp.height;
+                                canvas.className = 'img-fluid bg-white rounded shadow-sm border';
+                                if (printMode === 'bw' || printMode === 'grayscale') {
+                                    canvas.style.filter = 'grayscale(100%)';
+                                }
+                                wrap.appendChild(lbl);
+                                wrap.appendChild(canvas);
+                                container.appendChild(wrap);
+                                await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+                            }
+                        } catch (e) {
+                            container.classList.add('d-none');
+                            fallback.classList.remove('d-none');
+                        }
+                    })();
+                </script>
             @else
+                <div class="d-flex flex-wrap gap-2 mb-2 small">
+                    <span class="badge bg-secondary-subtle text-dark border">Orientation: {{ ucfirst($cfg?->orientation ?? 'auto') }}</span>
+                    <span class="badge bg-dark-subtle text-dark border">Mode: {{ strtoupper($cfg?->print_mode ?? 'color') }}</span>
+                </div>
                 <div class="text-center bg-light rounded p-3 border" style="max-height: 540px; overflow: auto;">
-                    <img id="cashDocImg" src="{{ route('shop.cash-orders.document', [$order, $document]) }}" alt="Customer Upload" class="img-fluid rounded shadow-sm" style="transition: transform 0.2s;">
+                    @php
+                        $isBwImg = in_array(strtolower((string) ($cfg?->print_mode ?? 'color')), ['bw', 'grayscale'], true);
+                    @endphp
+                    <img id="cashDocImg" src="{{ route('shop.cash-orders.document', [$order, $document]) }}" alt="Customer Upload" class="img-fluid rounded shadow-sm" style="max-height: 460px; object-fit: contain; transition: transform 0.2s; {{ $isBwImg ? 'filter: grayscale(100%);' : '' }}">
                     <div class="mt-2 d-flex justify-content-center gap-2">
                         <button type="button" class="btn btn-sm btn-outline-secondary" onclick="zoomCashImg(0.2)">Zoom +</button>
                         <button type="button" class="btn btn-sm btn-outline-secondary" onclick="zoomCashImg(-0.2)">Zoom -</button>
@@ -75,6 +157,7 @@
                 <div class="d-flex justify-content-between"><span class="text-muted">Pages &times; Copies</span><strong>{{ $item?->pages_count ?? 1 }} page(s) &times; {{ $item?->copies ?? 1 }} cop(y/ies)</strong></div>
                 <div class="d-flex justify-content-between"><span class="text-muted">Estimated Physical Sheets</span><strong>{{ $item?->sheets_count ?? 1 }} sheet(s)</strong></div>
                 <div class="d-flex justify-content-between"><span class="text-muted">Page Range</span><code>{{ $cfg?->page_range ?: 'all' }}</code></div>
+                <div class="d-flex justify-content-between"><span class="text-muted">Orientation</span><strong>{{ ucfirst($cfg?->orientation ?? 'auto') }}</strong></div>
                 <div class="d-flex justify-content-between"><span class="text-muted">Paper / Mode</span><strong>{{ strtoupper($cfg?->paper_size ?? 'A4') }} &bull; {{ strtoupper($cfg?->print_mode ?? 'bw') }}</strong></div>
                 <div class="d-flex justify-content-between"><span class="text-muted">Print Sides</span><strong>{{ $cfg?->formattedPrintSideLabel() ?? 'Single Side (Simplex)' }}</strong></div>
                 @php

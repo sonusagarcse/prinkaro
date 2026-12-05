@@ -160,6 +160,11 @@
                     <input type="number" step="0.01" name="price_per_photo" class="form-control form-control-sm" value="{{ $passportConfig['price_per_photo'] ?? 5 }}">
                     <div class="form-text" style="font-size: 0.72rem;">Used when charging Per Photo.</div>
                 </div>
+                <div class="col-12 mt-2">
+                    <label class="form-label small fw-semibold">Aadhar / PAN Card (Front + Back A4 Sheet) Price (₹)</label>
+                    <input type="number" step="0.01" name="id_card_price" class="form-control form-control-sm" value="{{ $passportConfig['id_card_price'] ?? 20 }}">
+                    <div class="form-text" style="font-size: 0.72rem;">Fixed price per A4 sheet for Aadhar/PAN Front + Back horizontal print.</div>
+                </div>
             </div>
 
             <button type="submit" class="btn btn-pk-primary btn-sm w-100 py-2 fw-semibold">

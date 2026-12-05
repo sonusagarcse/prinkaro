@@ -71,6 +71,14 @@
         <p class="text-muted small mb-1">{{ $order->shop?->name }} &middot; Mode: <strong class="text-uppercase">{{ $order->payment_mode ?: 'online' }}</strong> &middot; Total: <strong>₹{{ number_format((float) $order->total_amount, 2) }}</strong></p>
         <p class="fw-semibold text-primary mb-0" id="humanStatusText">{{ $statusText }}</p>
 
+        <div class="alert alert-success d-flex align-items-center gap-2 mt-3 mb-0 {{ ($job && in_array($job->status, ['SUBMITTED_TO_SPOOLER', 'COMPLETED'], true)) ? '' : 'd-none' }}" id="printedBanner">
+            <i class="bi bi-check-circle-fill fs-5"></i>
+            <div>
+                <strong>Printed Successfully!</strong> Please collect your print from the counter.<br>
+                <span class="small">Thank you for shopping at <strong>{{ $order->shop?->name ?? ($brandName ?? 'EazyPrynt') }}</strong> — Visit Again!</span>
+            </div>
+        </div>
+
         @if($order->approval_status === 'rejected' && $order->rejection_reason)
             <div class="alert alert-danger small mt-3 mb-0">
                 <strong>Rejection Reason:</strong> {{ $order->rejection_reason }}
@@ -111,23 +119,78 @@
 <script>
 const orderNum = @json($order->order_number);
 const API_BASE = @json(url('/api/v1'));
-setInterval(async () => {
+
+function mapRealtimeStatus(d) {
+    const job = (d.print_jobs && d.print_jobs.length > 0) ? d.print_jobs[0] : null;
+    if (d.approval_status === 'rejected' || d.status === 'rejected') {
+        return { text: 'Order Rejected by Shopkeeper', printed: false, done: true };
+    }
+    if (d.status === 'cancelled') {
+        return { text: 'Order Cancelled', printed: false, done: true };
+    }
+    if (d.payment_mode === 'cash' && d.approval_status === 'pending') {
+        return { text: 'Awaiting Shopkeeper Approval (Cash Payment Pending)', printed: false, done: false };
+    }
+    if (job) {
+        switch (job.status) {
+            case 'QUEUED': return { text: 'Approved & Queued for Printing...', printed: false, done: false };
+            case 'ASSIGNED': return { text: 'Assigned to Printer...', printed: false, done: false };
+            case 'DOWNLOADING': return { text: 'Downloading Document to Printer PC...', printed: false, done: false };
+            case 'PRINTING': return { text: 'Printing Now...', printed: false, done: false };
+            case 'SUBMITTED_TO_SPOOLER':
+            case 'COMPLETED': return { text: 'Printed Successfully!', printed: true, done: true };
+            case 'FAILED': return { text: 'Print Failed — Please check with shopkeeper', printed: false, done: true };
+        }
+    }
+    if (d.payment_status === 'paid') {
+        return { text: 'Payment Confirmed & Preparing Print Job...', printed: false, done: false };
+    }
+    return { text: 'Payment Processing...', printed: false, done: false };
+}
+
+const pollTimer = setInterval(async () => {
     try {
         const res = await fetch(`${API_BASE}/orders/${orderNum}/status`);
         const json = await res.json();
         if (!json.success) return;
         const d = json.data;
+
         const pBadge = document.getElementById('paymentStatusBadge');
-        if (pBadge && d.payment_status) pBadge.textContent = d.payment_status;
+        if (pBadge && d.payment_status) {
+            pBadge.textContent = d.payment_status;
+            pBadge.className = 'badge text-uppercase ' + (d.payment_status === 'paid' ? 'bg-success' : (d.approval_status === 'rejected' ? 'bg-danger' : 'bg-warning text-dark'));
+        }
+
+        const st = mapRealtimeStatus(d);
+        const humanEl = document.getElementById('humanStatusText');
+        if (humanEl) {
+            humanEl.textContent = st.text;
+            humanEl.className = 'fw-semibold mb-0 ' + (st.printed ? 'text-success' : (d.approval_status === 'rejected' ? 'text-danger' : 'text-primary'));
+        }
+
+        const printedBanner = document.getElementById('printedBanner');
+        if (printedBanner) {
+            printedBanner.classList.toggle('d-none', !st.printed);
+        }
+
         if (d.print_jobs && d.print_jobs.length > 0) {
             const badge = document.getElementById('jobStatusBadge');
             if (badge) {
                 badge.textContent = d.print_jobs[0].status;
+                badge.className = 'badge ' + (st.printed ? 'bg-success' : (d.print_jobs[0].status === 'FAILED' ? 'bg-danger' : 'bg-primary'));
             } else {
                 window.location.reload();
+                return;
             }
+        } else if (d.approval_status === 'rejected' && !document.querySelector('.alert-danger')) {
+            window.location.reload();
+            return;
+        }
+
+        if (st.done) {
+            clearInterval(pollTimer);
         }
     } catch (e) {}
-}, 5000);
+}, 2500);
 </script>
 @endpush

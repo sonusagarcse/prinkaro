@@ -54,7 +54,15 @@ class PassportPhotoService
 
         $usableW = $sheetW - (2 * $marginPx);
         $usableH = $sheetH - (2 * $marginPx);
-        $maxCols = max(1, (int) floor(($usableW + $spacingPx) / ($photoW + $spacingPx)));
+        $configuredPerRow = (int) ($cfg['photos_per_row'] ?? 0);
+        if ($configuredPerRow > 0) {
+            $maxCols = $configuredPerRow;
+            $photoW = max(20, (int) floor(($usableW - ($maxCols - 1) * $spacingPx) / $maxCols));
+            $aspect = (float) ($cfg['photo_height_mm'] ?? 45) / max(1.0, (float) ($cfg['photo_width_mm'] ?? 35));
+            $photoH = max(20, (int) round($photoW * $aspect));
+        } else {
+            $maxCols = max(1, (int) floor(($usableW + $spacingPx) / ($photoW + $spacingPx)));
+        }
         $maxRows = max(1, (int) floor(($usableH + $spacingPx) / ($photoH + $spacingPx)));
 
         if ($count > ($maxCols * $maxRows)) {
@@ -95,7 +103,7 @@ class PassportPhotoService
             $cropY = (int) round(($srcH - $cropH) / 2);
         }
 
-        $cols = min($count, $maxCols);
+        $cols = $configuredPerRow > 0 ? $configuredPerRow : min($count, $maxCols);
         for ($i = 0; $i < $count; $i++) {
             $r = intdiv($i, $cols);
             $c = $i % $cols;
@@ -218,8 +226,18 @@ class PassportPhotoService
      */
     public function generateIdCardSheetDataUri(string $frontBytes, string $backBytes, int $dpi = 150): string
     {
+        $png = $this->generateIdCardSheetBytes($frontBytes, $backBytes, $dpi);
+
+        return 'data:image/png;base64,' . base64_encode($png);
+    }
+
+    /**
+     * Generate raw PNG bytes for a single A4 sheet with Front and Back ID card images placed horizontally side-by-side.
+     */
+    public function generateIdCardSheetBytes(string $frontBytes, string $backBytes, int $dpi = 300): string
+    {
         if (!extension_loaded('gd')) {
-            throw ValidationException::withMessages(['id_card' => 'PHP GD extension is required for ID card sheet preview.']);
+            throw ValidationException::withMessages(['id_card' => 'PHP GD extension is required for ID card sheet generation.']);
         }
 
         $front = @imagecreatefromstring($frontBytes);
@@ -240,7 +258,6 @@ class PassportPhotoService
         $margin = $mmToPx(12);
         $gap = $mmToPx(8);
 
-        // Standard ID card (85.6 x 54 mm) scaled to fit 2 horizontally on A4
         $cardW = (int) floor(($sheetW - 2 * $margin - $gap) / 2);
         $cardH = (int) round($cardW * (54.0 / 85.6));
 
@@ -266,6 +283,6 @@ class PassportPhotoService
         imagedestroy($back);
         imagedestroy($sheet);
 
-        return 'data:image/png;base64,' . base64_encode($png);
+        return $png;
     }
 }

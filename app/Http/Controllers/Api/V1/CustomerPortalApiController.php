@@ -126,6 +126,64 @@ class CustomerPortalApiController extends Controller
         ], Response::HTTP_CREATED);
     }
 
+    public function uploadIdCard(Request $request, \App\Services\PassportPhotoService $passportService): JsonResponse
+    {
+        $validated = $request->validate([
+            'shop_slug' => ['required', 'string', 'exists:shops,slug'],
+            'front_image' => ['required', 'file', 'mimes:jpg,jpeg,png', 'max:10240'],
+            'back_image' => ['required', 'file', 'mimes:jpg,jpeg,png', 'max:10240'],
+        ]);
+
+        $shop = Shop::with('settings')->where('slug', $validated['shop_slug'])->firstOrFail();
+        if ($shop->status !== Shop::STATUS_ACTIVE || !$shop->qr_enabled) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This shop is not accepting uploads right now.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
+        $frontBytes = (string) file_get_contents($validated['front_image']->getRealPath());
+        $backBytes = (string) file_get_contents($validated['back_image']->getRealPath());
+        $pngBytes = $passportService->generateIdCardSheetBytes($frontBytes, $backBytes, 300);
+
+        $storedName = 'id_card_' . \Illuminate\Support\Str::uuid() . '.png';
+        $storedPath = "documents/{$shop->id}/{$storedName}";
+        Storage::disk('local')->put($storedPath, $pngBytes);
+
+        $document = Document::create([
+            'shop_id' => $shop->id,
+            'user_id' => $request->user()?->id,
+            'original_name' => 'aadhar-pan-a4-sheet.png',
+            'stored_name' => $storedName,
+            'stored_path' => $storedPath,
+            'mime_type' => 'image/png',
+            'file_size_bytes' => strlen($pngBytes),
+            'page_count' => 1,
+            'file_hash' => hash('sha256', $pngBytes),
+            'status' => 'processed',
+            'expires_at' => now()->addHours((int) ($shop->settings?->auto_delete_hours ?? 24)),
+        ]);
+
+        $previewUrl = URL::temporarySignedRoute(
+            'api.v1.documents.preview',
+            now()->addMinutes(30),
+            ['document' => $document->id]
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'ID Card A4 sheet generated successfully.',
+            'data' => [
+                'id' => $document->id,
+                'original_name' => $document->original_name,
+                'mime_type' => $document->mime_type,
+                'file_size_bytes' => $document->file_size_bytes,
+                'page_count' => 1,
+                'preview_url' => $previewUrl,
+            ],
+        ], Response::HTTP_CREATED);
+    }
+
     public function showDocument(Request $request, Document $document): JsonResponse
     {
         if (!$request->hasValidSignature() && !$request->user()?->belongsToShop($document->shop)) {
@@ -166,7 +224,7 @@ class CustomerPortalApiController extends Controller
             'shop_slug' => ['required', 'string', 'exists:shops,slug'],
             'document_id' => ['required', 'integer', 'exists:documents,id'],
             'printer_id' => ['nullable', 'integer'],
-            'print_category' => ['nullable', 'in:pdf,passport_photo'],
+            'print_category' => ['nullable', 'in:pdf,passport_photo,id_card'],
             'paper_size' => ['required', \App\Models\PricingRule::paperSizeValidationRule()],
             'print_mode' => ['required', 'in:bw,grayscale,color'],
             'print_side' => ['required', 'in:single,double,double_long,double_short'],

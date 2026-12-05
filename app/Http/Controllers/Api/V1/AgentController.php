@@ -315,14 +315,16 @@ class AgentController extends Controller
             ['job' => $claimed->id]
         );
 
+        $docMeta = $this->resolvePrintableDocumentMeta($claimed->document);
+
         return response()->json([
             'success' => true,
             'data' => [
                 'id' => $claimed->id,
                 'job_uid' => $claimed->job_uid,
                 'download_url' => $downloadUrl,
-                'file_hash' => $claimed->document?->file_hash,
-                'mime_type' => $claimed->document?->mime_type,
+                'file_hash' => $docMeta['hash'],
+                'mime_type' => $docMeta['mime'],
                 'original_name' => $claimed->document?->original_name,
                 'printer_name' => $claimed->printer?->name,
                 'copies' => $claimed->copies,
@@ -338,13 +340,42 @@ class AgentController extends Controller
         }
 
         $doc = $job->document;
-        if (!$doc || !Storage::disk('local')->exists($doc->stored_path)) {
+        $docMeta = $this->resolvePrintableDocumentMeta($doc);
+        if (!$doc || empty($docMeta['path']) || !Storage::disk('local')->exists($docMeta['path'])) {
             return response()->json(['success' => false, 'message' => 'Document not found.'], Response::HTTP_NOT_FOUND);
         }
 
-        return Storage::disk('local')->response($doc->stored_path, basename((string) $doc->original_name), [
-            'Content-Type' => $doc->mime_type,
+        return Storage::disk('local')->response($docMeta['path'], basename((string) $doc->original_name), [
+            'Content-Type' => $docMeta['mime'],
         ]);
+    }
+
+    /**
+     * Prefer generated print-ready sheet (e.g. Passport Photo sheet) when present on the Document.
+     *
+     * @return array{path: ?string, hash: ?string, mime: string}
+     */
+    private function resolvePrintableDocumentMeta(?\App\Models\Document $doc): array
+    {
+        if (!$doc) {
+            return ['path' => null, 'hash' => null, 'mime' => 'application/pdf'];
+        }
+
+        if (!empty($doc->rendered_pdf_path) && Storage::disk('local')->exists($doc->rendered_pdf_path)) {
+            $bytes = (string) Storage::disk('local')->get($doc->rendered_pdf_path);
+            $mime = str_ends_with(strtolower($doc->rendered_pdf_path), '.pdf') ? 'application/pdf' : 'image/png';
+            return [
+                'path' => $doc->rendered_pdf_path,
+                'hash' => hash('sha256', $bytes),
+                'mime' => $mime,
+            ];
+        }
+
+        return [
+            'path' => $doc->stored_path,
+            'hash' => $doc->file_hash,
+            'mime' => (string) ($doc->mime_type ?: 'application/pdf'),
+        ];
     }
 
     public function updateJobStatus(Request $request, PrintJob $job): JsonResponse

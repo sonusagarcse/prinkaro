@@ -62,16 +62,20 @@ class PricingService
         $serviceId = $config['service_id'] ?? null;
         $couponCode = isset($config['coupon_code']) ? strtoupper(trim((string) $config['coupon_code'])) : null;
 
-        if ($printCategory === 'passport_photo') {
+        if (in_array($printCategory, ['passport_photo', 'id_card'], true)) {
             $shop->loadMissing('settings');
             $pCfg = $shop->settings ? $shop->settings->effectivePassportConfig() : \App\Models\ShopSetting::defaultPassportConfig();
-            $pricingMode = (string) ($pCfg['pricing_mode'] ?? 'per_sheet');
-            if ($pricingMode === 'per_photo') {
-                $photoCount = max(1, (int) ($config['photo_count_per_sheet'] ?? 1));
-                $perPhotoPrice = (float) ($pCfg['price_per_photo'] ?? 5.0);
-                $unitPrice = round($perPhotoPrice * $photoCount, 2);
+            if ($printCategory === 'id_card') {
+                $unitPrice = (float) ($pCfg['id_card_price'] ?? 20.0);
             } else {
-                $unitPrice = (float) ($pCfg['price_per_sheet'][$paperSize] ?? ($paperSize === 'A3' ? 60.0 : 30.0));
+                $pricingMode = (string) ($pCfg['pricing_mode'] ?? 'per_sheet');
+                if ($pricingMode === 'per_photo') {
+                    $photoCount = max(1, (int) ($config['photo_count_per_sheet'] ?? 1));
+                    $perPhotoPrice = (float) ($pCfg['price_per_photo'] ?? 5.0);
+                    $unitPrice = round($perPhotoPrice * $photoCount, 2);
+                } else {
+                    $unitPrice = (float) ($pCfg['price_per_sheet'][$paperSize] ?? ($paperSize === 'A3' ? 60.0 : 30.0));
+                }
             }
             $subtotal = round($unitPrice * $copies, 2);
             $taxPct = (float) ($shop->settings?->tax_percentage ?? 0);
@@ -79,7 +83,7 @@ class PricingService
             $totalAmount = round($subtotal + $taxAmount, 2);
 
             return [
-                'print_category' => 'passport_photo',
+                'print_category' => $printCategory,
                 'selected_pages' => 1,
                 'copies' => $copies,
                 'printed_sides_count' => $copies,

@@ -62,6 +62,7 @@ class ShopPrintSettingsController extends Controller
             'price_per_sheet_a3' => ['required', 'numeric', 'min:0', 'max:2000'],
             'passport_pricing_mode' => ['nullable', 'in:per_sheet,per_photo'],
             'price_per_photo' => ['nullable', 'numeric', 'min:0', 'max:1000'],
+            'id_card_price' => ['nullable', 'numeric', 'min:0', 'max:2000'],
         ]);
 
         $printerId = $validated['default_printer_id'] ?? null;
@@ -97,6 +98,7 @@ class ShopPrintSettingsController extends Controller
             'crop_mode' => 'center_cover',
             'pricing_mode' => $validated['passport_pricing_mode'] ?? 'per_sheet',
             'price_per_photo' => (float) ($validated['price_per_photo'] ?? 5),
+            'id_card_price' => (float) ($validated['id_card_price'] ?? 20),
             'price_per_sheet' => [
                 'A4' => (float) $validated['price_per_sheet_a4'],
                 'A3' => (float) $validated['price_per_sheet_a3'],

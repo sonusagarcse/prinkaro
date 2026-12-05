@@ -1151,7 +1151,7 @@ async function calculatePrice() {
         print_mode: document.getElementById('printMode').value,
         print_side: document.getElementById('printSide').value,
         duplex_edge: document.getElementById('duplexEdgeSelect')?.value || null,
-        print_category: (parseInt(document.getElementById('passportCount')?.value || '0', 10) > 0) ? 'passport_photo' : 'pdf',
+        print_category: window.activeTopPrintMode === 'id_card' ? 'id_card' : ((window.activeTopPrintMode === 'passport_photo' || parseInt(document.getElementById('passportCount')?.value || '0', 10) > 0) ? 'passport_photo' : 'pdf'),
         photo_count_per_sheet: parseInt(document.getElementById('passportCount')?.value || '0', 10) || null,
         orientation: document.getElementById('orientation').value,
         copies: parseInt(document.getElementById('copies').value || '1', 10),
@@ -1232,7 +1232,7 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
         print_mode: document.getElementById('printMode').value,
         print_side: document.getElementById('printSide').value,
         duplex_edge: document.getElementById('duplexEdgeSelect')?.value || null,
-        print_category: (parseInt(document.getElementById('passportCount')?.value || '0', 10) > 0) ? 'passport_photo' : 'pdf',
+        print_category: window.activeTopPrintMode === 'id_card' ? 'id_card' : ((window.activeTopPrintMode === 'passport_photo' || parseInt(document.getElementById('passportCount')?.value || '0', 10) > 0) ? 'passport_photo' : 'pdf'),
         photo_count_per_sheet: parseInt(document.getElementById('passportCount')?.value || '0', 10) || null,
         orientation: document.getElementById('orientation').value,
         copies: parseInt(document.getElementById('copies').value || '1', 10),
@@ -1257,12 +1257,7 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
 
     const d = json.data;
     if (d.payment_mode === 'cash') {
-        document.getElementById('checkoutCard').classList.add('d-none');
-        document.getElementById('cashPrintCode').textContent = d.print_code;
-        document.getElementById('cashOrderNumber').textContent = d.order_number;
-        document.getElementById('cashTotalAmount').textContent = `₹${Number(d.total_amount).toFixed(2)}`;
-        document.getElementById('cashTrackBtn').href = d.tracking_url;
-        document.getElementById('cashConfirmationCard').classList.remove('d-none');
+        window.location.href = d.tracking_url;
         return;
     }
 
@@ -1326,7 +1321,7 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
     const modeButtons = document.querySelectorAll('.mode-tab-btn');
     const standardCard = document.getElementById('standardUploadCard');
     const idCardStudio = document.getElementById('idCardStudioCard');
-    const fileInputEl = document.getElementById('fileInput');
+    const fileInputEl = document.getElementById('docFile');
     const frontInput = document.getElementById('idCardFrontInput');
     const backInput = document.getElementById('idCardBackInput');
     const idPreviewWrap = document.getElementById('idCardPreviewWrap');
@@ -1344,11 +1339,17 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
             btn.classList.add('btn-primary', 'active');
 
             const mode = btn.dataset.mode;
+            window.activeTopPrintMode = mode;
             const pageRangeWrap = document.getElementById('pdfOnlyPageRange');
             const printSideEl = document.getElementById('printSide')?.closest('.col-12, .mb-3, .row > div');
             if (mode === 'id_card') {
                 standardCard?.classList.add('d-none');
                 idCardStudio?.classList.remove('d-none');
+                if (pageRangeWrap) pageRangeWrap.classList.add('d-none');
+                if (printSideEl) printSideEl.classList.add('d-none');
+                const paperSel = document.getElementById('paperSize');
+                if (paperSel) paperSel.value = 'A4';
+                if (typeof calculatePrice === 'function' && uploadedDocId) calculatePrice();
             } else {
                 idCardStudio?.classList.add('d-none');
                 standardCard?.classList.remove('d-none');
@@ -1381,21 +1382,26 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
 
     async function refreshIdCardPreview() {
         if (!frontInput?.files?.[0] || !backInput?.files?.[0]) return;
-        idPreviewStatus.textContent = 'Generating horizontal A4 preview...';
+        idPreviewStatus.textContent = 'Generating horizontal A4 sheet & calculating price...';
         const fd = new FormData();
+        fd.append('shop_slug', shopSlug);
         fd.append('front_image', frontInput.files[0]);
         fd.append('back_image', backInput.files[0]);
         try {
-            const res = await fetch(`{{ route('customer.id-card-preview', ['slug' => $shop->slug]) }}`, {
+            const res = await fetch(`${API_BASE}/documents/upload-id-card`, {
                 method: 'POST',
-                headers: { 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
+                headers: { 'Accept': 'application/json' },
                 body: fd,
             });
             const data = await res.json();
-            if (res.ok && data.preview_url) {
-                idPreviewImg.src = data.preview_url;
+            if (res.ok && data.success && data.data) {
+                uploadedDocId = data.data.id;
+                idPreviewImg.src = data.data.preview_url;
                 idPreviewWrap.classList.remove('d-none');
-                idPreviewStatus.textContent = '';
+                idPreviewStatus.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>A4 sheet ready for Pay &amp; Print!</span>';
+                const paperSel = document.getElementById('paperSize');
+                if (paperSel) paperSel.value = 'A4';
+                if (typeof calculatePrice === 'function') await calculatePrice();
             } else {
                 idPreviewStatus.textContent = data.message || 'Could not generate preview.';
             }
