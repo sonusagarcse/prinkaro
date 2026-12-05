@@ -31,7 +31,15 @@
                             <td>{{ $order->customer?->name ?? 'Guest' }}</td>
                             <td>{{ $order->items->first()?->document?->original_name ?? '-' }}</td>
                             <td>₹{{ number_format((float) $order->total_amount, 2) }}</td>
-                            <td><span class="badge {{ $order->payment_status === 'paid' ? 'bg-success' : 'bg-warning text-dark' }}">{{ $order->payment_status }}</span></td>
+                            <td>
+                                @php
+                                    $isCash = strtolower((string) ($order->payment_method ?: $order->payment_mode)) === 'cash';
+                                @endphp
+                                <span class="badge {{ $isCash ? 'bg-warning-subtle text-warning-emphasis border border-warning-subtle' : 'bg-primary-subtle text-primary border border-primary-subtle' }} me-1">
+                                    {{ $isCash ? 'Cash' : 'Online' }}
+                                </span>
+                                <span class="badge bg-success">Paid</span>
+                            </td>
                             <td>{{ $order->status }}</td>
                             <td>{{ $order->created_at?->format('d M H:i') }}</td>
                         </tr>

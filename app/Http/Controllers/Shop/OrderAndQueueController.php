@@ -37,6 +37,8 @@ class OrderAndQueueController extends Controller
 
         $orders = Order::with(['customer', 'items.document', 'printJobs'])
             ->where('shop_id', $shop->id)
+            ->where('payment_status', 'paid')
+            ->when($request->filled('payment_method'), fn ($q) => $q->where('payment_method', $request->string('payment_method')))
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
             ->when($request->filled('source'), fn ($q) => $q->where('source', $request->string('source')))
             ->latest()
