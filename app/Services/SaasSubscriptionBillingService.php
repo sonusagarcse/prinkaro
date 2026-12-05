@@ -37,10 +37,70 @@ class SaasSubscriptionBillingService
             throw new RuntimeException('Online payment gateway is currently disabled by administrator.');
         }
 
-        $keyId = (string) config('services.razorpay.key_id');
-        $keySecret = (string) config('services.razorpay.key_secret');
+        $activeGateway = SiteSettingsService::getActiveGateway();
+        if ($activeGateway === 'cashfree') {
+            $cfAppId = trim((string) config('services.cashfree.app_id'));
+            $cfSecret = trim((string) config('services.cashfree.secret_key'));
+            if ($cfAppId === '' || $cfSecret === '') {
+                throw new RuntimeException(SiteSettingsService::brandName() . ' Cashfree credentials are not configured.');
+            }
+
+            $subPayment = SubscriptionPayment::create([
+                'shop_id' => $shop->id,
+                'plan_id' => $plan->id,
+                'billing_cycle' => $billingCycle,
+                'provider' => 'cashfree',
+                'amount_paise' => $amountPaise,
+                'fees_paise' => 0,
+                'tax_paise' => 0,
+                'net_amount_paise' => $amountPaise,
+                'currency' => 'INR',
+                'status' => 'pending',
+            ]);
+
+            $cfOrderId = 'SUB-' . $subPayment->id . '-' . time();
+            $resp = Http::withHeaders([
+                'x-client-id' => $cfAppId,
+                'x-client-secret' => $cfSecret,
+                'x-api-version' => '2023-08-01',
+            ])->timeout(15)->post(SiteSettingsService::getCashfreeBaseUrl() . '/orders', [
+                'order_id' => $cfOrderId,
+                'order_amount' => round($amountPaise / 100, 2),
+                'order_currency' => 'INR',
+                'customer_details' => [
+                    'customer_id' => 'shop_' . $shop->id,
+                    'customer_name' => $shop->name,
+                    'customer_email' => $shop->email ?: 'shop@eazyprynt.in',
+                    'customer_phone' => preg_replace('/\D+/', '', (string) ($shop->mobile ?: '9999999999')) ?: '9999999999',
+                ],
+                'order_meta' => [
+                    'return_url' => route('shop.plans.index') . '?cf_order_id={order_id}',
+                ],
+            ]);
+
+            if (!$resp->successful()) {
+                $subPayment->update(['status' => 'failed']);
+                throw new RuntimeException('Failed to create Cashfree subscription order: ' . ($resp->json('message') ?? $resp->body()));
+            }
+
+            $subPayment->update(['gateway_order_id' => $cfOrderId]);
+
+            return [
+                'gateway' => 'cashfree',
+                'subscription_payment' => $subPayment->fresh(),
+                'razorpay_order_id' => '',
+                'razorpay_key_id' => '',
+                'cashfree_order_id' => $cfOrderId,
+                'cashfree_payment_session_id' => (string) $resp->json('payment_session_id'),
+                'cashfree_mode' => SiteSettingsService::getCashfreeCheckoutMode(),
+                'amount_paise' => $amountPaise,
+            ];
+        }
+
+        $keyId = trim((string) config('services.razorpay.key_id'));
+        $keySecret = trim((string) config('services.razorpay.key_secret'));
         if ($keyId === '' || $keySecret === '') {
-            throw new RuntimeException('PrintKaro Razorpay credentials are not configured.');
+            throw new RuntimeException(SiteSettingsService::brandName() . ' Razorpay credentials are not configured.');
         }
 
         $subPayment = SubscriptionPayment::create([
@@ -78,9 +138,13 @@ class SaasSubscriptionBillingService
         $subPayment->update(['gateway_order_id' => $rzpOrderId]);
 
         return [
+            'gateway' => 'razorpay',
             'subscription_payment' => $subPayment->fresh(),
             'razorpay_order_id' => $rzpOrderId,
             'razorpay_key_id' => $keyId,
+            'cashfree_order_id' => '',
+            'cashfree_payment_session_id' => '',
+            'cashfree_mode' => '',
             'amount_paise' => $amountPaise,
         ];
     }
@@ -163,7 +227,7 @@ class SaasSubscriptionBillingService
     ): SubscriptionPayment {
         $keySecret = (string) config('services.razorpay.key_secret');
         if ($keySecret === '') {
-            throw new RuntimeException('PrintKaro Razorpay credentials are not configured.');
+            throw new RuntimeException(SiteSettingsService::brandName() . ' Razorpay credentials are not configured.');
         }
 
         $expected = hash_hmac('sha256', "{$gatewayOrderId}|{$gatewayPaymentId}", $keySecret);
@@ -178,5 +242,34 @@ class SaasSubscriptionBillingService
             ->firstOrFail();
 
         return $this->markSubscriptionPaid($subPayment, $gatewayPaymentId, $actor);
+    }
+
+    public function verifyCashfreeSubscriptionOrder(Shop $shop, string $cashfreeOrderId, ?User $actor = null): SubscriptionPayment
+    {
+        $cfAppId = trim((string) config('services.cashfree.app_id'));
+        $cfSecret = trim((string) config('services.cashfree.secret_key'));
+        if ($cfAppId === '' || $cfSecret === '') {
+            throw new RuntimeException('PrintKaro Cashfree credentials are not configured.');
+        }
+
+        $resp = Http::withHeaders([
+            'x-client-id' => $cfAppId,
+            'x-client-secret' => $cfSecret,
+            'x-api-version' => '2023-08-01',
+        ])->timeout(15)->get(SiteSettingsService::getCashfreeBaseUrl() . '/orders/' . urlencode($cashfreeOrderId));
+
+        if (!$resp->successful() || strtoupper((string) $resp->json('order_status')) !== 'PAID') {
+            throw ValidationException::withMessages([
+                'cashfree_order_id' => 'Cashfree subscription payment is not completed yet.',
+            ]);
+        }
+
+        $subPayment = SubscriptionPayment::where('gateway_order_id', $cashfreeOrderId)
+            ->where('shop_id', $shop->id)
+            ->firstOrFail();
+
+        $cfPaymentId = (string) ($resp->json('cf_order_id') ?: ('CF-' . $cashfreeOrderId));
+
+        return $this->markSubscriptionPaid($subPayment, $cfPaymentId, $actor);
     }
 }

@@ -7,6 +7,31 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PricingRule extends Model
 {
+    /**
+     * Canonical supported paper sizes across pricing rules and customer checkout.
+     *
+     * @var array<string, string>
+     */
+    public const PAPER_SIZES = [
+        'A4' => 'A4',
+        'A3' => 'A3',
+        'A5' => 'A5',
+        'Legal' => 'Legal',
+        'Letter' => 'Letter',
+        'Executive' => 'Executive',
+        'B4' => 'B4',
+        'B5' => 'B5',
+        '4x6' => '4×6 Photo',
+        '5x7' => '5×7 Photo',
+        'Passport' => 'Passport Photo',
+        'Custom' => 'Custom',
+    ];
+
+    public static function paperSizeValidationRule(): string
+    {
+        return 'in:' . implode(',', array_keys(self::PAPER_SIZES));
+    }
+
     protected $fillable = [
         'shop_id',
         'printer_id',

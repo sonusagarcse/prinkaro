@@ -9,10 +9,21 @@ class ShopSetting extends Model
 {
     protected $fillable = [
         'shop_id',
+        'default_printer_id',
         'auto_approve_jobs',
         'auto_print_enabled',
         'online_payment_enabled',
         'cash_payment_enabled',
+        'payment_voice_alert_enabled',
+        'portrait_duplex_edge',
+        'landscape_duplex_edge',
+        'allow_single_side',
+        'allow_double_side',
+        'allow_customer_duplex_override',
+        'hide_unsupported_options',
+        'default_print_mode',
+        'passport_photo_enabled',
+        'passport_config',
         'max_file_size_mb',
         'retention_hours',
         'minimum_order_amount',
@@ -29,9 +40,52 @@ class ShopSetting extends Model
             'auto_print_enabled' => 'boolean',
             'online_payment_enabled' => 'boolean',
             'cash_payment_enabled' => 'boolean',
+            'payment_voice_alert_enabled' => 'boolean',
+            'allow_single_side' => 'boolean',
+            'allow_double_side' => 'boolean',
+            'allow_customer_duplex_override' => 'boolean',
+            'hide_unsupported_options' => 'boolean',
+            'passport_photo_enabled' => 'boolean',
+            'passport_config' => 'array',
             'minimum_order_amount' => 'decimal:2',
             'tax_percentage' => 'decimal:2',
         ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function defaultPassportConfig(): array
+    {
+        return [
+            'enabled_sizes' => ['A4', 'A3'],
+            'counts_by_size' => [
+                'A4' => [2, 4, 6, 9],
+                'A3' => [8],
+            ],
+            'photo_width_mm' => 35,
+            'photo_height_mm' => 45,
+            'dpi' => 300,
+            'spacing_mm' => 4,
+            'margin_mm' => 10,
+            'cutting_gap_mm' => 2,
+            'crop_mode' => 'center_cover',
+            'price_per_sheet' => [
+                'A4' => 30.00,
+                'A3' => 60.00,
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function effectivePassportConfig(): array
+    {
+        $defaults = self::defaultPassportConfig();
+        $custom = is_array($this->passport_config) ? $this->passport_config : [];
+
+        return array_replace_recursive($defaults, $custom);
     }
 
     /**

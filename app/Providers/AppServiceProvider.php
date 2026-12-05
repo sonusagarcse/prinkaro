@@ -26,5 +26,11 @@ class AppServiceProvider extends ServiceProvider
         View::composer(['welcome', 'pages.*', 'layouts.public'], function ($view): void {
             $view->with('site', SiteSettingsService::getFrontendSettings());
         });
+
+        View::composer('*', function ($view): void {
+            $view->with('brandName', SiteSettingsService::brandName());
+            $view->with('brandLogoUrl', SiteSettingsService::brandLogoUrl());
+            $view->with('brandFaviconUrl', SiteSettingsService::brandFaviconUrl());
+        });
     }
 }

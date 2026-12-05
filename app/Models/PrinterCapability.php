@@ -12,6 +12,7 @@ class PrinterCapability extends Model
         'supports_color',
         'supports_duplex',
         'supported_paper_sizes',
+        'supported_resolutions',
         'max_dpi',
         'raw_capabilities',
     ];
@@ -22,6 +23,7 @@ class PrinterCapability extends Model
             'supports_color' => 'boolean',
             'supports_duplex' => 'boolean',
             'supported_paper_sizes' => 'array',
+            'supported_resolutions' => 'array',
             'raw_capabilities' => 'array',
         ];
     }

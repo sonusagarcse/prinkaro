@@ -13,17 +13,6 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportController extends Controller
 {
-    public function customers(Request $request): View
-    {
-        /** @var Shop $shop */
-        $shop = $request->attributes->get('current_shop');
-        Gate::authorize('view', $shop);
-
-        $customers = $shop->customers()->latest('total_spent')->paginate(20);
-
-        return view('shop.customers.index', compact('shop', 'customers'));
-    }
-
     public function reports(Request $request): View
     {
         /** @var Shop $shop */

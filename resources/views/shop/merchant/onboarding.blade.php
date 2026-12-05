@@ -68,7 +68,7 @@
             <div class="form-check mb-3">
                 <input class="form-check-input" type="checkbox" name="merchant_consent_accepted" value="1" id="consentCb" required>
                 <label class="form-check-label small" for="consentCb">
-                    I authorize PrintKaro &amp; Razorpay Route to onboard this shop as a Linked Account (0% default platform commission).
+                    I authorize {{ $brandName ?? "EazyPrynt" }} &amp; Razorpay Route to onboard this shop as a Linked Account (0% default platform commission).
                 </label>
             </div>
 

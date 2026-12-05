@@ -28,7 +28,7 @@ class PrinterRoutingController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
-        Gate::authorize('view', $shop);
+        Gate::authorize('manageStaff', $shop);
 
         $settings = $this->routingService->getOrCreateSettings($shop);
         $this->metricService->recalculateForShop($shop);
@@ -83,7 +83,7 @@ class PrinterRoutingController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
-        Gate::authorize('update', $shop);
+        Gate::authorize('manageStaff', $shop);
 
         $validated = $request->validate([
             'routing_mode' => ['required', 'in:manual,priority,load_balance,round_robin,hybrid'],
@@ -126,7 +126,7 @@ class PrinterRoutingController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
-        Gate::authorize('update', $shop);
+        Gate::authorize('manageStaff', $shop);
 
         $validated = $request->validate([
             'service_type' => ['required', 'in:all,bw,color,duplex'],

@@ -1,13 +1,13 @@
 @extends('layouts.shop')
 
 @section('title', 'Share Your Review – ' . $shop->name)
-@section('page_title', 'Rate & Review PrintKaro')
+@section('page_title', 'Rate & Review {{ $brandName ?? "EazyPrynt" }}')
 
 @section('content')
 <div class="container py-3" style="max-width: 720px;">
     <div class="card card-pk p-4">
         <h5 class="fw-bold mb-1"><i class="bi bi-star-fill text-warning me-2"></i>Share Your Shop Experience</h5>
-        <p class="text-muted small mb-4">Your verified shop review helps other cyber cafes and Xerox shops discover PrintKaro and appears on our homepage.</p>
+        <p class="text-muted small mb-4">Your verified shop review helps other cyber cafes and Xerox shops discover {{ $brandName ?? "EazyPrynt" }} and appears on our homepage.</p>
 
         <form method="POST" action="{{ route('shop.reviews.store') }}">
             @csrf
@@ -32,7 +32,7 @@
                 </div>
                 <div class="col-12">
                     <label class="form-label small fw-semibold">Your Review</label>
-                    <textarea name="comment" rows="4" class="form-control" placeholder="Share how PrintKaro helped your shop..." required>{{ old('comment', $review?->comment) }}</textarea>
+                    <textarea name="comment" rows="4" class="form-control" placeholder="Share how {{ $brandName ?? "EazyPrynt" }} helped your shop..." required>{{ old('comment', $review?->comment) }}</textarea>
                 </div>
             </div>
             <div class="mt-4 d-flex justify-content-between align-items-center">

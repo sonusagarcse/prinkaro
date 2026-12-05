@@ -1,6 +1,6 @@
 @extends('layouts.public')
 
-@section('title', 'Register – PrintKaro')
+@section('title', 'Register – ' . ($brandName ?? 'EazyPrynt') . '')
 
 @section('content')
 <div class="container py-5">
@@ -22,7 +22,7 @@
                     </div>
 
                     <div class="col-lg-7 p-4 p-lg-5 bg-white">
-                        <h3 class="fw-bold mb-1">Create PrintKaro Account</h3>
+                        <h3 class="fw-bold mb-1">Create {{ $brandName ?? "EazyPrynt" }} Account</h3>
                         <p class="text-muted small mb-4">Register as a Cyber Cafe Shop Owner or Customer</p>
 
                         @if($errors->any())

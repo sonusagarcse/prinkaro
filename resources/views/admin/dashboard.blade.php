@@ -1,6 +1,6 @@
 @extends('layouts.admin')
 
-@section('title', 'Super Admin Dashboard – PrintKaro')
+@section('title', 'Super Admin Dashboard – ' . ($brandName ?? 'EazyPrynt') . '')
 
 @section('content')
 <div class="glass-card p-4 mb-4 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3"

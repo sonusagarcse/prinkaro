@@ -368,4 +368,99 @@ class SmartDuplexPrintingTest extends TestCase
             ->post(route('shop.duplex.calibration.verify', $ctxA['printer']), ['outcome' => 'success'])
             ->assertStatus(403);
     }
+
+    public function test_long_edge_and_short_edge_duplex_settings_and_resolutions_persist_end_to_end(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Storage::disk('local')->put('documents/calendar.pdf', '%PDF-1.4 test');
+
+        $ctx = $this->createShopContext('Long Short Edge Cafe', false);
+        $ctx['printer']->capabilities()->update(['supports_duplex' => false]);
+
+        DuplexProfile::create([
+            'shop_id' => $ctx['shop']->id,
+            'printer_id' => $ctx['printer']->id,
+            'duplex_mode' => DuplexProfile::MODE_MANUAL,
+            'manual_duplex_enabled' => true,
+            'calibration_status' => DuplexProfile::CAL_SUCCESSFUL,
+            'calibration_verified_at' => now(),
+        ]);
+
+        \App\Models\ShopSetting::updateOrCreate(
+            ['shop_id' => $ctx['shop']->id],
+            ['cash_payment_enabled' => true]
+        );
+
+        // 1. Agent connect syncs supported_resolutions and max_dpi
+        $this->postJson('/api/v1/agent/connect', [
+            'device_uid' => $ctx['device']->device_uid,
+            'agent_name' => 'Shop-PC',
+            'version' => '1.0.1',
+            'printers' => [[
+                'name' => $ctx['printer']->name,
+                'supports_color' => false,
+                'supports_duplex' => false,
+                'supported_paper_sizes' => ['A4', 'A5'],
+                'supported_resolutions' => ['600x600', '1200x1200'],
+                'max_dpi' => 1200,
+                'status' => 'online',
+            ]],
+        ], $ctx['headers'])->assertOk();
+
+        $this->assertSame(['600x600', '1200x1200'], $ctx['printer']->capabilities()->first()->supported_resolutions);
+        $this->assertSame(1200, $ctx['printer']->capabilities()->first()->max_dpi);
+
+        // 2. Customer portal shows simplified Print Sides & Advanced Flip options
+        $this->get(route('customer.portal', $ctx['shop']->slug))
+            ->assertOk()
+            ->assertSee('Flip on Long Edge – Book Style')
+            ->assertSee('Flip on Short Edge – Calendar Style');
+
+        // 3. Cash order with double_short + page_range 1-3 saves snapshot & shows on shopkeeper review
+        $doc = Document::create([
+            'shop_id' => $ctx['shop']->id,
+            'original_name' => 'calendar.pdf',
+            'stored_path' => 'documents/calendar.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size_bytes' => 1024,
+            'file_hash' => hash('sha256', 'cal'),
+            'page_count' => 6,
+            'status' => 'ready',
+        ]);
+
+        $orderResp = $this->postJson('/api/v1/orders', [
+            'shop_slug' => $ctx['shop']->slug,
+            'document_id' => $doc->id,
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'double_short',
+            'page_range' => '1-3',
+            'copies' => 2,
+            'payment_mode' => 'cash',
+        ])->assertCreated();
+
+        $order = Order::where('order_number', $orderResp->json('data.order_number'))->firstOrFail();
+        $setting = $order->items()->first()->settings;
+        $this->assertSame('double', $setting->print_side);
+        $this->assertSame('short_edge', $setting->duplex_edge);
+        $this->assertSame('1-3', $setting->page_range);
+
+        // Shopkeeper review shows Short Edge, Page Range, Physical Sheets, and Manual Duplex warning
+        $this->actingAs($ctx['owner'])
+            ->get(route('shop.cash-orders.show', $order))
+            ->assertOk()
+            ->assertSee('Double Side – Short Edge (Calendar)')
+            ->assertSee('1-3')
+            ->assertSee('Manual Duplex Required');
+
+        // Approve cash -> PrintJob.configuration preserves duplex_edge = short_edge
+        $this->actingAs($ctx['owner'])
+            ->post(route('shop.cash-orders.approve', $order))
+            ->assertRedirect();
+
+        $job = PrintJob::where('order_id', $order->id)->firstOrFail();
+        $this->assertSame('double', $job->configuration['print_side']);
+        $this->assertSame('short_edge', $job->configuration['duplex_edge']);
+        $this->assertSame('1-3', $job->configuration['page_range']);
+    }
 }

@@ -204,9 +204,9 @@ class DualPaymentCashAndRevenueTest extends TestCase
 
         // Shop B cannot search, view, preview document, or approve Shop A's cash order
         $this->actingAs($ctxB['owner'])
-            ->post(route('shop.cash-orders.search.submit'), ['code' => $printCode])
+            ->get(route('shop.cash-orders.pending', ['q' => $printCode]))
             ->assertOk()
-            ->assertSee('No order found with this Print Code.');
+            ->assertDontSee($order->order_number);
 
         $this->actingAs($ctxB['owner'])->get(route('shop.cash-orders.show', $order))->assertStatus(403);
         $this->actingAs($ctxB['owner'])->get(route('shop.cash-orders.document', [$order, $ctxA['doc']]))->assertStatus(403);
@@ -214,9 +214,9 @@ class DualPaymentCashAndRevenueTest extends TestCase
 
         // Shop A finds its Print Code & can preview private document
         $this->actingAs($ctxA['owner'])
-            ->post(route('shop.cash-orders.search.submit'), ['code' => $printCode])
+            ->get(route('shop.cash-orders.pending', ['q' => $printCode]))
             ->assertOk()
-            ->assertSee('Order Found');
+            ->assertSee($order->order_number);
 
         $this->actingAs($ctxA['owner'])
             ->get(route('shop.cash-orders.document', [$order, $ctxA['doc']]))

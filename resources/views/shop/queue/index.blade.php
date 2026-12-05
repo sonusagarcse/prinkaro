@@ -7,7 +7,6 @@
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h3 class="fw-bold mb-0">Live Print Queue</h3>
         <div class="d-flex gap-2">
-            <a href="{{ route('shop.manual-print.create') }}" class="btn btn-pk-primary btn-sm">Manual Print</a>
             <a href="{{ route('shop.dashboard') }}" class="btn btn-outline-secondary btn-sm">Back</a>
         </div>
     </div>

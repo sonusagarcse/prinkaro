@@ -154,7 +154,7 @@ class MainWindow(QMainWindow):
         self._duplex_jobs = []
         self._selected_duplex_id = None
 
-        self.setWindowTitle(f"PrintKaro Agent v{APP_VERSION}")
+        self.setWindowTitle(f"EazyPrynt Agent v{APP_VERSION}")
         self.resize(920, 620)
         self.setStyleSheet(QSS)
 
@@ -185,7 +185,7 @@ class MainWindow(QMainWindow):
 
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
-        self.shop_label = QLabel(f"PrintKaro Agent  •  {self.config.shop_name or 'Not Activated'}")
+        self.shop_label = QLabel(f"EazyPrynt Agent  •  {self.config.shop_name or 'Not Activated'}")
         self.shop_label.setObjectName("ShopTitle")
         self.sub_label = QLabel(f"Device: {self.config.device_name or self.config.device_uid}  |  v{APP_VERSION}")
         self.sub_label.setObjectName("SubTitle")
@@ -305,7 +305,7 @@ class MainWindow(QMainWindow):
         self.key_input = QLineEdit()
         self.key_input.setPlaceholderText("PKR-XXXX-XXXX-XXXX-XXXX  or  PKT-... (Transfer Token)")
         self.device_name_input = QLineEdit(self.config.device_name)
-        self.autostart_cb = QCheckBox("Start PrintKaro Agent automatically with Windows")
+        self.autostart_cb = QCheckBox("Start EazyPrynt Agent automatically with Windows")
         self.autostart_cb.setChecked(self.config.auto_start)
         self.autostart_cb.toggled.connect(self._toggle_autostart)
 
@@ -347,9 +347,9 @@ class MainWindow(QMainWindow):
 
     def _setup_tray(self) -> None:
         self.tray = QSystemTrayIcon(self.app_icon, self)
-        self.tray.setToolTip("PrintKaro Agent")
+        self.tray.setToolTip("EazyPrynt Agent")
         menu = QMenu()
-        show_act = QAction("Open PrintKaro Agent", self)
+        show_act = QAction("Open EazyPrynt Agent", self)
         show_act.triggered.connect(self._restore_window)
         quit_act = QAction("Exit Agent", self)
         quit_act.triggered.connect(QApplication.quit)
@@ -371,7 +371,7 @@ class MainWindow(QMainWindow):
         if self.tray.isVisible():
             event.ignore()
             self.hide()
-            self.tray.showMessage("PrintKaro Agent", "Running in background system tray.", QSystemTrayIcon.Information, 2000)
+            self.tray.showMessage("EazyPrynt Agent", "Running in background system tray.", QSystemTrayIcon.Information, 2000)
         else:
             super().closeEvent(event)
 
@@ -382,7 +382,7 @@ class MainWindow(QMainWindow):
 
     def _make_shortcut(self) -> None:
         if create_desktop_shortcut():
-            QMessageBox.information(self, "Shortcut Created", "PrintKaro Agent icon added to your Desktop!")
+            QMessageBox.information(self, "Shortcut Created", "EazyPrynt Agent icon added to your Desktop!")
         else:
             QMessageBox.warning(self, "Shortcut", "Could not create desktop shortcut automatically.")
 
@@ -416,7 +416,7 @@ class MainWindow(QMainWindow):
         self.act_btn.setEnabled(True)
         self.act_btn.setText("Activate License")
         shop_name = data.get("shop", {}).get("name", "Activated")
-        self.shop_label.setText(f"PrintKaro Agent  •  {shop_name}")
+        self.shop_label.setText(f"EazyPrynt Agent  •  {shop_name}")
         self.worker.trigger_sync()
         QMessageBox.information(self, "Activated", f"Connected to {shop_name}! Syncing printers now...")
 
@@ -437,7 +437,7 @@ class MainWindow(QMainWindow):
         reply = QMessageBox.question(
             self,
             "Update Available",
-            f"PrintKaro Agent v{latest} is available (current: v{APP_VERSION}).\n\n{notes}\n\nDownload and install now?",
+            f"EazyPrynt Agent v{latest} is available (current: v{APP_VERSION}).\n\n{notes}\n\nDownload and install now?",
             QMessageBox.Yes | QMessageBox.No,
         )
         if reply != QMessageBox.Yes:
@@ -462,7 +462,7 @@ class MainWindow(QMainWindow):
 
     def _deactivate_license(self) -> None:
         self.license_mgr.deactivate()
-        self.shop_label.setText("PrintKaro Agent  •  Not Activated")
+        self.shop_label.setText("EazyPrynt Agent  •  Not Activated")
         QMessageBox.information(self, "Deactivated", "Device deactivated from license.")
 
     def _save_default_printer(self) -> None:

@@ -127,8 +127,12 @@ class ShopPlanController extends Controller
         return response()->json([
             'success' => true,
             'data' => [
+                'gateway' => $result['gateway'] ?? 'razorpay',
                 'razorpay_order_id' => $result['razorpay_order_id'],
                 'razorpay_key_id' => $result['razorpay_key_id'],
+                'cashfree_order_id' => $result['cashfree_order_id'] ?? '',
+                'cashfree_payment_session_id' => $result['cashfree_payment_session_id'] ?? '',
+                'cashfree_mode' => $result['cashfree_mode'] ?? '',
                 'amount_paise' => $result['amount_paise'],
                 'plan_name' => $plan->name,
                 'billing_cycle' => $validated['billing_cycle'],
@@ -145,19 +149,31 @@ class ShopPlanController extends Controller
         $shop = $request->attributes->get('current_shop');
         Gate::authorize('manageStaff', $shop);
 
-        $validated = $request->validate([
-            'razorpay_order_id' => ['required', 'string', 'max:100'],
-            'razorpay_payment_id' => ['required', 'string', 'max:100'],
-            'razorpay_signature' => ['required', 'string', 'max:255'],
-        ]);
+        if ($request->input('gateway') === 'cashfree' || $request->filled('cashfree_order_id')) {
+            $validated = $request->validate([
+                'cashfree_order_id' => ['required', 'string', 'max:120'],
+            ]);
 
-        $this->billingService->verifySubscriptionCheckoutSignature(
-            $shop,
-            $validated['razorpay_order_id'],
-            $validated['razorpay_payment_id'],
-            $validated['razorpay_signature'],
-            $request->user()
-        );
+            $this->billingService->verifyCashfreeSubscriptionOrder(
+                $shop,
+                $validated['cashfree_order_id'],
+                $request->user()
+            );
+        } else {
+            $validated = $request->validate([
+                'razorpay_order_id' => ['required', 'string', 'max:100'],
+                'razorpay_payment_id' => ['required', 'string', 'max:100'],
+                'razorpay_signature' => ['required', 'string', 'max:255'],
+            ]);
+
+            $this->billingService->verifySubscriptionCheckoutSignature(
+                $shop,
+                $validated['razorpay_order_id'],
+                $validated['razorpay_payment_id'],
+                $validated['razorpay_signature'],
+                $request->user()
+            );
+        }
 
         $license = License::where('shop_id', $shop->id)->latest()->first();
         $code = $license?->license_code ?? '';

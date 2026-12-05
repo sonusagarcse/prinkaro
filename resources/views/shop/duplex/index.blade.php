@@ -244,7 +244,7 @@
             </form>
         </div>
     @empty
-        <div class="alert alert-info mb-0">No printers synced yet. Connect PrintKaro Agent to sync printers first.</div>
+        <div class="alert alert-info mb-0">No printers synced yet. Connect {{ $brandName ?? "EazyPrynt" }} Agent to sync printers first.</div>
     @endforelse
 </div>
 

@@ -11,6 +11,7 @@ if str(AGENT_DIR) not in sys.path:
 
 from duplex_engine import (
     ManualDuplexEngine,
+    compute_odd_even_for_page_range,
     compute_odd_even_pages,
     extract_pass_pdf,
     generate_calibration_pdf,
@@ -105,3 +106,40 @@ def test_manual_duplex_engine_requires_operator_confirmation(tmp_path: Path):
     assert pass2_pdf is not None and pass2_pdf.exists()
     assert sid2 == "SPOOL-101"
     assert mock_printer.print_document.call_count == 2
+
+
+def test_manual_duplex_respects_selected_page_range(tmp_path: Path):
+    odd, even, sheets = compute_odd_even_for_page_range(10, "3-6", "reverse")
+    assert odd == [3, 5]
+    assert even == [6, 4]
+    assert sheets == 2
+
+    src = _make_numbered_pdf(tmp_path / "doc10.pdf", 10)
+    mock_printer = MagicMock()
+    mock_printer.print_document.return_value = "SPOOL-202"
+    engine = ManualDuplexEngine(mock_printer)
+
+    job = {
+        "id": 99,
+        "printer_name": "HP LaserJet",
+        "operator_confirmation": True,
+        "configuration": {"copies": 1, "page_range": "3-6"},
+        "profile": {"even_page_order": "reverse", "page_orientation": "portrait"},
+    }
+
+    pass1_pdf, _ = engine.run_first_pass(job, src, tmp_path)
+    d1 = pymupdf.open(str(pass1_pdf))
+    assert len(d1) == 2
+    assert "TEST PAGE 3" in d1[0].get_text()
+    assert "TEST PAGE 5" in d1[1].get_text()
+    d1.close()
+
+    pass2_pdf, _ = engine.run_second_pass(job, src, tmp_path)
+    d2 = pymupdf.open(str(pass2_pdf))
+    assert len(d2) == 2
+    assert "TEST PAGE 6" in d2[0].get_text()
+    assert "TEST PAGE 4" in d2[1].get_text()
+    d2.close()
+
+    for call in mock_printer.print_document.call_args_list:
+        assert call.kwargs["configuration"]["page_range"] == "all"

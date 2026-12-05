@@ -88,7 +88,7 @@
     @if(!$gatewayEnabled)
         <div class="alert alert-warning border-0 shadow-sm mb-4">
             <i class="bi bi-exclamation-triangle me-1"></i>
-            Online payment gateway is currently disabled by administrator. Contact PrintKaro Support to activate a paid plan.
+            Online payment gateway is currently disabled by administrator. Contact {{ $brandName ?? "EazyPrynt" }} Support to activate a paid plan.
         </div>
     @endif
 
@@ -153,6 +153,7 @@
 
 @if($canManage && $gatewayEnabled)
 <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script src="https://sdk.cashfree.com/js/v3/cashfree.js"></script>
 <script>
 document.querySelectorAll('.plan-cycle-select').forEach(sel => {
     sel.addEventListener('change', () => {
@@ -192,11 +193,49 @@ document.querySelectorAll('.purchase-plan-btn').forEach(btn => {
             }
 
             const d = data.data;
+            if (d.gateway === 'cashfree') {
+                const cashfree = Cashfree({ mode: d.cashfree_mode || 'sandbox' });
+                cashfree.checkout({
+                    paymentSessionId: d.cashfree_payment_session_id,
+                    redirectTarget: '_modal'
+                }).then(async (result) => {
+                    if (result.error) {
+                        errBox.textContent = result.error.message || 'Cashfree checkout cancelled or failed.';
+                        errBox.classList.remove('d-none');
+                        btn.disabled = false;
+                        btn.innerHTML = originalHtml;
+                        return;
+                    }
+                    const vResp = await fetch('{{ route('shop.plans.verify') }}', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': '{{ csrf_token() }}'
+                        },
+                        body: JSON.stringify({
+                            gateway: 'cashfree',
+                            cashfree_order_id: d.cashfree_order_id
+                        })
+                    });
+                    const vData = await vResp.json();
+                    if (!vResp.ok || !vData.success) {
+                        errBox.textContent = vData.message || 'Payment verification failed.';
+                        errBox.classList.remove('d-none');
+                        btn.disabled = false;
+                        btn.innerHTML = originalHtml;
+                        return;
+                    }
+                    window.location.href = vData.data.redirect_url;
+                });
+                return;
+            }
+
             const rzp = new Razorpay({
                 key: d.razorpay_key_id,
                 amount: d.amount_paise,
                 currency: 'INR',
-                name: 'PrintKaro',
+                name: @json($brandName ?? 'EazyPrynt'),
                 description: `${d.plan_name} (${d.billing_cycle})`,
                 order_id: d.razorpay_order_id,
                 prefill: {

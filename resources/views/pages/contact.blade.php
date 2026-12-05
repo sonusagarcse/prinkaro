@@ -1,13 +1,13 @@
 @extends('layouts.public')
 
-@section('title', 'Contact PrintKaro – Shopkeeper Support & Setup Help')
+@section('title', 'Contact ' . ($brandName ?? 'EazyPrynt') . ' – Shopkeeper Support & Setup Help')
 
 @section('content')
 <section class="py-5">
     <div class="container" style="max-width: 960px;">
         <div class="mb-4">
             <span class="badge bg-white text-dark border px-3 py-2 rounded-pill mb-3">Shopkeeper Support</span>
-            <h1 class="fw-extrabold mb-2" style="font-weight: 800; color: var(--stone-950);">Contact PrintKaro Support</h1>
+            <h1 class="fw-extrabold mb-2" style="font-weight: 800; color: var(--stone-950);">Contact {{ $brandName ?? "EazyPrynt" }} Support</h1>
             <p class="text-muted">Need help installing the Windows Print Agent, setting up Razorpay, or configuring multiple printers? Reach out anytime.</p>
         </div>
 

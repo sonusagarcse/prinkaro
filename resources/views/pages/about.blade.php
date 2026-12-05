@@ -1,12 +1,12 @@
 @extends('layouts.public')
 
-@section('title', 'About PrintKaro – Built for Cyber Cafes & Xerox Shops in India')
+@section('title', 'About ' . ($brandName ?? 'EazyPrynt') . ' – Built for Cyber Cafes & Xerox Shops in India')
 
 @section('content')
 <section class="py-5">
     <div class="container" style="max-width: 960px;">
         <div class="mb-5">
-            <span class="badge bg-white text-dark border px-3 py-2 rounded-pill mb-3">About PrintKaro</span>
+            <span class="badge bg-white text-dark border px-3 py-2 rounded-pill mb-3">About {{ $brandName ?? "EazyPrynt" }}</span>
             <h1 class="fw-extrabold mb-3" style="font-weight: 800; font-size: clamp(1.9rem, 3.5vw, 2.75rem); color: var(--stone-950);">
                 {{ $site['about_headline'] }}
             </h1>

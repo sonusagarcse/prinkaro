@@ -1,0 +1,194 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Document;
+use App\Models\Printer;
+use App\Models\PrinterCapability;
+use App\Models\PrintJob;
+use App\Models\Role;
+use App\Models\Shop;
+use App\Models\ShopSetting;
+use App\Models\User;
+use App\Services\DocumentService;
+use App\Services\PassportPhotoService;
+use App\Services\PricingService;
+use Database\Seeders\RoleAndPermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+use Tests\TestCase;
+
+class SmartPrintModesTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(RoleAndPermissionSeeder::class);
+    }
+
+    private function createShopWithOwner(): array
+    {
+        $ownerRole = Role::where('slug', Role::SHOP_OWNER)->firstOrFail();
+        $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+
+        $shop = Shop::create([
+            'owner_id' => $owner->id,
+            'name' => 'Smart Print Studio',
+            'mobile' => '9876543210',
+            'address' => 'Main Road',
+            'city' => 'Gaya',
+            'district' => 'Gaya',
+            'state' => 'Bihar',
+            'pin_code' => '823001',
+            'status' => Shop::STATUS_ACTIVE,
+        ]);
+        ShopSetting::create(['shop_id' => $shop->id]);
+        $owner->update(['current_shop_id' => $shop->id]);
+
+        return [$owner, $shop];
+    }
+
+    public function test_passport_photo_sheet_generation_and_overflow_validation(): void
+    {
+        Storage::fake('local');
+        [, $shop] = $this->createShopWithOwner();
+
+        $img = imagecreatetruecolor(400, 400);
+        ob_start();
+        imagejpeg($img);
+        $jpgBytes = ob_get_clean();
+        imagedestroy($img);
+
+        $origPath = "private/shops/{$shop->id}/documents/face.jpg";
+        Storage::disk('local')->put($origPath, $jpgBytes);
+
+        $doc = Document::create([
+            'shop_id' => $shop->id,
+            'original_name' => 'face.jpg',
+            'stored_path' => $origPath,
+            'mime_type' => 'image/jpeg',
+            'source_file_type' => 'image',
+            'file_size_bytes' => strlen($jpgBytes),
+            'file_hash' => hash('sha256', $jpgBytes),
+            'page_count' => 1,
+            'status' => 'processed',
+        ]);
+
+        $svc = app(PassportPhotoService::class);
+        foreach ([2, 4, 6, 9] as $count) {
+            $res = $svc->generateSheet($shop, $doc, 'A4', $count);
+            Storage::disk('local')->assertExists($res['rendered_path']);
+            $this->assertSame($count, $res['count']);
+        }
+
+        $resA3 = $svc->generateSheet($shop, $doc, 'A3', 8);
+        Storage::disk('local')->assertExists($resA3['rendered_path']);
+
+        // Original image preserved
+        Storage::disk('local')->assertExists($origPath);
+
+        // Pricing charges per sheet, not per photo copy
+        $calc = app(PricingService::class)->calculate($shop, $doc, [
+            'print_category' => 'passport_photo',
+            'paper_size' => 'A4',
+            'copies' => 2,
+        ]);
+        $this->assertSame(60.0, (float) $calc['total_amount']);
+        $this->assertSame(2, $calc['sheets_count']);
+
+        // Disallowed count throws ValidationException
+        $this->expectException(ValidationException::class);
+        $svc->generateSheet($shop, $doc, 'A4', 99);
+    }
+
+    public function test_pdf_orientation_detection_and_effective_duplex_resolution(): void
+    {
+        [, $shop] = $this->createShopWithOwner();
+        $shop->settings()->update([
+            'portrait_duplex_edge' => 'short_edge',
+            'landscape_duplex_edge' => 'long_edge',
+            'allow_customer_duplex_override' => false,
+        ]);
+
+        $tmp = tempnam(sys_get_temp_dir(), 'pk_mix_');
+        file_put_contents($tmp, "%PDF-1.4\n/MediaBox [0 0 595 842]\n/MediaBox [0 0 842 595]\n%%EOF");
+        $info = app(DocumentService::class)->detectPdfOrientations($tmp, 2);
+        @unlink($tmp);
+
+        $this->assertSame('mixed', $info['summary']);
+        $this->assertSame(['portrait', 'landscape'], $info['orientations']);
+
+        $doc = new Document(['orientation_summary' => 'landscape']);
+        $pricing = app(PricingService::class);
+
+        // Override disabled -> uses shopkeeper's landscape_duplex_edge ('long_edge')
+        $this->assertSame('long_edge', $pricing->resolveEffectiveDuplexEdge($shop->fresh(), $doc, 'double', 'short_edge'));
+
+        // Enable override -> customer override wins
+        $shop->settings()->update(['allow_customer_duplex_override' => true]);
+        $this->assertSame('short_edge', $pricing->resolveEffectiveDuplexEdge($shop->fresh(), $doc, 'double', 'short_edge'));
+    }
+
+    public function test_shop_owner_can_configure_print_settings_and_send_test_duplex_print(): void
+    {
+        Storage::fake('local');
+        [$owner, $shop] = $this->createShopWithOwner();
+
+        $printer = Printer::create([
+            'shop_id' => $shop->id,
+            'name' => 'Canon Duplex Pro',
+            'status' => 'online',
+            'is_enabled' => true,
+        ]);
+        PrinterCapability::create([
+            'printer_id' => $printer->id,
+            'supports_duplex' => true,
+            'supports_color' => true,
+            'supported_paper_sizes' => ['A4', 'A3'],
+        ]);
+
+        $this->actingAs($owner)->get(route('shop.print-settings.edit'))->assertOk();
+
+        $this->actingAs($owner)->put(route('shop.print-settings.update'), [
+            'default_printer_id' => $printer->id,
+            'portrait_duplex_edge' => 'long_edge',
+            'landscape_duplex_edge' => 'short_edge',
+            'default_print_mode' => 'color',
+            'allow_single_side' => '1',
+            'allow_double_side' => '1',
+            'allow_customer_duplex_override' => '1',
+            'hide_unsupported_options' => '1',
+            'passport_photo_enabled' => '1',
+            'passport_a4_counts' => '2,4,6,9',
+            'passport_a3_counts' => '8',
+            'photo_width_mm' => 35,
+            'photo_height_mm' => 45,
+            'spacing_mm' => 4,
+            'margin_mm' => 10,
+            'cutting_gap_mm' => 2,
+            'price_per_sheet_a4' => 35,
+            'price_per_sheet_a3' => 70,
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('shop_settings', [
+            'shop_id' => $shop->id,
+            'default_printer_id' => $printer->id,
+            'portrait_duplex_edge' => 'long_edge',
+            'landscape_duplex_edge' => 'short_edge',
+        ]);
+
+        $this->actingAs($owner)->post(route('shop.print-settings.test-duplex'))
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertDatabaseHas('print_jobs', [
+            'shop_id' => $shop->id,
+            'printer_id' => $printer->id,
+            'status' => PrintJob::STATUS_QUEUED,
+        ]);
+    }
+}

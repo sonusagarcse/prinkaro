@@ -16,10 +16,14 @@ class Document extends Model
         'customer_id',
         'original_name',
         'stored_path',
+        'rendered_pdf_path',
         'mime_type',
+        'source_file_type',
         'file_size_bytes',
         'file_hash',
         'page_count',
+        'orientation_summary',
+        'page_orientations',
         'status',
         'expires_at',
     ];
@@ -27,6 +31,7 @@ class Document extends Model
     protected function casts(): array
     {
         return [
+            'page_orientations' => 'array',
             'expires_at' => 'datetime',
         ];
     }

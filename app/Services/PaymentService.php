@@ -77,13 +77,22 @@ class PaymentService
             throw new RuntimeException('Online payment gateway is currently disabled. Please choose Cash Payment or try again later.');
         }
 
-        $keyId = (string) config('services.razorpay.key_id');
-        $keySecret = (string) config('services.razorpay.key_secret');
-        if ($keyId === '' || $keySecret === '') {
-            throw new RuntimeException('Razorpay credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured.');
+        $activeGateway = SiteSettingsService::getActiveGateway();
+        if ($activeGateway === 'cashfree') {
+            $cfAppId = trim((string) config('services.cashfree.app_id'));
+            $cfSecret = trim((string) config('services.cashfree.secret_key'));
+            if ($cfAppId === '' || $cfSecret === '') {
+                throw new RuntimeException('Cashfree credentials (CASHFREE_APP_ID / CASHFREE_SECRET_KEY) are not configured.');
+            }
+        } else {
+            $keyId = trim((string) config('services.razorpay.key_id'));
+            $keySecret = trim((string) config('services.razorpay.key_secret'));
+            if ($keyId === '' || $keySecret === '') {
+                throw new RuntimeException('Razorpay credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured.');
+            }
         }
 
-        [$order, $payment] = DB::transaction(function () use ($shop, $document, $config, $customer, $calc, $source, $idempotencyKey) {
+        [$order, $payment] = DB::transaction(function () use ($shop, $document, $config, $customer, $calc, $source, $idempotencyKey, $activeGateway) {
             app(PlanQuotaService::class)->reserveMonthlyOrderSlot($shop);
 
             $orderNumber = 'PKO-' . date('Ymd') . '-' . strtoupper(Str::random(6));
@@ -123,13 +132,24 @@ class PaymentService
 
             OrderSetting::create([
                 'order_item_id' => $item->id,
+                'print_category' => $config['print_category'] ?? 'pdf',
                 'paper_size' => $config['paper_size'] ?? 'A4',
                 'print_mode' => $config['print_mode'] ?? 'bw',
                 'print_side' => $config['print_side'] ?? 'single',
+                'duplex_edge' => $this->pricingService->resolveEffectiveDuplexEdge(
+                    $shop,
+                    $document,
+                    $config['print_side'] ?? 'single',
+                    $config['duplex_edge'] ?? null,
+                    $config['orientation'] ?? null
+                ),
                 'page_range' => $config['page_range'] ?? 'all',
                 'orientation' => $config['orientation'] ?? 'auto',
                 'scaling' => $config['scaling'] ?? 'fit_to_page',
                 'copies' => $calc['copies'],
+                'photo_count_per_sheet' => $config['photo_count_per_sheet'] ?? null,
+                'photo_dimensions' => $config['photo_dimensions'] ?? null,
+                'print_configuration_snapshot' => $config,
             ]);
 
             OrderStatusLog::create([
@@ -143,7 +163,7 @@ class PaymentService
             $payment = Payment::create([
                 'order_id' => $order->id,
                 'shop_id' => $shop->id,
-                'gateway' => 'razorpay',
+                'gateway' => $activeGateway,
                 'amount' => $order->total_amount,
                 'currency' => $order->currency,
                 'status' => Payment::STATUS_PENDING,
@@ -154,6 +174,52 @@ class PaymentService
 
         $amountPaise = (int) round(((float) $order->total_amount) * 100);
         $payment->update(['amount_paise' => $amountPaise, 'net_amount_paise' => $amountPaise]);
+
+        if ($activeGateway === 'cashfree') {
+            $cfAppId = trim((string) config('services.cashfree.app_id'));
+            $cfSecret = trim((string) config('services.cashfree.secret_key'));
+            $cfOrderId = $order->order_number;
+
+            $cfResp = Http::withHeaders([
+                'x-client-id' => $cfAppId,
+                'x-client-secret' => $cfSecret,
+                'x-api-version' => '2023-08-01',
+            ])->timeout(15)->post(SiteSettingsService::getCashfreeBaseUrl() . '/orders', [
+                'order_id' => $cfOrderId,
+                'order_amount' => round((float) $order->total_amount, 2),
+                'order_currency' => $order->currency ?: 'INR',
+                'customer_details' => [
+                    'customer_id' => 'cust_' . ($customer?->id ?? ('guest_' . $order->id)),
+                    'customer_name' => $customer?->name ?: (SiteSettingsService::brandName() . ' Customer'),
+                    'customer_email' => $customer?->email ?: ($shop->email ?: 'customer@eazyprynt.in'),
+                    'customer_phone' => preg_replace('/\D+/', '', (string) ($customer?->phone ?: $shop->mobile ?: '9999999999')) ?: '9999999999',
+                ],
+                'order_meta' => [
+                    'return_url' => route('customer.orders.track', $order->order_number) . '?cf_order_id={order_id}',
+                ],
+            ]);
+
+            if (!$cfResp->successful()) {
+                $payment->update(['status' => Payment::STATUS_FAILED]);
+                $order->update(['payment_status' => Payment::STATUS_FAILED, 'status' => 'failed']);
+                throw new RuntimeException('Failed to create Cashfree order: ' . ($cfResp->json('message') ?? $cfResp->body()));
+            }
+
+            $sessionId = (string) $cfResp->json('payment_session_id');
+            $payment->update(['gateway_order_id' => $cfOrderId]);
+
+            return [
+                'gateway' => 'cashfree',
+                'order' => $order->fresh(['items.settings']),
+                'payment' => $payment->fresh(),
+                'razorpay_order_id' => '',
+                'razorpay_key_id' => '',
+                'cashfree_order_id' => $cfOrderId,
+                'cashfree_payment_session_id' => $sessionId,
+                'cashfree_mode' => SiteSettingsService::getCashfreeCheckoutMode(),
+                'amount_paise' => $amountPaise,
+            ];
+        }
 
         $orderPayload = [
             'amount' => $amountPaise,
@@ -184,10 +250,14 @@ class PaymentService
         $payment->update(['gateway_order_id' => $razorpayOrderId]);
 
         return [
+            'gateway' => 'razorpay',
             'order' => $order->fresh(['items.settings']),
             'payment' => $payment->fresh(),
             'razorpay_order_id' => $razorpayOrderId,
             'razorpay_key_id' => $keyId,
+            'cashfree_order_id' => '',
+            'cashfree_payment_session_id' => '',
+            'cashfree_mode' => '',
             'amount_paise' => $amountPaise,
         ];
     }
@@ -210,6 +280,104 @@ class PaymentService
         $this->markPaymentSuccessful($payment, $gatewayPaymentId);
 
         return $payment->fresh(['order.printJobs']);
+    }
+
+    public function verifyCashfreeOrder(string $cashfreeOrderId): Payment
+    {
+        $cfAppId = trim((string) config('services.cashfree.app_id'));
+        $cfSecret = trim((string) config('services.cashfree.secret_key'));
+        if ($cfAppId === '' || $cfSecret === '') {
+            throw new RuntimeException('Cashfree credentials are not configured.');
+        }
+
+        $resp = Http::withHeaders([
+            'x-client-id' => $cfAppId,
+            'x-client-secret' => $cfSecret,
+            'x-api-version' => '2023-08-01',
+        ])->timeout(15)->get(SiteSettingsService::getCashfreeBaseUrl() . '/orders/' . urlencode($cashfreeOrderId));
+
+        if (!$resp->successful()) {
+            throw ValidationException::withMessages([
+                'cashfree_order_id' => 'Unable to verify Cashfree order status.',
+            ]);
+        }
+
+        if (strtoupper((string) $resp->json('order_status')) !== 'PAID') {
+            throw ValidationException::withMessages([
+                'cashfree_order_id' => 'Cashfree payment is not completed yet.',
+            ]);
+        }
+
+        $payment = Payment::where('gateway_order_id', $cashfreeOrderId)->firstOrFail();
+        $cfPaymentId = (string) ($resp->json('cf_order_id') ?: ('CF-' . $cashfreeOrderId));
+        $this->markPaymentSuccessful($payment, $cfPaymentId, 'cashfree');
+
+        return $payment->fresh(['order.printJobs']);
+    }
+
+    /**
+     * @return array{processed: bool, duplicate: bool, event_type: string}
+     */
+    public function handleCashfreeWebhook(string $rawBody, string $signature, string $timestamp): array
+    {
+        $secret = trim((string) (config('services.cashfree.webhook_secret') ?: config('services.cashfree.secret_key')));
+        if ($secret === '') {
+            throw new RuntimeException('Cashfree webhook secret is not configured.');
+        }
+
+        $expected = base64_encode(hash_hmac('sha256', $timestamp . $rawBody, $secret, true));
+        if (!hash_equals($expected, $signature)) {
+            throw ValidationException::withMessages(['signature' => 'Invalid Cashfree webhook signature.']);
+        }
+
+        $payload = json_decode($rawBody, true);
+        if (!is_array($payload)) {
+            throw ValidationException::withMessages(['payload' => 'Invalid JSON webhook payload.']);
+        }
+
+        $eventType = (string) ($payload['type'] ?? 'unknown');
+        $orderId = (string) ($payload['data']['order']['order_id'] ?? '');
+        $cfPaymentId = (string) ($payload['data']['payment']['cf_payment_id'] ?? '');
+        $eventId = hash('sha256', 'cashfree|' . $timestamp . '|' . $rawBody);
+
+        return DB::transaction(function () use ($eventType, $orderId, $cfPaymentId, $eventId, $payload, $signature): array {
+            $existing = PaymentWebhook::where('event_id', $eventId)->lockForUpdate()->first();
+            if ($existing && $existing->processed) {
+                return ['processed' => true, 'duplicate' => true, 'event_type' => $eventType];
+            }
+
+            $webhook = $existing ?: PaymentWebhook::create([
+                'gateway' => 'cashfree',
+                'event_id' => $eventId,
+                'event_type' => $eventType,
+                'payload' => $payload,
+                'signature' => $signature,
+                'processed' => false,
+                'created_at' => now(),
+            ]);
+
+            if ($orderId !== '') {
+                $payment = Payment::where('gateway_order_id', $orderId)->first();
+                if ($payment) {
+                    if ($eventType === 'PAYMENT_SUCCESS_WEBHOOK' && $cfPaymentId !== '') {
+                        $this->markPaymentSuccessful($payment, $cfPaymentId, 'cashfree');
+                    } elseif (in_array($eventType, ['PAYMENT_FAILED_WEBHOOK', 'PAYMENT_USER_DROPPED_WEBHOOK'], true)) {
+                        $this->markPaymentFailed($payment);
+                    }
+                } else {
+                    $subPayment = \App\Models\SubscriptionPayment::where('gateway_order_id', $orderId)->first();
+                    if ($subPayment && $eventType === 'PAYMENT_SUCCESS_WEBHOOK' && $cfPaymentId !== '') {
+                        app(SaasSubscriptionBillingService::class)->markSubscriptionPaid($subPayment, $cfPaymentId);
+                    } elseif ($subPayment && $eventType === 'PAYMENT_FAILED_WEBHOOK' && $subPayment->status !== 'success') {
+                        $subPayment->update(['status' => 'failed']);
+                    }
+                }
+            }
+
+            $webhook->update(['processed' => true, 'processed_at' => now()]);
+
+            return ['processed' => true, 'duplicate' => false, 'event_type' => $eventType];
+        });
     }
 
     /**
@@ -405,6 +573,7 @@ class PaymentService
                     'paper_size' => $settings?->paper_size ?? 'A4',
                     'print_mode' => $settings?->print_mode ?? 'bw',
                     'print_side' => $settings?->print_side ?? 'single',
+                    'duplex_edge' => $settings?->duplex_edge ?? (($settings?->print_side ?? 'single') === 'double' ? 'long_edge' : null),
                     'page_range' => $settings?->page_range ?? 'all',
                     'orientation' => $settings?->orientation ?? 'auto',
                     'scaling' => $settings?->scaling ?? 'fit_to_page',
@@ -463,7 +632,7 @@ class PaymentService
             ->timeout(15)
             ->post("https://api.razorpay.com/v1/payments/{$payment->gateway_payment_id}/refund", [
                 'amount' => (int) round($refundAmount * 100),
-                'notes' => ['reason' => $reason ?? 'PrintKaro refund'],
+                'notes' => ['reason' => $reason ?? (SiteSettingsService::brandName() . ' refund')],
             ]);
 
         if (!$response->successful()) {

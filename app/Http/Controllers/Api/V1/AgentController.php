@@ -54,6 +54,8 @@ class AgentController extends Controller
             'printers.*.supports_color' => ['nullable', 'boolean'],
             'printers.*.supports_duplex' => ['nullable', 'boolean'],
             'printers.*.supported_paper_sizes' => ['nullable', 'array'],
+            'printers.*.supported_resolutions' => ['nullable', 'array'],
+            'printers.*.max_dpi' => ['nullable', 'integer', 'min:72', 'max:9600'],
         ]);
 
         $agent = PrintAgent::updateOrCreate(
@@ -113,6 +115,14 @@ class AgentController extends Controller
                         'supports_color' => (bool) ($pData['supports_color'] ?? false),
                         'supports_duplex' => (bool) ($pData['supports_duplex'] ?? false),
                         'supported_paper_sizes' => $pData['supported_paper_sizes'] ?? ['A4'],
+                        'supported_resolutions' => $pData['supported_resolutions'] ?? null,
+                        'max_dpi' => $pData['max_dpi'] ?? null,
+                    ]);
+                } else {
+                    $existing->capabilities()?->update([
+                        'supported_paper_sizes' => $pData['supported_paper_sizes'] ?? ($existing->capabilities?->supported_paper_sizes ?? ['A4']),
+                        'supported_resolutions' => $pData['supported_resolutions'] ?? $existing->capabilities?->supported_resolutions,
+                        'max_dpi' => $pData['max_dpi'] ?? $existing->capabilities?->max_dpi,
                     ]);
                 }
 

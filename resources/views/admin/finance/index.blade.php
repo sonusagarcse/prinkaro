@@ -6,7 +6,7 @@
 <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
         <h4 class="fw-bold mb-0">SaaS Financial &amp; Merchant Onboarding</h4>
-        <p class="text-muted small mb-0">PrintKaro SaaS revenue is strictly separated from Shop printing settlements</p>
+        <p class="text-muted small mb-0">{{ $brandName ?? "EazyPrynt" }} SaaS revenue is strictly separated from Shop printing settlements</p>
     </div>
 </div>
 

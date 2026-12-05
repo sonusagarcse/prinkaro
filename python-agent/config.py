@@ -16,8 +16,8 @@ except ImportError:
     winreg = None
 
 
-APP_NAME = "PrintKaroAgent"
-APP_VERSION = "1.1.0"
+APP_NAME = "EazyPrynt Agent"
+APP_VERSION = "1.0.4"
 
 
 def get_resource_path(relative_path: str) -> Path:
@@ -64,7 +64,7 @@ def create_desktop_shortcut() -> bool:
     if sys.platform != "win32":
         return False
     desktop = Path.home() / "Desktop"
-    shortcut = str(desktop / "PrintKaro Agent.lnk").replace("'", "''")
+    shortcut = str(desktop / "EazyPrynt Agent.lnk").replace("'", "''")
     target = (sys.executable if getattr(sys, "frozen", False) else str(Path(__file__).resolve().parent / "main.py")).replace("'", "''")
     icon = str(get_resource_path("assets/printkaro.ico")).replace("'", "''")
     ps_cmd = (

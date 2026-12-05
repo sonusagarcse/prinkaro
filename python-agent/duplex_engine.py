@@ -5,6 +5,8 @@ from typing import Any, Optional
 
 import pymupdf
 
+from pdf_processor import PdfProcessor
+
 
 def compute_odd_even_pages(total_pages: int, even_page_order: str = "normal") -> tuple[list[int], list[int], int]:
     """Return (odd_pages_1based, even_pages_1based, total_sheets)."""
@@ -17,6 +19,26 @@ def compute_odd_even_pages(total_pages: int, even_page_order: str = "normal") ->
         even_pages.reverse()
 
     total_sheets = (total_pages + 1) // 2
+    return odd_pages, even_pages, total_sheets
+
+
+def compute_odd_even_for_page_range(
+    total_pages: int,
+    page_range: str = "all",
+    even_page_order: str = "normal",
+) -> tuple[list[int], list[int], int]:
+    """Return (odd_pages_1based, even_pages_1based, total_sheets) restricted to the selected page_range."""
+    if total_pages < 1:
+        return [], [], 0
+
+    indices = PdfProcessor.parse_page_range(page_range or "all", total_pages)
+    selected = [idx + 1 for idx in indices]
+    odd_pages = selected[0::2]
+    even_pages = selected[1::2]
+    if even_page_order == "reverse":
+        even_pages.reverse()
+
+    total_sheets = (len(selected) + 1) // 2
     return odd_pages, even_pages, total_sheets
 
 
@@ -93,19 +115,24 @@ class ManualDuplexEngine:
 
         profile = job_data.get("profile") or {}
         orientation = profile.get("paper_orientation") or profile.get("page_orientation") or "portrait"
+        config = dict(job_data.get("configuration") or {})
         odd_pages = job_data.get("odd_pages") or []
         if not odd_pages:
             doc = pymupdf.open(str(source_pdf))
             total_pages = len(doc)
             doc.close()
-            odd_pages, _, _ = compute_odd_even_pages(total_pages, profile.get("even_page_order", "normal"))
+            odd_pages, _, _ = compute_odd_even_for_page_range(
+                total_pages,
+                config.get("page_range", "all"),
+                profile.get("even_page_order", "normal"),
+            )
 
         pass1_pdf = work_dir / f"duplex_{job_data['id']}_pass1_odd.pdf"
         extract_pass_pdf(source_pdf, pass1_pdf, odd_pages, orientation=orientation)
 
-        config = dict(job_data.get("configuration") or {})
         config["print_side"] = "single"
         config["orientation"] = orientation
+        config["page_range"] = "all"
 
         spooler_id = self.print_engine.print_document(
             file_path=pass1_pdf,
@@ -127,11 +154,16 @@ class ManualDuplexEngine:
         profile = job_data.get("profile") or {}
         orientation = profile.get("paper_orientation") or profile.get("page_orientation") or "portrait"
         even_order = profile.get("even_page_order", "normal")
+        config = dict(job_data.get("configuration") or {})
 
         doc = pymupdf.open(str(source_pdf))
         total_pages = len(doc)
         doc.close()
-        _, even_pages, _ = compute_odd_even_pages(total_pages, even_order)
+        _, even_pages, _ = compute_odd_even_for_page_range(
+            total_pages,
+            config.get("page_range", "all"),
+            even_order,
+        )
 
         if not even_pages:
             return None, "NO_EVEN_PAGES"
@@ -139,9 +171,9 @@ class ManualDuplexEngine:
         pass2_pdf = work_dir / f"duplex_{job_data['id']}_pass2_even.pdf"
         extract_pass_pdf(source_pdf, pass2_pdf, even_pages, orientation=orientation)
 
-        config = dict(job_data.get("configuration") or {})
         config["print_side"] = "single"
         config["orientation"] = orientation
+        config["page_range"] = "all"
 
         spooler_id = self.print_engine.print_document(
             file_path=pass2_pdf,

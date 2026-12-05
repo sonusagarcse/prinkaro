@@ -1,3 +1,5 @@
+import gc
+import logging
 from pathlib import Path
 from typing import Callable, Optional
 import pymupdf
@@ -5,6 +7,8 @@ from PIL import Image, ImageWin
 
 from pdf_processor import PdfProcessor
 from printer_manager import PrinterManager
+
+logger = logging.getLogger("printkaro.print_engine")
 
 Image.MAX_IMAGE_PIXELS = 45_000_000  # Protect against image decompression bombs
 
@@ -29,10 +33,14 @@ class PrintEngineError(Exception):
 class PrintEngine:
     MAX_COPIES = 200
     PAPER_MAP = {
-        "A4": 9,      # DMPAPER_A4
-        "A3": 8,      # DMPAPER_A3
-        "Letter": 1,  # DMPAPER_LETTER
-        "Legal": 5,   # DMPAPER_LEGAL
+        "A4": 9,          # DMPAPER_A4
+        "A3": 8,          # DMPAPER_A3
+        "A5": 11,         # DMPAPER_A5
+        "Letter": 1,      # DMPAPER_LETTER
+        "Legal": 5,       # DMPAPER_LEGAL
+        "Executive": 7,   # DMPAPER_EXECUTIVE
+        "B4": 12,         # DMPAPER_B4
+        "B5": 13,         # DMPAPER_B5
     }
 
     def __init__(
@@ -45,6 +53,18 @@ class PrintEngine:
 
     def set_authorization_guard(self, auth_guard: Callable[[Optional[str]], None]) -> None:
         self.auth_guard = auth_guard
+
+    @staticmethod
+    def resolve_duplex_mode(configuration: dict) -> int:
+        """Return Windows DEVMODE Duplex constant: 1=Simplex, 2=Long Edge (Vertical), 3=Short Edge (Horizontal)."""
+        side = str(configuration.get("print_side", "single") or "single").lower()
+        edge = str(configuration.get("duplex_edge") or "").lower()
+
+        if side == "double_short" or (side == "double" and edge == "short_edge"):
+            return getattr(win32con, "DMDUP_HORIZONTAL", 3) if win32con else 3
+        if side in ("double", "double_long"):
+            return getattr(win32con, "DMDUP_VERTICAL", 2) if win32con else 2
+        return getattr(win32con, "DMDUP_SIMPLEX", 1) if win32con else 1
 
     def print_document(
         self,
@@ -77,6 +97,12 @@ class PrintEngine:
 
         if target.status in ("offline", "error"):
             raise PrintEngineError(f"Printer '{target.name}' is currently {target.status}.")
+
+        duplex_mode = self.resolve_duplex_mode(configuration)
+        if duplex_mode > 1 and not target.supports_duplex:
+            raise PrintEngineError(
+                f"Printer '{target.name}' does not support automatic duplex printing."
+            )
 
         if not HAS_WIN32_UI:
             raise PrintEngineError("pywin32 print spooler module is not available.")
@@ -114,12 +140,8 @@ class PrintEngine:
                     )
                     devmode.Fields |= getattr(win32con, "DM_COLOR", 0x800)
 
-                    side = configuration.get("print_side", "single")
-                    devmode.Duplex = (
-                        getattr(win32con, "DMDUP_VERTICAL", 2)
-                        if side == "double"
-                        else getattr(win32con, "DMDUP_SIMPLEX", 1)
-                    )
+                    duplex_val = self.resolve_duplex_mode(configuration)
+                    devmode.Duplex = duplex_val
                     devmode.Fields |= getattr(win32con, "DM_DUPLEX", 0x1000)
 
                     win32print.DocumentProperties(
@@ -130,12 +152,20 @@ class PrintEngine:
                         devmode,
                         getattr(win32con, "DM_IN_BUFFER", 8) | getattr(win32con, "DM_OUT_BUFFER", 2),
                     )
+                    logger.info(
+                        "Applied DEVMODE for printer=%s paper=%s orientation=%s mode=%s duplex=%s",
+                        printer_name,
+                        paper_size,
+                        orientation,
+                        mode,
+                        duplex_val,
+                    )
                     raw_dc = win32gui.CreateDC("WINSPOOL", printer_name, devmode)
                     return win32ui.CreateDCFromHandle(raw_dc)
             finally:
                 win32print.ClosePrinter(handle)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to apply custom DEVMODE on '%s', falling back to default DC: %s", printer_name, exc)
 
         hdc = win32ui.CreateDC()
         hdc.CreatePrinterDC(printer_name)
@@ -143,11 +173,16 @@ class PrintEngine:
 
     @staticmethod
     def _orient_image_for_dc(img: Image.Image, printable_w: int, printable_h: int, orientation: str) -> Image.Image:
-        """Fallback rotation if a printer driver ignores DMORIENT_LANDSCAPE/PORTRAIT."""
+        """Fallback rotation if a printer driver ignores DMORIENT_LANDSCAPE/PORTRAIT or for mixed-orientation PDFs."""
         if orientation == "landscape" and printable_w < printable_h and img.width > img.height:
             return img.rotate(90, expand=True)
         if orientation == "portrait" and printable_w > printable_h and img.height > img.width:
             return img.rotate(90, expand=True)
+        if orientation in ("auto", "mixed"):
+            if printable_h > printable_w and img.width > img.height:
+                return img.rotate(90, expand=True)
+            if printable_w > printable_h and img.height > img.width:
+                return img.rotate(90, expand=True)
         return img
 
     def _print_pdf_gdi(self, pdf_path: Path, printer_name: str, configuration: dict, copies: int) -> str:
@@ -161,13 +196,15 @@ class PrintEngine:
         printable_w = hdc.GetDeviceCaps(8)   # HORZRES
         printable_h = hdc.GetDeviceCaps(10)  # VERTRES
 
+        render_dpi = 150 if len(page_indices) > 5 else 200
         hdc.StartDoc(pdf_path.name)
         try:
             for _ in range(max(1, copies)):
                 for idx in page_indices:
                     page = doc.load_page(idx)
-                    pix = page.get_pixmap(dpi=200)
+                    pix = page.get_pixmap(dpi=render_dpi, alpha=False)
                     img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+                    del pix
                     if configuration.get("print_mode") in ("bw", "grayscale"):
                         img = img.convert("L").convert("RGB")
                     img = self._orient_image_for_dc(img, printable_w, printable_h, orientation)
@@ -181,16 +218,19 @@ class PrintEngine:
                     y = (printable_h - h) // 2
                     dib.draw(hdc.GetHandleOutput(), (x, y, x + w, y + h))
                     hdc.EndPage()
+                    del dib, img
             hdc.EndDoc()
         finally:
             hdc.DeleteDC()
             doc.close()
+            gc.collect()
 
         return self._verify_spooler_submission(printer_name)
 
     def _print_image_gdi(self, image_path: Path, printer_name: str, configuration: dict, copies: int) -> str:
         orientation = configuration.get("orientation", "auto")
-        img = Image.open(image_path).convert("RGB")
+        with Image.open(image_path) as src_img:
+            img = src_img.convert("RGB")
         if configuration.get("print_mode") in ("bw", "grayscale"):
             img = img.convert("L").convert("RGB")
 
@@ -202,19 +242,22 @@ class PrintEngine:
 
         hdc.StartDoc(image_path.name)
         try:
+            dib = ImageWin.Dib(img)
+            scale = min(printable_w / img.width, printable_h / img.height)
+            w = int(img.width * scale)
+            h = int(img.height * scale)
+            x = (printable_w - w) // 2
+            y = (printable_h - h) // 2
             for _ in range(max(1, copies)):
                 hdc.StartPage()
-                dib = ImageWin.Dib(img)
-                scale = min(printable_w / img.width, printable_h / img.height)
-                w = int(img.width * scale)
-                h = int(img.height * scale)
-                x = (printable_w - w) // 2
-                y = (printable_h - h) // 2
                 dib.draw(hdc.GetHandleOutput(), (x, y, x + w, y + h))
                 hdc.EndPage()
+            del dib
             hdc.EndDoc()
         finally:
             hdc.DeleteDC()
+            del img
+            gc.collect()
 
         return self._verify_spooler_submission(printer_name)
 

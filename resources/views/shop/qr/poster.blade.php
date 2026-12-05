@@ -14,7 +14,7 @@
         <button onclick="window.print()" class="btn btn-primary">Print Poster</button>
     </div>
     <div class="poster bg-white shadow">
-        <h1 class="fw-bold text-primary mb-1">PrintKaro</h1>
+        <h1 class="fw-bold text-primary mb-1">{{ $brandName ?? "EazyPrynt" }}</h1>
         <p class="text-muted mb-3">Scan. Upload. Pay. Print.</p>
         <h3 class="fw-bold mb-3">{{ $shop->name }}</h3>
         <div class="my-3 d-flex justify-content-center">

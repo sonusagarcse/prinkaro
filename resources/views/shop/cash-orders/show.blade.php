@@ -19,7 +19,6 @@
         <div class="small text-muted mt-1">Order <strong>{{ $order->order_number }}</strong> &middot; Submitted {{ $order->created_at?->format('d M Y, h:i A') }}</div>
     </div>
     <div class="d-flex gap-2">
-        <a href="{{ route('shop.cash-orders.search') }}" class="btn btn-outline-secondary btn-sm">Search Another Code</a>
         <a href="{{ route('shop.cash-orders.pending') }}" class="btn btn-outline-primary btn-sm">Pending Cash Orders</a>
     </div>
 </div>
@@ -74,7 +73,18 @@
                 <div class="d-flex justify-content-between"><span class="text-muted">Print Code</span><strong class="text-dark">{{ $order->print_code }}</strong></div>
                 <div class="d-flex justify-content-between"><span class="text-muted">Customer</span><strong>{{ $order->customer?->name ?? 'Walk-in / Guest' }} {{ $order->customer?->mobile ? '(' . $order->customer->mobile . ')' : '' }}</strong></div>
                 <div class="d-flex justify-content-between"><span class="text-muted">Pages &times; Copies</span><strong>{{ $item?->pages_count ?? 1 }} page(s) &times; {{ $item?->copies ?? 1 }} cop(y/ies)</strong></div>
-                <div class="d-flex justify-content-between"><span class="text-muted">Paper / Mode / Side</span><strong>{{ strtoupper($cfg?->paper_size ?? 'A4') }} &bull; {{ strtoupper($cfg?->print_mode ?? 'bw') }} &bull; {{ ucfirst($cfg?->print_side ?? 'single') }}</strong></div>
+                <div class="d-flex justify-content-between"><span class="text-muted">Estimated Physical Sheets</span><strong>{{ $item?->sheets_count ?? 1 }} sheet(s)</strong></div>
+                <div class="d-flex justify-content-between"><span class="text-muted">Page Range</span><code>{{ $cfg?->page_range ?: 'all' }}</code></div>
+                <div class="d-flex justify-content-between"><span class="text-muted">Paper / Mode</span><strong>{{ strtoupper($cfg?->paper_size ?? 'A4') }} &bull; {{ strtoupper($cfg?->print_mode ?? 'bw') }}</strong></div>
+                <div class="d-flex justify-content-between"><span class="text-muted">Print Sides</span><strong>{{ $cfg?->formattedPrintSideLabel() ?? 'Single Side (Simplex)' }}</strong></div>
+                @php
+                    $hasAutoDuplex = $shop->printers()->where('is_enabled', true)->whereHas('capabilities', fn ($q) => $q->where('supports_duplex', true))->exists();
+                @endphp
+                <div class="d-flex justify-content-between"><span class="text-muted">Printer Duplex Capability</span>
+                    <span class="badge {{ $hasAutoDuplex ? 'bg-success-subtle text-success' : 'bg-warning-subtle text-warning-emphasis' }}">
+                        {{ $hasAutoDuplex ? 'Automatic Duplex Supported' : 'Manual Duplex / Simplex Only' }}
+                    </span>
+                </div>
                 <div class="d-flex justify-content-between"><span class="text-muted">Payment Mode</span><strong class="text-uppercase">{{ $order->payment_mode }}</strong></div>
                 <div class="d-flex justify-content-between"><span class="text-muted">Payment Status</span><span class="badge {{ $order->payment_status === 'paid' ? 'bg-success' : 'bg-warning text-dark' }} text-uppercase">{{ $order->payment_status }}</span></div>
                 <div class="d-flex justify-content-between"><span class="text-muted">Approval Status</span><span class="badge {{ $order->approval_status === 'approved' ? 'bg-success' : ($order->approval_status === 'rejected' ? 'bg-danger' : 'bg-warning text-dark') }} text-uppercase">{{ $order->approval_status }}</span></div>
@@ -85,6 +95,13 @@
                 <span class="fw-bold">Cash Amount to Collect</span>
                 <span class="fs-3 fw-bold text-success">₹{{ number_format((float) $order->total_amount, 2) }}</span>
             </div>
+
+            @if($isPending && ($cfg?->print_side ?? 'single') === 'double' && !$hasAutoDuplex)
+                <div class="alert alert-warning small py-2 mb-3">
+                    <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                    <strong>Manual Duplex Required:</strong> No automatic duplex printer is active. Operator must reinsert sheets after Pass 1 (odd pages) before Pass 2 (even pages).
+                </div>
+            @endif
 
             @if($isPending)
                 @if($documentAvailable)

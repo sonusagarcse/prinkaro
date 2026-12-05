@@ -4,7 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>@yield('title', 'Shop Admin – PrintKaro')</title>
+    <title>@yield('title', 'Shop Admin – ' . ($brandName ?? 'EazyPrynt'))</title>
+    @if(!empty($brandFaviconUrl))
+        <link rel="icon" href="{{ $brandFaviconUrl }}">
+    @endif
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
@@ -179,8 +182,12 @@
 <div class="shop-shell">
     <aside class="shop-sidebar" id="shopSidebar">
         <a href="{{ route('shop.dashboard') }}" class="sidebar-brand">
-            <span class="brand-icon"><i class="bi bi-printer-fill"></i></span>
-            <span>PrintKaro</span>
+            @if(!empty($brandLogoUrl))
+                <img src="{{ $brandLogoUrl }}" alt="{{ $brandName ?? 'EazyPrynt' }}" style="height: 32px; width: auto; object-fit: contain; border-radius: 6px;">
+            @else
+                <span class="brand-icon"><i class="bi bi-printer-fill"></i></span>
+            @endif
+            <span>{{ $brandName ?? "EazyPrynt" }}</span>
         </a>
         <div class="sidebar-scroll">
             <div class="sidebar-section">Overview</div>
@@ -195,52 +202,62 @@
             <a href="{{ route('shop.orders.index') }}" class="sidebar-link {{ request()->routeIs('shop.orders.*') ? 'active' : '' }}">
                 <i class="bi bi-receipt"></i><span>Orders</span>
             </a>
-            <a href="{{ route('shop.manual-print.create') }}" class="sidebar-link {{ request()->routeIs('shop.manual-print.*') ? 'active' : '' }}">
-                <i class="bi bi-file-earmark-plus"></i><span>Manual Print</span>
-            </a>
-            <a href="{{ route('shop.printers.index') }}" class="sidebar-link {{ request()->routeIs('shop.printers.*') ? 'active' : '' }}">
-                <i class="bi bi-printer"></i><span>Printers &amp; Agents</span>
-            </a>
-            <a href="{{ route('shop.routing.index') }}" class="sidebar-link {{ request()->routeIs('shop.routing.*') ? 'active' : '' }}">
-                <i class="bi bi-diagram-3"></i><span>Smart Routing</span>
-            </a>
-            <a href="{{ route('shop.duplex.index') }}" class="sidebar-link {{ request()->routeIs('shop.duplex.*') ? 'active' : '' }}">
-                <i class="bi bi-book-half"></i><span>Smart Duplex</span>
-            </a>
+            @if(isset($shop) && auth()->user()->can('manageStaff', $shop))
+                <a href="{{ route('shop.printers.index') }}" class="sidebar-link {{ request()->routeIs('shop.printers.*') ? 'active' : '' }}">
+                    <i class="bi bi-printer"></i><span>Printers &amp; Agents</span>
+                </a>
+                <a href="{{ route('shop.routing.index') }}" class="sidebar-link {{ request()->routeIs('shop.routing.*') ? 'active' : '' }}">
+                    <i class="bi bi-diagram-3"></i><span>Smart Routing</span>
+                </a>
+                <a href="{{ route('shop.duplex.index') }}" class="sidebar-link {{ request()->routeIs('shop.duplex.*') ? 'active' : '' }}">
+                    <i class="bi bi-book-half"></i><span>Smart Duplex</span>
+                </a>
+            @endif
 
             <div class="sidebar-section">Cash Order Management</div>
-            <a href="{{ route('shop.cash-orders.search') }}" class="sidebar-link {{ request()->routeIs('shop.cash-orders.search*') ? 'active' : '' }}">
-                <i class="bi bi-search"></i><span>Search Print Code</span>
-            </a>
+            @php
+                $navPendingCashCount = isset($shop)
+                    ? \App\Models\Order::where('shop_id', $shop->id)
+                        ->where('payment_mode', \App\Models\Order::MODE_CASH)
+                        ->where('approval_status', \App\Models\Order::APPROVAL_PENDING)
+                        ->whereNotIn('status', ['cancelled', 'rejected'])
+                        ->count()
+                    : 0;
+            @endphp
             <a href="{{ route('shop.cash-orders.pending') }}" class="sidebar-link {{ request()->routeIs('shop.cash-orders.pending') || request()->routeIs('shop.cash-orders.show') ? 'active' : '' }}">
-                <i class="bi bi-cash-coin"></i><span>Pending Cash Orders</span>
+                <i class="bi bi-cash-coin"></i>
+                <span>Pending Cash Orders</span>
+                <span id="sidebarPendingCashBadge" class="badge rounded-pill bg-danger ms-auto {{ $navPendingCashCount > 0 ? '' : 'd-none' }}">{{ $navPendingCashCount }}</span>
             </a>
 
             <div class="sidebar-section">Portal &amp; Billing</div>
             <a href="{{ route('shop.qr.index') }}" class="sidebar-link {{ request()->routeIs('shop.qr.*') ? 'active' : '' }}">
                 <i class="bi bi-qr-code"></i><span>Shop QR Code</span>
             </a>
-            <a href="{{ route('shop.pricing.index') }}" class="sidebar-link {{ request()->routeIs('shop.pricing.*') ? 'active' : '' }}">
-                <i class="bi bi-currency-rupee"></i><span>Pricing &amp; Coupons</span>
-            </a>
+            @if(isset($shop) && auth()->user()->can('manageStaff', $shop))
+                <a href="{{ route('shop.pricing.index') }}" class="sidebar-link {{ request()->routeIs('shop.pricing.*') ? 'active' : '' }}">
+                    <i class="bi bi-currency-rupee"></i><span>Pricing &amp; Coupons</span>
+                </a>
+            @endif
             <a href="{{ route('shop.payments.index') }}" class="sidebar-link {{ request()->routeIs('shop.payments.*') ? 'active' : '' }}">
                 <i class="bi bi-credit-card"></i><span>Payments &amp; Refunds</span>
             </a>
-            <a href="{{ route('shop.settlements.index') }}" class="sidebar-link {{ request()->routeIs('shop.settlements.*') ? 'active' : '' }}">
-                <i class="bi bi-bank"></i><span>Settlements &amp; Payouts</span>
-            </a>
-            <a href="{{ route('shop.merchant.onboarding') }}" class="sidebar-link {{ request()->routeIs('shop.merchant.*') ? 'active' : '' }}">
-                <i class="bi bi-person-vcard"></i><span>Merchant KYC</span>
-            </a>
-            <a href="{{ route('shop.customers.index') }}" class="sidebar-link {{ request()->routeIs('shop.customers.*') ? 'active' : '' }}">
-                <i class="bi bi-people"></i><span>Customers</span>
-            </a>
+            @if(isset($shop) && auth()->user()->can('manageStaff', $shop))
+                <a href="{{ route('shop.settlements.index') }}" class="sidebar-link {{ request()->routeIs('shop.settlements.*') ? 'active' : '' }}">
+                    <i class="bi bi-bank"></i><span>Settlements &amp; Payouts</span>
+                </a>
+                <a href="{{ route('shop.merchant.onboarding') }}" class="sidebar-link {{ request()->routeIs('shop.merchant.*') ? 'active' : '' }}">
+                    <i class="bi bi-person-vcard"></i><span>Merchant KYC</span>
+                </a>
+            @endif
             <a href="{{ route('shop.reports.index') }}" class="sidebar-link {{ request()->routeIs('shop.reports.*') ? 'active' : '' }}">
                 <i class="bi bi-bar-chart-line"></i><span>Reports &amp; CSV</span>
             </a>
-            <a href="{{ route('shop.reviews.index') }}" class="sidebar-link {{ request()->routeIs('shop.reviews.*') ? 'active' : '' }}">
-                <i class="bi bi-star-half"></i><span>Share Review</span>
-            </a>
+            @if(isset($shop) && auth()->user()->can('manageStaff', $shop))
+                <a href="{{ route('shop.reviews.index') }}" class="sidebar-link {{ request()->routeIs('shop.reviews.*') ? 'active' : '' }}">
+                    <i class="bi bi-star-half"></i><span>Share Review</span>
+                </a>
+            @endif
 
             <div class="sidebar-section">Administration</div>
             @if(isset($shop) && auth()->user()->can('manageStaff', $shop))
@@ -254,6 +271,11 @@
             <a href="{{ route('shop.plans.index') }}" class="sidebar-link {{ request()->routeIs('shop.plans.*') ? 'active' : '' }}">
                 <i class="bi bi-bag-check"></i><span>Purchase Plan</span>
             </a>
+            @if(isset($shop) && auth()->user()->can('manageStaff', $shop))
+                <a href="{{ route('shop.print-settings.edit') }}" class="sidebar-link {{ request()->routeIs('shop.print-settings.*') ? 'active' : '' }}">
+                    <i class="bi bi-sliders"></i><span>Print &amp; Duplex</span>
+                </a>
+            @endif
             @if(isset($shop) && auth()->user()->can('update', $shop))
                 <a href="{{ route('shop.payment-settings.edit') }}" class="sidebar-link {{ request()->routeIs('shop.payment-settings.*') ? 'active' : '' }}">
                     <i class="bi bi-wallet2"></i><span>Payment Settings</span>
@@ -317,7 +339,205 @@
         </main>
     </div>
 </div>
+<div id="pkPaymentToastContainer" class="toast-container position-fixed bottom-0 end-0 p-3" style="z-index: 1080;"></div>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+@if(isset($shop))
+<script>
+(function () {
+    const liveUrl = @json(route('shop.revenue.live'));
+    const shopId = @json((int) $shop->id);
+    const defaultShopName = @json($shop->name);
+    const storageKey = 'pk_last_online_rev_id_' + shopId;
+    const cashStorageKey = 'pk_last_cash_order_id_' + shopId;
+    let audioCtx = null;
+
+    const formatSpokenAmount = (amount) => {
+        const num = Number(amount || 0);
+        return Number.isInteger(num) ? String(num) : num.toFixed(2);
+    };
+
+    const formatDisplayAmount = (amount) => {
+        const num = Number(amount || 0);
+        return Number.isInteger(num) ? String(num) : num.toFixed(2);
+    };
+
+    const playChime = () => {
+        try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            if (!audioCtx) audioCtx = new Ctx();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const now = audioCtx.currentTime;
+            [523.25, 659.25, 783.99].forEach((freq, idx) => {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, now + idx * 0.08);
+                gain.gain.setValueAtTime(0.08, now + idx * 0.08);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.22);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(now + idx * 0.08);
+                osc.stop(now + idx * 0.08 + 0.24);
+            });
+        } catch (e) {}
+    };
+
+    window.printkaroSpeakPayment = function (amount, shopName, playTone = true, mode = 'online') {
+        if (playTone) playChime();
+        try {
+            if (!('speechSynthesis' in window)) return;
+            window.speechSynthesis.cancel();
+            const amt = formatSpokenAmount(amount);
+            const text = mode === 'cash'
+                ? `New cash order of ${amt} Rupees at ${shopName || defaultShopName}`
+                : `${amt} Rupees received at ${shopName || defaultShopName}`;
+            const utter = new SpeechSynthesisUtterance(text);
+            utter.lang = 'en-IN';
+            utter.rate = 0.96;
+            utter.pitch = 1.0;
+            window.speechSynthesis.speak(utter);
+        } catch (e) {}
+    };
+
+    const showPaymentPopup = (entry, shopName, mode = 'online') => {
+        const container = document.getElementById('pkPaymentToastContainer');
+        if (!container) return;
+
+        const isCash = mode === 'cash';
+        const toastEl = document.createElement('div');
+        toastEl.className = 'toast show border-0 shadow-lg mb-2';
+        toastEl.setAttribute('role', 'alert');
+        toastEl.style.minWidth = '310px';
+        toastEl.style.borderLeft = isCash ? '5px solid #f59e0b' : '5px solid #16a34a';
+        toastEl.style.borderRadius = '14px';
+        toastEl.style.background = '#ffffff';
+
+        const header = document.createElement('div');
+        header.className = 'toast-header border-0 pb-1';
+        header.style.borderTopLeftRadius = '14px';
+        header.style.borderTopRightRadius = '14px';
+
+        const icon = document.createElement('i');
+        icon.className = isCash ? 'bi bi-cash-coin text-warning me-2' : 'bi bi-check-circle-fill text-success me-2';
+        const title = document.createElement('strong');
+        title.className = isCash ? 'me-auto text-warning-emphasis' : 'me-auto text-success';
+        title.textContent = isCash ? 'New Cash Order Received' : 'Online Payment Received';
+        const timeEl = document.createElement('small');
+        timeEl.className = 'text-muted';
+        timeEl.textContent = (isCash ? entry.created_at : entry.recognized_at) || 'Just now';
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'btn-close ms-2';
+        closeBtn.addEventListener('click', () => toastEl.remove());
+
+        header.append(icon, title, timeEl, closeBtn);
+
+        const body = document.createElement('div');
+        body.className = 'toast-body pt-1';
+
+        const mainLine = document.createElement('div');
+        mainLine.className = 'fw-bold fs-6 text-dark';
+        mainLine.textContent = isCash
+            ? `₹${formatDisplayAmount(entry.amount)} Cash Order at ${shopName || defaultShopName}`
+            : `₹${formatDisplayAmount(entry.amount)} Received at ${shopName || defaultShopName}`;
+
+        const metaLine = document.createElement('div');
+        metaLine.className = 'small text-muted mt-1';
+        metaLine.textContent = isCash
+            ? `Print Code: ${entry.print_code || entry.order_number || ''} • ${entry.customer_name || 'Walk-in / Guest'}`
+            : `${entry.order_number || ''} • ${entry.customer_name || 'Walk-in / Guest'}`;
+
+        body.append(mainLine, metaLine);
+
+        if (isCash && entry.review_url) {
+            const actionLink = document.createElement('a');
+            actionLink.href = entry.review_url;
+            actionLink.className = 'btn btn-warning btn-sm mt-2 fw-semibold';
+            actionLink.textContent = 'Review & Approve Cash';
+            body.appendChild(actionLink);
+        }
+
+        toastEl.append(header, body);
+        container.appendChild(toastEl);
+
+        setTimeout(() => {
+            toastEl.remove();
+        }, 8000);
+    };
+
+    const pollLiveRevenue = async () => {
+        if (document.hidden) return;
+        try {
+            const res = await fetch(liveUrl, { headers: { 'Accept': 'application/json' } });
+            if (!res.ok) return;
+            const json = await res.json();
+            if (!json.success) return;
+
+            window.dispatchEvent(new CustomEvent('printkaro:revenue-updated', { detail: json }));
+
+            const cashBadge = document.getElementById('sidebarPendingCashBadge');
+            if (cashBadge && json.counts) {
+                const pendingCount = Number(json.counts.pending_cash_count || 0);
+                cashBadge.textContent = String(pendingCount);
+                cashBadge.classList.toggle('d-none', pendingCount <= 0);
+            }
+
+            const latestOnlineId = Number(json.latest_online_id || 0);
+            const stored = sessionStorage.getItem(storageKey);
+            if (stored === null) {
+                sessionStorage.setItem(storageKey, String(latestOnlineId));
+            } else {
+                const lastSeenId = Number(stored || 0);
+                if (latestOnlineId > lastSeenId && Array.isArray(json.recent)) {
+                    const newOnlineEntries = json.recent
+                        .filter((e) => Number(e.id || 0) > lastSeenId && e.payment_mode === 'online' && e.revenue_event === 'online_print_authorized' && Number(e.amount || 0) > 0)
+                        .sort((a, b) => Number(a.id) - Number(b.id));
+
+                    newOnlineEntries.forEach((entry) => {
+                        showPaymentPopup(entry, json.shop_name, 'online');
+                        if (json.voice_alert_enabled) {
+                            window.printkaroSpeakPayment(entry.amount, json.shop_name, true, 'online');
+                        }
+                    });
+
+                    sessionStorage.setItem(storageKey, String(latestOnlineId));
+                }
+            }
+
+            const latestCashId = Number(json.latest_pending_cash_id || 0);
+            const storedCash = sessionStorage.getItem(cashStorageKey);
+            if (storedCash === null) {
+                sessionStorage.setItem(cashStorageKey, String(latestCashId));
+            } else {
+                const lastSeenCashId = Number(storedCash || 0);
+                if (latestCashId > lastSeenCashId && Array.isArray(json.recent_pending_cash)) {
+                    const newCashOrders = json.recent_pending_cash
+                        .filter((o) => Number(o.id || 0) > lastSeenCashId)
+                        .sort((a, b) => Number(a.id) - Number(b.id));
+
+                    newCashOrders.forEach((cashOrder) => {
+                        showPaymentPopup(cashOrder, json.shop_name, 'cash');
+                        if (json.voice_alert_enabled) {
+                            window.printkaroSpeakPayment(cashOrder.amount, json.shop_name, true, 'cash');
+                        }
+                    });
+
+                    sessionStorage.setItem(cashStorageKey, String(latestCashId));
+                }
+            }
+        } catch (e) {}
+    };
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) pollLiveRevenue();
+    });
+
+    pollLiveRevenue();
+    setInterval(pollLiveRevenue, 4000);
+})();
+</script>
+@endif
 @stack('scripts')
 </body>
 </html>

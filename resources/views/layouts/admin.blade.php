@@ -4,7 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>@yield('title', 'Super Admin – PrintKaro')</title>
+    <title>@yield('title', 'Super Admin – ' . ($brandName ?? 'EazyPrynt'))</title>
+    @if(!empty($brandFaviconUrl))
+        <link rel="icon" href="{{ $brandFaviconUrl }}">
+    @endif
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
@@ -137,9 +140,13 @@
 <div class="admin-shell">
     <aside class="admin-sidebar" id="adminSidebar">
         <a href="{{ route('admin.dashboard') }}" class="admin-brand">
-            <span class="admin-brand-badge"><i class="bi bi-shield-check"></i></span>
+            @if(!empty($brandLogoUrl))
+                <img src="{{ $brandLogoUrl }}" alt="{{ $brandName ?? 'EazyPrynt' }}" style="height: 32px; width: auto; object-fit: contain; border-radius: 6px;">
+            @else
+                <span class="admin-brand-badge"><i class="bi bi-shield-check"></i></span>
+            @endif
             <div>
-                <div>PrintKaro</div>
+                <div>{{ $brandName ?? "EazyPrynt" }}</div>
                 <div style="font-size: 0.68rem; font-weight: 500; color: #94a3b8;">Super Admin</div>
             </div>
         </a>
@@ -170,7 +177,7 @@
                 <i class="bi bi-person-vcard"></i><span>Merchant KYC Details</span>
             </a>
             <a href="{{ route('admin.razorpay.index') }}" class="admin-nav-link {{ request()->routeIs('admin.razorpay.*') ? 'active' : '' }}">
-                <i class="bi bi-credit-card-2-front"></i><span>Razorpay Settings</span>
+                <i class="bi bi-credit-card-2-front"></i><span>Payment Gateway</span>
             </a>
 
             <div class="admin-nav-label">Website &amp; Support</div>
@@ -198,7 +205,7 @@
                     <i class="bi bi-list fs-5"></i>
                 </button>
                 <div>
-                    <div class="fw-bold">PrintKaro SaaS Control Center</div>
+                    <div class="fw-bold">{{ $brandName ?? "EazyPrynt" }} SaaS Control Center</div>
                     <div class="small text-muted d-none d-sm-block">Multi-Tenant Platform Administration</div>
                 </div>
             </div>

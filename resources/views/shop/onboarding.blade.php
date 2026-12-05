@@ -1,6 +1,6 @@
 @extends('layouts.app')
 
-@section('title', 'Register Your Cyber Cafe – PrintKaro')
+@section('title', 'Register Your Cyber Cafe – ' . ($brandName ?? 'EazyPrynt') . '')
 
 @section('content')
 <div class="container py-5">

@@ -21,10 +21,9 @@
                     <div class="mb-2">
                         <label class="form-label small fw-semibold">Paper Size</label>
                         <select name="paper_size" class="form-select form-select-sm">
-                            <option value="A4">A4</option>
-                            <option value="A3">A3</option>
-                            <option value="Legal">Legal</option>
-                            <option value="Letter">Letter</option>
+                            @foreach(\App\Models\PricingRule::PAPER_SIZES as $sizeKey => $sizeLabel)
+                                <option value="{{ $sizeKey }}">{{ $sizeLabel }}</option>
+                            @endforeach
                         </select>
                     </div>
                     <div class="mb-2">
@@ -83,20 +82,64 @@
                                 <th>Paper</th>
                                 <th>Mode</th>
                                 <th>Sides</th>
-                                <th>Rate / Side</th>
+                                <th>Rate / Side (₹)</th>
                                 <th>Status</th>
+                                <th class="text-end">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach($rules as $rule)
+                            @forelse($rules as $rule)
                                 <tr>
-                                    <td class="fw-semibold">{{ $rule->paper_size }}</td>
-                                    <td class="text-uppercase">{{ $rule->print_mode }}</td>
-                                    <td class="text-capitalize">{{ $rule->print_side }}</td>
-                                    <td>₹{{ number_format((float) $rule->price_per_side, 2) }}</td>
-                                    <td><span class="badge bg-success">Active</span></td>
+                                    <form method="POST" action="{{ route('shop.pricing.rule.update', $rule) }}" id="ruleEditForm{{ $rule->id }}">
+                                        @csrf
+                                        @method('PUT')
+                                    </form>
+                                    <td>
+                                        <select name="paper_size" form="ruleEditForm{{ $rule->id }}" class="form-select form-select-sm" style="min-width: 110px;">
+                                            @foreach(\App\Models\PricingRule::PAPER_SIZES as $sizeKey => $sizeLabel)
+                                                <option value="{{ $sizeKey }}" @selected($rule->paper_size === $sizeKey)>{{ $sizeLabel }}</option>
+                                            @endforeach
+                                        </select>
+                                    </td>
+                                    <td>
+                                        <select name="print_mode" form="ruleEditForm{{ $rule->id }}" class="form-select form-select-sm" style="min-width: 105px;">
+                                            <option value="bw" @selected($rule->print_mode === 'bw')>B&amp;W</option>
+                                            <option value="grayscale" @selected($rule->print_mode === 'grayscale')>Grayscale</option>
+                                            <option value="color" @selected($rule->print_mode === 'color')>Color</option>
+                                        </select>
+                                    </td>
+                                    <td>
+                                        <select name="print_side" form="ruleEditForm{{ $rule->id }}" class="form-select form-select-sm" style="min-width: 95px;">
+                                            <option value="single" @selected($rule->print_side === 'single')>Single</option>
+                                            <option value="double" @selected($rule->print_side === 'double')>Double</option>
+                                        </select>
+                                    </td>
+                                    <td>
+                                        <input type="number" step="0.01" min="0" max="1000" name="price_per_side" form="ruleEditForm{{ $rule->id }}" class="form-control form-control-sm" style="width: 85px;" value="{{ number_format((float) $rule->price_per_side, 2, '.', '') }}" required>
+                                    </td>
+                                    <td>
+                                        <input type="hidden" name="is_active" value="0" form="ruleEditForm{{ $rule->id }}">
+                                        <div class="form-check form-switch mb-0">
+                                            <input class="form-check-input" type="checkbox" name="is_active" value="1" form="ruleEditForm{{ $rule->id }}" @checked($rule->is_active)>
+                                            <span class="badge {{ $rule->is_active ? 'bg-success' : 'bg-secondary' }}">{{ $rule->is_active ? 'Active' : 'Off' }}</span>
+                                        </div>
+                                    </td>
+                                    <td class="text-end text-nowrap">
+                                        <button type="submit" form="ruleEditForm{{ $rule->id }}" class="btn btn-outline-primary btn-sm">
+                                            <i class="bi bi-check2"></i> Update
+                                        </button>
+                                        <form method="POST" action="{{ route('shop.pricing.rule.destroy', $rule) }}" class="d-inline" onsubmit="return confirm('Delete this pricing rule ({{ $rule->paper_size }} / {{ strtoupper($rule->print_mode) }} / {{ $rule->print_side }})?');">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" class="btn btn-outline-danger btn-sm" title="Delete Rule">
+                                                <i class="bi bi-trash"></i>
+                                            </button>
+                                        </form>
+                                    </td>
                                 </tr>
-                            @endforeach
+                            @empty
+                                <tr><td colspan="6" class="text-center text-muted py-3">No pricing rules configured yet.</td></tr>
+                            @endforelse
                         </tbody>
                     </table>
                 </div>

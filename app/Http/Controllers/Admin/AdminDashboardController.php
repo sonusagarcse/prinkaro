@@ -217,6 +217,35 @@ class AdminDashboardController extends Controller
 
     public function updateSettings(Request $request): RedirectResponse
     {
+        $request->validate([
+            'site_brand_name' => ['nullable', 'string', 'max:80'],
+            'brand_logo' => ['nullable', 'file', 'mimes:png,jpg,jpeg,webp,svg', 'max:2048'],
+            'brand_favicon' => ['nullable', 'file', 'mimes:png,ico,svg,jpg,jpeg', 'max:1024'],
+        ]);
+
+        if ($request->filled('site_brand_name')) {
+            SystemSetting::setValue('site_brand_name', trim((string) $request->input('site_brand_name')), 'frontend');
+        }
+
+        $uploadDir = public_path('uploads/branding');
+        if (!is_dir($uploadDir)) {
+            @mkdir($uploadDir, 0755, true);
+        }
+
+        if ($request->hasFile('brand_logo')) {
+            $file = $request->file('brand_logo');
+            $filename = 'logo_' . time() . '.' . $file->getClientOriginalExtension();
+            $file->move($uploadDir, $filename);
+            SystemSetting::setValue('brand_logo_path', 'uploads/branding/' . $filename, 'frontend');
+        }
+
+        if ($request->hasFile('brand_favicon')) {
+            $file = $request->file('brand_favicon');
+            $filename = 'favicon_' . time() . '.' . $file->getClientOriginalExtension();
+            $file->move($uploadDir, $filename);
+            SystemSetting::setValue('brand_favicon_path', 'uploads/branding/' . $filename, 'frontend');
+        }
+
         $data = $request->input('settings', []);
         foreach ($data as $key => $value) {
             SystemSetting::setValue((string) $key, $value);

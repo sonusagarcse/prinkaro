@@ -8,7 +8,7 @@
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
         <div>
             <h4 class="fw-bold mb-0">My License &rarr; Transfer License</h4>
-            <p class="text-muted small mb-0">Move your PrintKaro license to a replacement Windows computer without purchasing a new license.</p>
+            <p class="text-muted small mb-0">Move your {{ $brandName ?? "EazyPrynt" }} license to a replacement Windows computer without purchasing a new license.</p>
         </div>
         <a href="{{ route('shop.license.index') }}" class="btn btn-outline-secondary btn-sm">Back to License</a>
     </div>
@@ -62,7 +62,7 @@
                                 <code class="fs-5 user-select-all bg-white px-2 py-1 rounded border" id="shopTransferTok">{{ session('shop_transfer_token') }}</code>
                                 <button type="button" class="btn btn-sm btn-outline-success" onclick="navigator.clipboard.writeText(document.getElementById('shopTransferTok').textContent)">Copy Token</button>
                             </div>
-                            <div class="small mt-2">Open <strong>PrintKaro Agent</strong> on your new Windows PC &rarr; <strong>License &amp; Settings</strong> &rarr; paste this token in <strong>License Key</strong> &rarr; click <strong>Activate License</strong>.</div>
+                            <div class="small mt-2">Open <strong>{{ $brandName ?? "EazyPrynt" }} Agent</strong> on your new Windows PC &rarr; <strong>License &amp; Settings</strong> &rarr; paste this token in <strong>License Key</strong> &rarr; click <strong>Activate License</strong>.</div>
                         </div>
                     @endif
                     <div class="alert alert-warning small mb-0 d-flex flex-wrap justify-content-between align-items-center gap-2">

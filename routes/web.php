@@ -26,6 +26,7 @@ use App\Http\Controllers\Shop\ShopDashboardController;
 use App\Http\Controllers\Shop\ShopLicenseController;
 use App\Http\Controllers\Shop\ShopOnboardingController;
 use App\Http\Controllers\Shop\ShopPlanController;
+use App\Http\Controllers\Shop\ShopPrintSettingsController;
 use App\Http\Controllers\Shop\ShopProfileController;
 use App\Http\Controllers\Shop\StaffController;
 use Illuminate\Support\Facades\Route;
@@ -109,6 +110,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('/kyc/{account}', [AdminModuleController::class, 'kycShow'])->name('kyc.show');
         Route::get('/razorpay', [AdminModuleController::class, 'razorpayIndex'])->name('razorpay.index');
         Route::put('/razorpay', [AdminModuleController::class, 'razorpayUpdate'])->name('razorpay.update');
+        Route::post('/razorpay/test', [AdminModuleController::class, 'razorpayTest'])->name('razorpay.test');
         Route::get('/cms', [AdminModuleController::class, 'cmsIndex'])->name('cms.index');
         Route::put('/cms', [AdminModuleController::class, 'cmsUpdate'])->name('cms.update');
         Route::get('/inquiries', [AdminModuleController::class, 'inquiriesIndex'])->name('inquiries.index');
@@ -140,11 +142,12 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::get('/revenue/live', [ShopDashboardController::class, 'liveRevenue'])->name('revenue.live');
             Route::get('/profile', [ShopProfileController::class, 'edit'])->name('profile.edit');
             Route::put('/profile', [ShopProfileController::class, 'update'])->name('profile.update');
+            Route::get('/print-settings', [ShopPrintSettingsController::class, 'edit'])->name('print-settings.edit');
+            Route::put('/print-settings', [ShopPrintSettingsController::class, 'update'])->name('print-settings.update');
+            Route::post('/print-settings/test-duplex', [ShopPrintSettingsController::class, 'testDuplex'])->name('print-settings.test-duplex');
             Route::get('/payment-settings', [PaymentSettingsController::class, 'edit'])->name('payment-settings.edit');
             Route::put('/payment-settings', [PaymentSettingsController::class, 'update'])->name('payment-settings.update');
 
-            Route::get('/cash-orders/search', [CashOrderController::class, 'search'])->name('cash-orders.search');
-            Route::post('/cash-orders/search', [CashOrderController::class, 'search'])->middleware('throttle:30,1')->name('cash-orders.search.submit');
             Route::get('/cash-orders/pending', [CashOrderController::class, 'pending'])->name('cash-orders.pending');
             Route::get('/cash-orders/{order}', [CashOrderController::class, 'show'])->name('cash-orders.show');
             Route::get('/cash-orders/{order}/document/{document}', [CashOrderController::class, 'previewDocument'])->name('cash-orders.document');
@@ -175,6 +178,8 @@ Route::middleware(['auth', 'active'])->group(function () {
 
             Route::get('/pricing', [PricingController::class, 'index'])->name('pricing.index');
             Route::post('/pricing/rule', [PricingController::class, 'storeRule'])->name('pricing.rule');
+            Route::put('/pricing/rule/{rule}', [PricingController::class, 'updateRule'])->name('pricing.rule.update');
+            Route::delete('/pricing/rule/{rule}', [PricingController::class, 'destroyRule'])->name('pricing.rule.destroy');
             Route::post('/pricing/service', [PricingController::class, 'storeService'])->name('pricing.service');
             Route::post('/pricing/coupon', [PricingController::class, 'storeCoupon'])->name('pricing.coupon');
 
@@ -190,14 +195,14 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::get('/queue', [OrderAndQueueController::class, 'queue'])->name('queue.index');
             Route::post('/jobs/{job}/retry', [OrderAndQueueController::class, 'retryJob'])->name('jobs.retry');
             Route::post('/jobs/{job}/cancel', [OrderAndQueueController::class, 'cancelJob'])->name('jobs.cancel');
-            Route::get('/manual-print', [OrderAndQueueController::class, 'manualPrintForm'])->name('manual-print.create');
-            Route::post('/manual-print', [OrderAndQueueController::class, 'manualPrintStore'])->name('manual-print.store');
 
             Route::get('/printers', [PrinterManagementController::class, 'index'])->name('printers.index');
             Route::post('/printers', [PrinterManagementController::class, 'store'])->name('printers.store');
             Route::post('/printers/{printer}/capabilities', [PrinterManagementController::class, 'updateCapabilities'])->name('printers.capabilities');
             Route::post('/printers/{printer}/toggle', [PrinterManagementController::class, 'toggle'])->name('printers.toggle');
             Route::post('/printers/{printer}/default', [PrinterManagementController::class, 'setDefault'])->name('printers.default');
+            Route::post('/printers/{printer}/passport-default', [PrinterManagementController::class, 'setPassportPrinter'])->name('printers.passport-default');
+            Route::delete('/printers/{printer}', [PrinterManagementController::class, 'destroy'])->name('printers.destroy');
 
             Route::get('/routing', [PrinterRoutingController::class, 'index'])->name('routing.index');
             Route::put('/routing/settings', [PrinterRoutingController::class, 'updateSettings'])->name('routing.settings');
@@ -210,7 +215,6 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::post('/duplex/jobs/{duplexJob}/retry-pass2', [DuplexManagementController::class, 'retrySecondPass'])->name('duplex.jobs.retry-pass2');
             Route::post('/duplex/jobs/{duplexJob}/cancel', [DuplexManagementController::class, 'cancelDuplexJob'])->name('duplex.jobs.cancel');
 
-            Route::get('/customers', [ReportController::class, 'customers'])->name('customers.index');
             Route::get('/reports', [ReportController::class, 'reports'])->name('reports.index');
             Route::get('/reports/export', [ReportController::class, 'exportCsv'])->name('reports.export');
             Route::get('/reviews', [ShopReviewController::class, 'index'])->name('reviews.index');
@@ -226,5 +230,13 @@ Route::middleware(['auth', 'active'])->group(function () {
 Route::get('/shop/{slug}', [CustomerPortalController::class, 'show'])
     ->where('slug', '^(?!dashboard|onboarding|profile|staff|license|plans|qr|pricing|payments|merchant-onboarding|settlements|orders|queue|jobs|manual-print|printers|routing|duplex|customers|reports|reviews|switch$)[a-zA-Z0-9\-]+$')
     ->name('customer.portal');
+
+Route::post('/shop/{slug}/passport-preview', [CustomerPortalController::class, 'passportPreview'])
+    ->middleware('throttle:30,1')
+    ->name('customer.passport-preview');
+
+Route::post('/shop/{slug}/id-card-preview', [CustomerPortalController::class, 'idCardPreview'])
+    ->middleware('throttle:30,1')
+    ->name('customer.id-card-preview');
 
 Route::get('/orders/{orderNumber}', [OrderTrackingController::class, 'show'])->name('customer.orders.track');

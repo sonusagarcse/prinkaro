@@ -1,3 +1,4 @@
+import gc
 import re
 import time
 from pathlib import Path
@@ -71,6 +72,10 @@ class AgentWorker(QThread):
 
     def run(self) -> None:
         last_heartbeat = 0.0
+        last_printer_refresh = 0.0
+        last_duplex_poll = 0.0
+        cached_printers = []
+        last_printer_payload = None
         connected = False
 
         while self._running:
@@ -86,8 +91,15 @@ class AgentWorker(QThread):
                 time.sleep(10)
                 continue
 
-            printers = self.printer_mgr.list_printers()
-            self.printers_updated.emit([p.to_api_dict() for p in printers])
+            now = time.time()
+            if not cached_printers or self._force_connect or (now - last_printer_refresh >= max(30, self.config.heartbeat_interval_sec)):
+                cached_printers = self.printer_mgr.list_printers()
+                last_printer_refresh = now
+                printer_payload = [p.to_api_dict() for p in cached_printers]
+                if printer_payload != last_printer_payload:
+                    last_printer_payload = printer_payload
+                    self.printers_updated.emit(printer_payload)
+            printers = cached_printers
 
             if not connected or self._force_connect:
                 self._force_connect = False
@@ -101,7 +113,7 @@ class AgentWorker(QThread):
                     connected = True
                     synced_cnt = res.get("data", {}).get("printers_synced", len(printers))
                     self.status_changed.emit("Online")
-                    self.log_message.emit(f"Connected to PrintKaro server. Synced {synced_cnt} printer(s).")
+                    self.log_message.emit(f"Connected to EazyPrynt server. Synced {synced_cnt} printer(s).")
                     if not self._update_checked:
                         self._update_checked = True
                         try:
@@ -144,11 +156,13 @@ class AgentWorker(QThread):
                         break
                     self._process_job(job)
                 self.jobs_updated.emit(self.job_store.list_recent())
-                try:
-                    duplex_jobs = self.api.fetch_duplex_jobs()
-                    self.duplex_jobs_updated.emit(duplex_jobs)
-                except ApiError as exc:
-                    self.logger.warning(f"Duplex poll failed: {exc}")
+                if now - last_duplex_poll >= max(10, self.config.poll_interval_sec * 2):
+                    try:
+                        duplex_jobs = self.api.fetch_duplex_jobs()
+                        self.duplex_jobs_updated.emit(duplex_jobs)
+                        last_duplex_poll = now
+                    except ApiError as exc:
+                        self.logger.warning(f"Duplex poll failed: {exc}")
             except ApiError as exc:
                 self.status_changed.emit("Reconnecting...")
                 self.logger.warning(f"Job poll failed: {exc}")
@@ -221,6 +235,7 @@ class AgentWorker(QThread):
                     temp_file.unlink()
                 except OSError:
                     pass
+            gc.collect()
 
     def execute_manual_duplex_pass(self, job_data: dict, pass_number: int) -> str:
         duplex_id = int(job_data["id"])

@@ -166,14 +166,24 @@ class CustomerPortalApiController extends Controller
             'shop_slug' => ['required', 'string', 'exists:shops,slug'],
             'document_id' => ['required', 'integer', 'exists:documents,id'],
             'printer_id' => ['nullable', 'integer'],
-            'paper_size' => ['required', 'in:A4,A3,Legal,Letter,Custom'],
+            'print_category' => ['nullable', 'in:pdf,passport_photo'],
+            'paper_size' => ['required', \App\Models\PricingRule::paperSizeValidationRule()],
             'print_mode' => ['required', 'in:bw,grayscale,color'],
-            'print_side' => ['required', 'in:single,double'],
+            'print_side' => ['required', 'in:single,double,double_long,double_short'],
+            'duplex_edge' => ['nullable', 'in:long_edge,short_edge'],
             'page_range' => ['nullable', 'string', 'max:120'],
             'copies' => ['required', 'integer', 'min:1', 'max:200'],
+            'photo_count_per_sheet' => ['nullable', 'integer', 'min:1', 'max:36'],
             'service_id' => ['nullable', 'integer'],
             'coupon_code' => ['nullable', 'string', 'max:50'],
         ]);
+
+        $normalizedDuplex = \App\Models\OrderSetting::normalizeDuplexSelection(
+            $validated['print_side'],
+            $validated['duplex_edge'] ?? null
+        );
+        $validated['print_side'] = $normalizedDuplex['print_side'];
+        $validated['duplex_edge'] = $normalizedDuplex['duplex_edge'];
 
         $shop = Shop::with('settings')->where('slug', $validated['shop_slug'])->firstOrFail();
         if ($shop->status !== Shop::STATUS_ACTIVE || !$shop->qr_enabled) {

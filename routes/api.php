@@ -68,4 +68,5 @@ Route::prefix('v1')->group(function () {
     Route::get('/orders/{orderNumber}/status', [OrderAndPaymentController::class, 'showOrder']);
     Route::post('/payments/verify', [OrderAndPaymentController::class, 'verifyPayment']);
     Route::post('/payments/webhook', [OrderAndPaymentController::class, 'webhook']);
+    Route::post('/payments/cashfree/webhook', [OrderAndPaymentController::class, 'cashfreeWebhook']);
 });

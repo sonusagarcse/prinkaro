@@ -39,17 +39,20 @@ class PaymentSettingsController extends Controller
         $validated = $request->validate([
             'online_payment_enabled' => ['nullable', 'boolean'],
             'cash_payment_enabled' => ['nullable', 'boolean'],
+            'payment_voice_alert_enabled' => ['nullable', 'boolean'],
             'timezone' => ['required', 'string', 'timezone'],
         ]);
 
         $online = $request->boolean('online_payment_enabled');
         $cash = $request->boolean('cash_payment_enabled');
+        $voiceAlert = $request->boolean('payment_voice_alert_enabled');
 
         $shop->settings()->updateOrCreate(
             ['shop_id' => $shop->id],
             [
                 'online_payment_enabled' => $online,
                 'cash_payment_enabled' => $cash,
+                'payment_voice_alert_enabled' => $voiceAlert,
                 'timezone' => in_array($validated['timezone'], DateTimeZone::listIdentifiers(), true)
                     ? $validated['timezone']
                     : 'Asia/Kolkata',
@@ -59,6 +62,7 @@ class PaymentSettingsController extends Controller
         AuditLog::record('shop.payment_settings_updated', $request->user(), $shop, null, [
             'online_payment_enabled' => $online,
             'cash_payment_enabled' => $cash,
+            'payment_voice_alert_enabled' => $voiceAlert,
             'timezone' => $validated['timezone'],
         ], $request);
 

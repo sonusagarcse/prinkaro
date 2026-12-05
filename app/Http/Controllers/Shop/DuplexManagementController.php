@@ -12,6 +12,7 @@ use App\Services\DuplexJobService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
 class DuplexManagementController extends Controller
@@ -25,6 +26,7 @@ class DuplexManagementController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
+        Gate::authorize('manageStaff', $shop);
 
         $printers = Printer::with(['capabilities', 'duplexProfile'])
             ->where('shop_id', $shop->id)
@@ -78,6 +80,7 @@ class DuplexManagementController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
+        Gate::authorize('manageStaff', $shop);
         abort_unless((int) $printer->shop_id === (int) $shop->id, 403);
 
         $validated = $request->validate([
@@ -128,6 +131,7 @@ class DuplexManagementController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
+        Gate::authorize('manageStaff', $shop);
         abort_unless((int) $printer->shop_id === (int) $shop->id, 403);
 
         $profile = DuplexProfile::firstOrCreate(
@@ -155,6 +159,7 @@ class DuplexManagementController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
+        Gate::authorize('manageStaff', $shop);
         abort_unless((int) $printer->shop_id === (int) $shop->id, 403);
 
         $validated = $request->validate([
@@ -200,6 +205,7 @@ class DuplexManagementController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
+        Gate::authorize('manageStaff', $shop);
         abort_unless((int) $duplexJob->shop_id === (int) $shop->id, 403);
 
         try {
@@ -215,6 +221,7 @@ class DuplexManagementController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
+        Gate::authorize('manageStaff', $shop);
         abort_unless((int) $duplexJob->shop_id === (int) $shop->id, 403);
 
         $duplexJob->update([

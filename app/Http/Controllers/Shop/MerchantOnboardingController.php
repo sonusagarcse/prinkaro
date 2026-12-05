@@ -21,7 +21,7 @@ class MerchantOnboardingController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
-        Gate::authorize('update', $shop);
+        Gate::authorize('manageStaff', $shop);
 
         $account = MerchantAccount::with('logs')->where('shop_id', $shop->id)->first();
 
@@ -32,7 +32,7 @@ class MerchantOnboardingController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
-        Gate::authorize('update', $shop);
+        Gate::authorize('manageStaff', $shop);
 
         $validated = $request->validate([
             'business_name' => ['required', 'string', 'max:150'],

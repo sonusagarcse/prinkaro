@@ -6,6 +6,7 @@
 @php
     $onlineOn = (bool) ($shop->settings?->online_payment_enabled ?? true);
     $cashOn = (bool) ($shop->settings?->cash_payment_enabled ?? false);
+    $voiceOn = (bool) ($shop->settings?->payment_voice_alert_enabled ?? true);
     $tz = $shop->settings?->timezone ?? 'Asia/Kolkata';
 @endphp
 
@@ -60,6 +61,24 @@
                 </div>
                 <div class="form-check form-switch fs-4 mb-0">
                     <input class="form-check-input" type="checkbox" role="switch" id="cashSwitch" name="cash_payment_enabled" value="1" @checked($cashOn)>
+                </div>
+            </div>
+
+            <div class="border rounded-4 p-3 mb-4 d-flex justify-content-between align-items-start gap-3 bg-light">
+                <div>
+                    <div class="fw-bold d-flex align-items-center gap-2">
+                        <i class="bi bi-volume-up-fill text-primary"></i>
+                        <span>Online Payment Voice Alert (Speaker Soundbox)</span>
+                    </div>
+                    <div class="small text-muted mt-1">
+                        When a customer pays online, show a bottom-right popup and announce on speaker (e.g., <em>"5 Rupees received at {{ $shop->name }}"</em>).
+                    </div>
+                    <button type="button" class="btn btn-outline-primary btn-sm mt-2" onclick="window.printkaroSpeakPayment && window.printkaroSpeakPayment(5, @js($shop->name), true)">
+                        <i class="bi bi-play-circle me-1"></i> Test Voice Alert
+                    </button>
+                </div>
+                <div class="form-check form-switch fs-4 mb-0">
+                    <input class="form-check-input" type="checkbox" role="switch" id="voiceSwitch" name="payment_voice_alert_enabled" value="1" @checked($voiceOn)>
                 </div>
             </div>
 

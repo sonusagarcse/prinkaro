@@ -41,7 +41,7 @@ class PricingController extends Controller
         Gate::authorize('managePricing', $shop);
 
         $validated = $request->validate([
-            'paper_size' => ['required', 'in:A4,A3,Legal,Letter,Custom'],
+            'paper_size' => ['required', PricingRule::paperSizeValidationRule()],
             'print_mode' => ['required', 'in:bw,grayscale,color'],
             'print_side' => ['required', 'in:single,double'],
             'price_per_side' => ['required', 'numeric', 'min:0', 'max:1000'],
@@ -64,6 +64,50 @@ class PricingController extends Controller
         );
 
         return back()->with('success', 'Pricing rule saved.');
+    }
+
+    public function updateRule(Request $request, PricingRule $rule): RedirectResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('managePricing', $shop);
+
+        if ((int) $rule->shop_id !== (int) $shop->id) {
+            abort(403, 'Cross-tenant pricing rule action forbidden.');
+        }
+
+        $validated = $request->validate([
+            'paper_size' => ['required', PricingRule::paperSizeValidationRule()],
+            'print_mode' => ['required', 'in:bw,grayscale,color'],
+            'print_side' => ['required', 'in:single,double'],
+            'price_per_side' => ['required', 'numeric', 'min:0', 'max:1000'],
+            'is_active' => ['nullable', 'boolean'],
+        ]);
+
+        $rule->update([
+            'paper_size' => $validated['paper_size'],
+            'print_mode' => $validated['print_mode'],
+            'print_side' => $validated['print_side'],
+            'price_per_side' => $validated['price_per_side'],
+            'is_active' => $request->has('is_active') ? $request->boolean('is_active') : $rule->is_active,
+        ]);
+
+        return back()->with('success', 'Pricing rule updated.');
+    }
+
+    public function destroyRule(Request $request, PricingRule $rule): RedirectResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('managePricing', $shop);
+
+        if ((int) $rule->shop_id !== (int) $shop->id) {
+            abort(403, 'Cross-tenant pricing rule action forbidden.');
+        }
+
+        $rule->delete();
+
+        return back()->with('success', 'Pricing rule deleted.');
     }
 
     public function storeService(Request $request): RedirectResponse

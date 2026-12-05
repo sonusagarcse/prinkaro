@@ -34,54 +34,10 @@
                 </ul>
             </div>
         @endif
-        <a href="{{ route('shop.manual-print.create') }}" class="btn btn-pk-primary btn-sm shadow-sm">
-            <i class="bi bi-plus-lg me-1"></i> New Manual Print
-        </a>
     </div>
 </div>
 
-@if($license && $license->isValidForUse())
-    <div class="md-card p-3 mb-4 border-start border-4 border-primary">
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
-            <div>
-                <div class="small text-muted fw-semibold text-uppercase">
-                    Active {{ $license->type === 'trial' ? 'Demo / Trial' : ucfirst($license->type) }} Plan &bull; {{ $license->plan?->name }}
-                </div>
-                <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
-                    <span class="small text-muted">License Key:</span>
-                    @if(!empty($licenseKeyPlain))
-                        <code id="dashLicenseKey" class="fs-6 px-2 py-1 rounded bg-light border user-select-all" data-plain="{{ $licenseKeyPlain }}" data-masked="PKR-••••-••••-••••-••••">PKR-••••-••••-••••-••••</code>
-                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="toggleLicenseKey('dashLicenseKey', 'dashEyeIcon')" title="Show / Hide License Key">
-                            <i id="dashEyeIcon" class="bi bi-eye"></i>
-                        </button>
-                        <button type="button" class="btn btn-sm btn-outline-primary" onclick="navigator.clipboard.writeText(document.getElementById('dashLicenseKey').dataset.plain)">
-                            <i class="bi bi-clipboard me-1"></i>Copy
-                        </button>
-                    @else
-                        <span class="small text-muted fst-italic">Key hidden (issued prior to key-vault; code: <code>{{ $license->license_code }}</code>)</span>
-                    @endif
-                </div>
-            </div>
-            <div class="text-md-end small">
-                <div>Code: <strong>{{ $license->license_code }}</strong></div>
-                <div class="text-muted">Expires: {{ $license->expires_at?->format('d M Y') }}</div>
-                <a href="{{ route('shop.plans.index') }}" class="btn btn-sm btn-outline-primary mt-1">Manage / Upgrade Plan</a>
-            </div>
-        </div>
-    </div>
-    <script>
-        function toggleLicenseKey(codeId, iconId) {
-            const el = document.getElementById(codeId);
-            const icon = document.getElementById(iconId);
-            if (!el) return;
-            const isHidden = el.textContent === el.dataset.masked;
-            el.textContent = isHidden ? el.dataset.plain : el.dataset.masked;
-            if (icon) {
-                icon.className = isHidden ? 'bi bi-eye-slash' : 'bi bi-eye';
-            }
-        }
-    </script>
-@elseif($availableDemoPlan && $canManageLicense)
+@if((!$license || !$license->isValidForUse()) && $availableDemoPlan && $canManageLicense)
     <div class="md-card p-4 mb-4 border-start border-4 border-success bg-success-subtle bg-opacity-25">
         <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
             <div>
@@ -106,7 +62,7 @@
             </div>
         </div>
     </div>
-@else
+@elseif(!$license || !$license->isValidForUse())
     <div class="md-card p-4 mb-4 border-start border-4 border-warning">
         <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
             <div>
@@ -131,7 +87,6 @@
             <strong>{{ $pendingCashCount }} Pending Cash Order(s)</strong> awaiting cash collection &amp; approval before printing.
         </div>
         <div class="d-flex gap-2">
-            <a href="{{ route('shop.cash-orders.search') }}" class="btn btn-dark btn-sm">Search Print Code</a>
             <a href="{{ route('shop.cash-orders.pending') }}" class="btn btn-outline-dark btn-sm">Review Pending Orders</a>
         </div>
     </div>
@@ -196,7 +151,7 @@
             <div class="md-icon-circle bg-primary-subtle text-primary"><i class="bi bi-receipt"></i></div>
             <div>
                 <div class="text-muted small">Today's Orders</div>
-                <div class="fs-4 fw-bold">{{ $todayOrders }}</div>
+                <div class="fs-4 fw-bold" id="revTodayOrders">{{ $todayOrders }}</div>
             </div>
         </div>
     </div>
@@ -205,7 +160,7 @@
             <div class="md-icon-circle bg-info-subtle text-info"><i class="bi bi-hourglass-split"></i></div>
             <div>
                 <div class="text-muted small">Queued / Active</div>
-                <div class="fs-4 fw-bold">{{ $queuedJobs }}</div>
+                <div class="fs-4 fw-bold" id="revQueuedJobs">{{ $queuedJobs }}</div>
             </div>
         </div>
     </div>
@@ -214,7 +169,7 @@
             <div class="md-icon-circle bg-warning-subtle text-warning"><i class="bi bi-check2-circle"></i></div>
             <div>
                 <div class="text-muted small">Completed / Failed</div>
-                <div class="fs-4 fw-bold">{{ $completedJobs }} <span class="text-danger fs-6">/ {{ $failedJobs }}</span></div>
+                <div class="fs-4 fw-bold"><span id="revCompletedJobs">{{ $completedJobs }}</span> <span class="text-danger fs-6">/ <span id="revFailedJobs">{{ $failedJobs }}</span></span></div>
             </div>
         </div>
     </div>
@@ -303,33 +258,98 @@
 <div class="md-card p-4">
     <h6 class="fw-bold text-uppercase text-muted small mb-3">Quick Links</h6>
     <div class="d-flex flex-wrap gap-2">
-        <a href="{{ route('shop.cash-orders.search') }}" class="btn btn-outline-dark btn-sm"><i class="bi bi-search me-1"></i> Search Print Code</a>
         <a href="{{ route('shop.cash-orders.pending') }}" class="btn btn-outline-warning btn-sm"><i class="bi bi-cash-coin me-1"></i> Pending Cash Orders</a>
         <a href="{{ route('shop.qr.index') }}" class="btn btn-outline-success btn-sm"><i class="bi bi-qr-code me-1"></i> View &amp; Download Shop QR</a>
         <a href="{{ route('shop.queue.index') }}" class="btn btn-outline-primary btn-sm"><i class="bi bi-list-check me-1"></i> Live Print Queue</a>
-        <a href="{{ route('shop.pricing.index') }}" class="btn btn-outline-primary btn-sm"><i class="bi bi-currency-rupee me-1"></i> Update Print Rates</a>
+        @if(auth()->user()->can('manageStaff', $shop))
+            <a href="{{ route('shop.pricing.index') }}" class="btn btn-outline-primary btn-sm"><i class="bi bi-currency-rupee me-1"></i> Update Print Rates</a>
+        @endif
         <a href="{{ route('shop.reports.index') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-bar-chart-line me-1"></i> Revenue Reports</a>
     </div>
 </div>
 
 <script>
 (function () {
-    const liveUrl = @json(route('shop.revenue.live'));
+    const revMode = @json($revMode);
     const formatInr = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    setInterval(async () => {
-        try {
-            const res = await fetch(liveUrl, { headers: { 'Accept': 'application/json' } });
-            if (!res.ok) return;
-            const json = await res.json();
-            if (!json.success || !json.summary) return;
-            const s = json.summary;
-            document.getElementById('revTotal').textContent = formatInr(s.today_total_revenue);
-            document.getElementById('revKpiSales').textContent = formatInr(s.today_total_revenue);
-            document.getElementById('revOnline').textContent = formatInr(s.today_online_revenue);
-            document.getElementById('revCash').textContent = formatInr(s.today_cash_revenue);
-            document.getElementById('revCount').textContent = s.counted_orders;
-        } catch (e) {}
-    }, 10000);
+
+    window.addEventListener('printkaro:revenue-updated', (ev) => {
+        const json = ev.detail;
+        if (!json || !json.summary) return;
+        const s = json.summary;
+
+        const setTxt = (id, val) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = val;
+        };
+
+        setTxt('revTotal', formatInr(s.today_total_revenue));
+        setTxt('revKpiSales', formatInr(s.today_total_revenue));
+        setTxt('revOnline', formatInr(s.today_online_revenue));
+        setTxt('revCash', formatInr(s.today_cash_revenue));
+        setTxt('revCount', s.counted_orders);
+
+        if (json.counts) {
+            setTxt('revTodayOrders', json.counts.today_orders);
+            setTxt('revQueuedJobs', json.counts.queued_jobs);
+            setTxt('revCompletedJobs', json.counts.completed_jobs);
+            setTxt('revFailedJobs', json.counts.failed_jobs);
+        }
+
+        const tbody = document.getElementById('revTableBody');
+        if (tbody && Array.isArray(json.recent)) {
+            const filtered = json.recent.filter((row) => revMode === 'all' || row.payment_mode === revMode);
+            tbody.innerHTML = '';
+            if (filtered.length === 0) {
+                const tr = document.createElement('tr');
+                const td = document.createElement('td');
+                td.colSpan = 8;
+                td.className = 'text-center text-muted py-3';
+                td.textContent = 'No recognized revenue transactions today yet.';
+                tr.appendChild(td);
+                tbody.appendChild(tr);
+                return;
+            }
+
+            filtered.forEach((row) => {
+                const tr = document.createElement('tr');
+
+                const tdOrder = document.createElement('td');
+                tdOrder.className = 'fw-semibold';
+                tdOrder.textContent = row.order_number || '';
+
+                const tdCode = document.createElement('td');
+                tdCode.textContent = row.print_code || '—';
+
+                const tdCust = document.createElement('td');
+                tdCust.textContent = row.customer_name || 'Walk-in / Guest';
+
+                const tdMode = document.createElement('td');
+                const badge = document.createElement('span');
+                badge.className = 'badge text-uppercase ' + (row.payment_mode === 'cash' ? 'bg-success-subtle text-success' : 'bg-primary-subtle text-primary');
+                badge.textContent = row.payment_mode || '';
+                tdMode.appendChild(badge);
+
+                const tdAmt = document.createElement('td');
+                tdAmt.className = 'fw-bold ' + (Number(row.amount || 0) < 0 ? 'text-danger' : 'text-dark');
+                tdAmt.textContent = formatInr(row.amount);
+
+                const tdEvt = document.createElement('td');
+                const code = document.createElement('code');
+                code.textContent = row.revenue_event || '';
+                tdEvt.appendChild(code);
+
+                const tdTime = document.createElement('td');
+                tdTime.textContent = row.recognized_at || '';
+
+                const tdStatus = document.createElement('td');
+                tdStatus.textContent = row.order_status || '';
+
+                tr.append(tdOrder, tdCode, tdCust, tdMode, tdAmt, tdEvt, tdTime, tdStatus);
+                tbody.appendChild(tr);
+            });
+        }
+    });
 })();
 </script>
 @endsection

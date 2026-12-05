@@ -41,4 +41,10 @@ return [
         'webhook_secret' => env('RAZORPAY_WEBHOOK_SECRET'),
     ],
 
+    'cashfree' => [
+        'app_id' => env('CASHFREE_APP_ID'),
+        'secret_key' => env('CASHFREE_SECRET_KEY'),
+        'webhook_secret' => env('CASHFREE_WEBHOOK_SECRET'),
+    ],
+
 ];

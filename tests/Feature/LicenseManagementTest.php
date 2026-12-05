@@ -170,7 +170,7 @@ class LicenseManagementTest extends TestCase
         $this->assertStringStartsWith('PKR-', $plainKey);
 
         $this->actingAs($owner)
-            ->get(route('shop.dashboard'))
+            ->get(route('shop.license.index'))
             ->assertOk()
             ->assertSee('PKR-••••-••••-••••-••••')
             ->assertSee($plainKey);

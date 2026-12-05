@@ -49,9 +49,13 @@ class DocumentService
             $storedPath = Storage::disk('local')->putFile("private/shops/{$shop->id}/documents", $file);
             $actualBytes = (int) (Storage::disk('local')->size($storedPath) ?: $file->getSize());
 
-            $pageCount = $mime === 'application/pdf'
+            $isPdf = $mime === 'application/pdf';
+            $pageCount = $isPdf
                 ? $this->countPdfPages($file->getRealPath())
                 : 1;
+            $orientationInfo = $isPdf
+                ? $this->detectPdfOrientations($file->getRealPath(), $pageCount)
+                : ['summary' => 'portrait', 'orientations' => ['portrait']];
 
             $retentionHours = $shop->settings?->retention_hours ?? 24;
 
@@ -61,9 +65,12 @@ class DocumentService
                 'original_name' => basename($file->getClientOriginalName()),
                 'stored_path' => $storedPath,
                 'mime_type' => $mime,
+                'source_file_type' => $isPdf ? 'pdf' : 'image',
                 'file_size_bytes' => $actualBytes,
                 'file_hash' => $hash,
                 'page_count' => $pageCount,
+                'orientation_summary' => $orientationInfo['summary'],
+                'page_orientations' => $orientationInfo['orientations'],
                 'status' => 'processed',
                 'expires_at' => now()->addHours($retentionHours),
             ]);
@@ -154,5 +161,39 @@ class DocumentService
         }
 
         return count($pages);
+    }
+
+    /**
+     * Inspect PDF /MediaBox and /Rotate entries to classify pages as portrait, landscape, or mixed.
+     *
+     * @return array{summary: string, orientations: list<string>}
+     */
+    public function detectPdfOrientations(string $path, int $fallbackPageCount = 1): array
+    {
+        $content = @file_get_contents($path);
+        if ($content === false) {
+            return ['summary' => 'portrait', 'orientations' => array_fill(0, max(1, $fallbackPageCount), 'portrait')];
+        }
+
+        $orientations = [];
+        if (preg_match_all('/\/MediaBox\s*\[\s*([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s*\]/', $content, $boxes, PREG_SET_ORDER)) {
+            foreach ($boxes as $m) {
+                $w = abs((float) $m[3] - (float) $m[1]);
+                $h = abs((float) $m[4] - (float) $m[2]);
+                $orientations[] = $w > $h ? 'landscape' : 'portrait';
+            }
+        }
+
+        if (empty($orientations)) {
+            $orientations = array_fill(0, max(1, $fallbackPageCount), 'portrait');
+        }
+
+        $unique = array_values(array_unique($orientations));
+        $summary = count($unique) > 1 ? 'mixed' : $unique[0];
+
+        return [
+            'summary' => $summary,
+            'orientations' => $orientations,
+        ];
     }
 }

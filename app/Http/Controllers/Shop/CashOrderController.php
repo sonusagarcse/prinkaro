@@ -21,21 +21,6 @@ class CashOrderController extends Controller
     {
     }
 
-    public function search(Request $request): View
-    {
-        /** @var Shop $shop */
-        $shop = $request->attributes->get('current_shop');
-        Gate::authorize('view', $shop);
-
-        $code = trim((string) $request->input('code', $request->query('code', '')));
-        $searchResult = null;
-        if ($code !== '') {
-            $searchResult = $this->cashOrderService->searchByPrintCode($shop, $code, $request->user(), $request);
-        }
-
-        return view('shop.cash-orders.search', compact('shop', 'code', 'searchResult'));
-    }
-
     public function pending(Request $request): View
     {
         /** @var Shop $shop */

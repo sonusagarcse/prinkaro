@@ -35,6 +35,24 @@
                                     {{ $printer->name }}
                                     @if($printer->is_default)<span class="badge bg-primary ms-1">Default</span>@endif
                                     <div class="text-muted fw-normal" style="font-size: 0.75rem;">{{ $printer->driver_name ?? 'Windows Driver' }}</div>
+                                    <div class="d-flex flex-wrap gap-1 mt-1">
+                                        <span class="badge {{ $printer->capabilities?->supports_duplex ? 'bg-success-subtle text-success' : 'bg-light text-muted border' }}" style="font-size: 0.68rem;">
+                                            {{ $printer->capabilities?->supports_duplex ? 'Auto Duplex' : 'Simplex / Manual' }}
+                                        </span>
+                                        <span class="badge {{ $printer->capabilities?->supports_color ? 'bg-info-subtle text-info-emphasis' : 'bg-light text-muted border' }}" style="font-size: 0.68rem;">
+                                            {{ $printer->capabilities?->supports_color ? 'Color' : 'Mono' }}
+                                        </span>
+                                        @if(!empty($printer->capabilities?->supported_paper_sizes))
+                                            <span class="badge bg-light text-dark border" style="font-size: 0.68rem;">
+                                                {{ implode(', ', array_slice($printer->capabilities->supported_paper_sizes, 0, 5)) }}{{ count($printer->capabilities->supported_paper_sizes) > 5 ? '…' : '' }}
+                                            </span>
+                                        @endif
+                                        @if(!empty($printer->capabilities?->supported_resolutions))
+                                            <span class="badge bg-light text-dark border" style="font-size: 0.68rem;">
+                                                {{ implode(', ', array_slice($printer->capabilities->supported_resolutions, 0, 2)) }}
+                                            </span>
+                                        @endif
+                                    </div>
                                 </td>
                                 <td>
                                     <span class="badge {{ $printer->status === 'online' ? 'bg-success' : ($printer->status === 'offline' ? 'bg-danger' : 'bg-secondary') }}">
@@ -67,16 +85,34 @@
                                             <button type="submit" class="btn btn-outline-primary btn-sm">Set Default</button>
                                         </form>
                                     @endif
+                                    @php
+                                        $passportPrinterId = (int) ($shop->settings?->effectivePassportConfig()['passport_printer_id'] ?? 0);
+                                    @endphp
+                                    @if($passportPrinterId === (int) $printer->id)
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle me-1">Passport Printer</span>
+                                    @elseif($printer->is_enabled)
+                                        <form method="POST" action="{{ route('shop.printers.passport-default', $printer) }}" class="d-inline">
+                                            @csrf
+                                            <button type="submit" class="btn btn-outline-success btn-sm">Set Passport Printer</button>
+                                        </form>
+                                    @endif
                                     <form method="POST" action="{{ route('shop.printers.toggle', $printer) }}" class="d-inline">
                                         @csrf
                                         <button type="submit" class="btn btn-outline-secondary btn-sm">
                                             {{ $printer->is_enabled ? 'Hide Printer' : 'Show / Enable' }}
                                         </button>
                                     </form>
+                                    <form method="POST" action="{{ route('shop.printers.destroy', $printer) }}" class="d-inline" onsubmit="return confirm('Delete printer {{ addslashes($printer->name) }}?');">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="btn btn-outline-danger btn-sm" title="Delete Printer">
+                                            <i class="bi bi-trash"></i> Delete
+                                        </button>
+                                    </form>
                                 </td>
                             </tr>
                         @empty
-                            <tr><td colspan="5" class="text-center text-muted py-4">No printers synced yet. Activate PrintKaro Agent on your Windows PC to auto-detect printers.</td></tr>
+                            <tr><td colspan="5" class="text-center text-muted py-4">No printers synced yet. Activate {{ $brandName ?? "EazyPrynt" }} Agent on your Windows PC to auto-detect printers.</td></tr>
                         @endforelse
                     </tbody>
                 </table>

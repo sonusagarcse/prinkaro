@@ -16,7 +16,7 @@ class SiteSettingsService
     public static function frontendDefaults(): array
     {
         return [
-            'site_brand_name' => 'PrintKaro',
+            'site_brand_name' => 'EazyPrynt',
             'site_tagline' => 'QR Se Print Software for Indian Cyber Cafes & CSCs',
             'announcement_banner' => '',
             'hero_badge' => 'QR Se Print Software for Indian Cyber Cafes & CSCs',
@@ -33,10 +33,10 @@ class SiteSettingsService
             'demo_file_name' => 'admit_card.pdf',
             'demo_amount' => '4',
             'about_headline' => 'Built for Indian Cyber Cafes, CSCs & Xerox Counters',
-            'about_subheadline' => 'PrintKaro eliminates counter crowding, WhatsApp number-saving chaos, and USB pendrive virus risks by turning any existing Windows printer into an automated QR-to-Print kiosk.',
+            'about_subheadline' => 'EazyPrynt eliminates counter crowding, WhatsApp number-saving chaos, and USB pendrive virus risks by turning any existing Windows printer into an automated QR-to-Print kiosk.',
             'about_hardware_note' => 'Compatible with HP LaserJet 1020, Canon LBP2900B, Epson EcoTank L3250, Brother DCP, and any printer installed on Windows 10 or Windows 11.',
             'contact_phone' => '+91 98765 43210',
-            'contact_email' => 'support@printkaro.in',
+            'contact_email' => 'support@eazyprynt.in',
             'contact_hours' => '9:00 AM – 9:00 PM IST (Mon–Sat)',
             'contact_address' => 'Gaya, Bihar, India',
             'contact_support_note' => 'Remote 1-on-1 Windows Print Agent setup assistance available for all active shops.',
@@ -69,17 +69,56 @@ class SiteSettingsService
         return $defaults;
     }
 
+    public static function brandName(): string
+    {
+        return self::getFrontendSettings()['site_brand_name'] ?: 'EazyPrynt';
+    }
+
+    public static function brandLogoUrl(): ?string
+    {
+        try {
+            if (!Schema::hasTable('system_settings')) {
+                return null;
+            }
+            $path = SystemSetting::getValue('brand_logo_path');
+            if ($path && file_exists(public_path($path))) {
+                return asset($path);
+            }
+        } catch (Throwable) {
+        }
+        return null;
+    }
+
+    public static function brandFaviconUrl(): ?string
+    {
+        try {
+            if (!Schema::hasTable('system_settings')) {
+                return null;
+            }
+            $path = SystemSetting::getValue('brand_favicon_path');
+            if ($path && file_exists(public_path($path))) {
+                return asset($path);
+            }
+        } catch (Throwable) {
+        }
+        return null;
+    }
+
     /**
      * @return array<string, string>
      */
     public static function getRazorpaySettings(): array
     {
         $defaults = [
+            'payment_gateway' => 'razorpay',
             'razorpay_enabled' => '1',
             'razorpay_mode' => 'test',
             'razorpay_key_id' => (string) config('services.razorpay.key_id', ''),
             'razorpay_key_secret' => (string) config('services.razorpay.key_secret', ''),
             'razorpay_webhook_secret' => (string) config('services.razorpay.webhook_secret', ''),
+            'cashfree_app_id' => (string) config('services.cashfree.app_id', ''),
+            'cashfree_secret_key' => (string) config('services.cashfree.secret_key', ''),
+            'cashfree_webhook_secret' => (string) config('services.cashfree.webhook_secret', ''),
             'razorpay_route_enabled' => '1',
             'default_commission_type' => 'zero',
             'default_commission_value' => '0',
@@ -91,9 +130,13 @@ class SiteSettingsService
             }
 
             foreach (array_keys($defaults) as $key) {
-                $val = SystemSetting::getValue($key);
-                if ($val !== null && $val !== '') {
-                    $defaults[$key] = (string) $val;
+                try {
+                    $val = SystemSetting::getValue($key);
+                    if ($val !== null && $val !== '') {
+                        $defaults[$key] = (string) $val;
+                    }
+                } catch (Throwable) {
+                    // Keep default for unreadable setting.
                 }
             }
         } catch (Throwable) {
@@ -101,6 +144,30 @@ class SiteSettingsService
         }
 
         return $defaults;
+    }
+
+    public static function getActiveGateway(): string
+    {
+        $rzp = self::getRazorpaySettings();
+        $gw = strtolower((string) ($rzp['payment_gateway'] ?? 'razorpay'));
+
+        return in_array($gw, ['razorpay', 'cashfree'], true) ? $gw : 'razorpay';
+    }
+
+    public static function getCashfreeBaseUrl(): string
+    {
+        $rzp = self::getRazorpaySettings();
+
+        return ($rzp['razorpay_mode'] ?? 'test') === 'live'
+            ? 'https://api.cashfree.com/pg'
+            : 'https://sandbox.cashfree.com/pg';
+    }
+
+    public static function getCashfreeCheckoutMode(): string
+    {
+        $rzp = self::getRazorpaySettings();
+
+        return ($rzp['razorpay_mode'] ?? 'test') === 'live' ? 'production' : 'sandbox';
     }
 
     public static function isGatewayEnabled(): bool
@@ -115,22 +182,28 @@ class SiteSettingsService
             if (!Schema::hasTable('system_settings')) {
                 return;
             }
-
-            $keyId = SystemSetting::getValue('razorpay_key_id');
-            $keySecret = SystemSetting::getValue('razorpay_key_secret');
-            $webhookSecret = SystemSetting::getValue('razorpay_webhook_secret');
-
-            if ($keyId !== null && $keyId !== '') {
-                config(['services.razorpay.key_id' => $keyId]);
-            }
-            if ($keySecret !== null && $keySecret !== '') {
-                config(['services.razorpay.key_secret' => $keySecret]);
-            }
-            if ($webhookSecret !== null && $webhookSecret !== '') {
-                config(['services.razorpay.webhook_secret' => $webhookSecret]);
-            }
         } catch (Throwable) {
-            // Safe no-op during early boot/migrations.
+            return;
+        }
+
+        $map = [
+            'razorpay_key_id' => 'services.razorpay.key_id',
+            'razorpay_key_secret' => 'services.razorpay.key_secret',
+            'razorpay_webhook_secret' => 'services.razorpay.webhook_secret',
+            'cashfree_app_id' => 'services.cashfree.app_id',
+            'cashfree_secret_key' => 'services.cashfree.secret_key',
+            'cashfree_webhook_secret' => 'services.cashfree.webhook_secret',
+        ];
+
+        foreach ($map as $settingKey => $configKey) {
+            try {
+                $val = trim((string) (SystemSetting::getValue($settingKey) ?? ''));
+                if ($val !== '') {
+                    config([$configKey => $val]);
+                }
+            } catch (Throwable) {
+                // Skip individual unreadable/corrupted encrypted setting without blocking others.
+            }
         }
     }
 }

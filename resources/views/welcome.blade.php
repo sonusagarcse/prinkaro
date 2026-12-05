@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PrintKaro – QR Se Print Software for Cyber Cafe, CSC &amp; Xerox Shops</title>
+    <title>{{ $brandName ?? "EazyPrynt" }} – QR Se Print Software for Cyber Cafe, CSC &amp; Xerox Shops</title>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
@@ -264,7 +264,7 @@
 
             <div class="col-lg-6">
                 <div class="hero-studio-card">
-                    <img src="{{ asset('images/hero-printkaro.jpg') }}" alt="PrintKaro QR Automated Print Counter" class="hero-studio-img">
+                    <img src="{{ asset('images/hero-printkaro.jpg') }}" alt="{{ $brandName ?? "EazyPrynt" }} QR Automated Print Counter" class="hero-studio-img">
                     <div class="hero-float-pill">
                         <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap">
                             <div>
@@ -288,7 +288,7 @@
 <section id="how-it-works" class="py-5 border-top border-bottom bg-white">
     <div class="container py-2">
         <div class="mb-4">
-            <h2 class="fw-extrabold mb-1" style="font-weight: 800;">How PrintKaro Automates Your Counter</h2>
+            <h2 class="fw-extrabold mb-1" style="font-weight: 800;">How {{ $brandName ?? "EazyPrynt" }} Automates Your Counter</h2>
             <p class="text-muted mb-0">4 steps from customer's phone to physical paper — without touching your PC.</p>
         </div>
         <div class="row g-3">
@@ -385,14 +385,14 @@
 
 <section id="compare" class="py-5 bg-white border-top border-bottom">
     <div class="container">
-        <h2 class="fw-bold mb-4">Traditional Counter vs PrintKaro Automated Kiosk</h2>
+        <h2 class="fw-bold mb-4">Traditional Counter vs {{ $brandName ?? "EazyPrynt" }} Automated Kiosk</h2>
         <div class="table-responsive stone-card">
             <table class="table mb-0 align-middle">
                 <thead style="background: var(--mint-50);">
                     <tr>
                         <th class="p-3">Daily Counter Problem</th>
                         <th class="p-3 text-muted">Traditional (WhatsApp / Pendrive)</th>
-                        <th class="p-3" style="color: var(--emerald-700);">PrintKaro Automated</th>
+                        <th class="p-3" style="color: var(--emerald-700);">{{ $brandName ?? "EazyPrynt" }} Automated</th>
                     </tr>
                 </thead>
                 <tbody class="small">
@@ -501,7 +501,7 @@
             <div>
                 <span class="pj3d-eyebrow mb-2">Verified Shop Owners</span>
                 <h2 class="fw-bold mb-1">Trusted by Cyber Cafes &amp; Print Shops</h2>
-                <p class="text-muted mb-0 small">Real feedback submitted directly from PrintKaro shop dashboards.</p>
+                <p class="text-muted mb-0 small">Real feedback submitted directly from {{ $brandName ?? "EazyPrynt" }} shop dashboards.</p>
             </div>
             @if(($reviews ?? collect())->isNotEmpty())
                 <div class="small fw-semibold text-dark">
@@ -577,7 +577,7 @@
                 </h2>
                 <div id="f2" class="accordion-collapse collapse" data-bs-parent="#faqAcc">
                     <div class="accordion-body small text-muted">
-                        Yes. PrintKaro Agent uses the native Windows Print Spooler (`pywin32`), so any printer installed on your Windows 10/11 PC works automatically.
+                        Yes. {{ $brandName ?? "EazyPrynt" }} Agent uses the native Windows Print Spooler (`pywin32`), so any printer installed on your Windows 10/11 PC works automatically.
                     </div>
                 </div>
             </div>

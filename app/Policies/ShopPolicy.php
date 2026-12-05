@@ -38,7 +38,6 @@ class ShopPolicy
             return true;
         }
 
-        $role = $shop->getMemberRoleSlug($user);
-        return in_array($role, [Role::SHOP_OWNER, Role::SHOP_MANAGER], true);
+        return (int) $shop->owner_id === (int) $user->id;
     }
 }

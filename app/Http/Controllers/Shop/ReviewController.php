@@ -17,7 +17,7 @@ class ReviewController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
-        Gate::authorize('view', $shop);
+        Gate::authorize('manageStaff', $shop);
 
         $review = ShopReview::where('shop_id', $shop->id)->first();
 
@@ -28,7 +28,7 @@ class ReviewController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
-        Gate::authorize('view', $shop);
+        Gate::authorize('manageStaff', $shop);
 
         $validated = $request->validate([
             'reviewer_name' => ['required', 'string', 'max:120'],

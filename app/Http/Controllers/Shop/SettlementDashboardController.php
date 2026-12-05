@@ -20,7 +20,7 @@ class SettlementDashboardController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
-        Gate::authorize('view', $shop);
+        Gate::authorize('manageStaff', $shop);
 
         $grossPaise = (int) Payment::where('shop_id', $shop->id)->where('status', Payment::STATUS_SUCCESS)->sum('amount_paise');
         $todayPaise = (int) Payment::where('shop_id', $shop->id)->where('status', Payment::STATUS_SUCCESS)->whereDate('paid_at', today())->sum('amount_paise');
@@ -53,7 +53,7 @@ class SettlementDashboardController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
-        Gate::authorize('view', $shop);
+        Gate::authorize('manageStaff', $shop);
 
         $transfers = PaymentTransfer::where('shop_id', $shop->id)->latest()->get();
 

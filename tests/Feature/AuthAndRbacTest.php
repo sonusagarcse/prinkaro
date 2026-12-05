@@ -22,11 +22,11 @@ class AuthAndRbacTest extends TestCase
 
     public function test_public_and_auth_pages_render_successfully(): void
     {
-        $this->get('/')->assertStatus(200)->assertSee('PrintKaro');
-        $this->get('/about')->assertStatus(200)->assertSee('About PrintKaro');
-        $this->get('/contact')->assertStatus(200)->assertSee('Contact PrintKaro Support');
+        $this->get('/')->assertStatus(200)->assertSee('EazyPrynt');
+        $this->get('/about')->assertStatus(200)->assertSee('About EazyPrynt');
+        $this->get('/contact')->assertStatus(200)->assertSee('Contact EazyPrynt Support');
         $this->get('/login')->assertStatus(200)->assertSee('Sign in to your account');
-        $this->get('/register')->assertStatus(200)->assertSee('Create PrintKaro Account');
+        $this->get('/register')->assertStatus(200)->assertSee('Create EazyPrynt Account');
     }
 
     public function test_user_can_register_as_shop_owner_and_is_redirected_to_shop_dashboard(): void

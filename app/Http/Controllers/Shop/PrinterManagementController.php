@@ -3,12 +3,14 @@
 namespace App\Http\Controllers\Shop;
 
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
 use App\Models\License;
 use App\Models\Printer;
 use App\Models\PrinterCapability;
 use App\Models\Shop;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
@@ -18,7 +20,7 @@ class PrinterManagementController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
-        Gate::authorize('view', $shop);
+        Gate::authorize('manageStaff', $shop);
 
         $printers = $shop->printers()->with('capabilities')->orderByDesc('is_enabled')->orderBy('name')->get();
         $agents = $shop->printAgents()->latest('last_heartbeat_at')->get();
@@ -31,7 +33,7 @@ class PrinterManagementController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
-        Gate::authorize('update', $shop);
+        Gate::authorize('manageStaff', $shop);
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:180'],
@@ -80,7 +82,7 @@ class PrinterManagementController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
-        Gate::authorize('update', $shop);
+        Gate::authorize('manageStaff', $shop);
 
         if ((int) $printer->shop_id !== (int) $shop->id) {
             abort(403, 'Cross-tenant printer action forbidden.');
@@ -108,7 +110,7 @@ class PrinterManagementController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
-        Gate::authorize('update', $shop);
+        Gate::authorize('manageStaff', $shop);
 
         if ((int) $printer->shop_id !== (int) $shop->id) {
             abort(403, 'Cross-tenant printer action forbidden.');
@@ -128,7 +130,7 @@ class PrinterManagementController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
-        Gate::authorize('update', $shop);
+        Gate::authorize('manageStaff', $shop);
 
         if ((int) $printer->shop_id !== (int) $shop->id) {
             abort(403, 'Cross-tenant printer action forbidden.');
@@ -138,5 +140,59 @@ class PrinterManagementController extends Controller
         $printer->update(['is_default' => true]);
 
         return back()->with('success', "Default printer set to '{$printer->name}'.");
+    }
+
+    public function setPassportPrinter(Request $request, Printer $printer): RedirectResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('manageStaff', $shop);
+
+        if ((int) $printer->shop_id !== (int) $shop->id) {
+            abort(403, 'Cross-tenant printer action forbidden.');
+        }
+
+        $settings = $shop->settings()->firstOrCreate(['shop_id' => $shop->id]);
+        $cfg = $settings->effectivePassportConfig();
+        $cfg['passport_printer_id'] = (int) $printer->id;
+        $settings->update(['passport_config' => $cfg]);
+
+        return back()->with('success', "Passport Photo printer set to '{$printer->name}'.");
+    }
+
+    public function destroy(Request $request, Printer $printer): RedirectResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('manageStaff', $shop);
+
+        if ((int) $printer->shop_id !== (int) $shop->id) {
+            abort(403, 'Cross-tenant printer action forbidden.');
+        }
+
+        $printerName = $printer->name;
+        $wasDefault = (bool) $printer->is_default;
+
+        DB::transaction(function () use ($shop, $printer, $printerName, $wasDefault, $request): void {
+            AuditLog::record('shop.printer.deleted', $request->user(), $printer, [
+                'shop_id' => $shop->id,
+                'name' => $printerName,
+            ], null, $request);
+
+            $printer->delete();
+
+            if ($wasDefault) {
+                $replacement = $shop->printers()
+                    ->where('is_enabled', true)
+                    ->orderBy('id')
+                    ->first() ?? $shop->printers()->orderBy('id')->first();
+
+                if ($replacement) {
+                    $replacement->update(['is_default' => true]);
+                }
+            }
+        });
+
+        return back()->with('success', "Printer '{$printerName}' deleted.");
     }
 }

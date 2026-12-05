@@ -8,9 +8,6 @@
         <h4 class="fw-bold mb-1">Pending Cash Orders</h4>
         <p class="text-muted small mb-0">Review cash print requests, collect payment at the counter, and approve printing.</p>
     </div>
-    <a href="{{ route('shop.cash-orders.search') }}" class="btn btn-pk-primary btn-sm">
-        <i class="bi bi-search me-1"></i> Search Print Code
-    </a>
 </div>
 
 <div class="row g-3 mb-4">

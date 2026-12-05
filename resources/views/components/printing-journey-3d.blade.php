@@ -88,7 +88,7 @@
                                     <div class="pj3d-phone-island"></div>
                                     <div class="pj3d-phone-screen">
                                         <div class="pj3d-app-bar">
-                                            <span><i class="bi bi-qr-code-scan me-1"></i>PrintKaro</span>
+                                            <span><i class="bi bi-qr-code-scan me-1"></i>{{ $brandName ?? "EazyPrynt" }}</span>
                                             <span class="badge bg-success-subtle text-success" style="font-size: 0.58rem;">LIVE</span>
                                         </div>
 

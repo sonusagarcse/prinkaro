@@ -4,7 +4,10 @@ namespace App\Http\Controllers\Customer;
 
 use App\Http\Controllers\Controller;
 use App\Models\Shop;
+use App\Services\PassportPhotoService;
 use App\Services\PricingService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 class CustomerPortalController extends Controller
@@ -50,5 +53,41 @@ class CustomerPortalController extends Controller
         $gatewayEnabled = \App\Services\SiteSettingsService::isGatewayEnabled();
 
         return view('customer.portal', compact('shop', 'rules', 'printers', 'services', 'duplexAvailability', 'duplexLabel', 'duplexEta', 'gatewayEnabled'));
+    }
+
+    public function passportPreview(Request $request, string $slug, PassportPhotoService $passportService): JsonResponse
+    {
+        $shop = Shop::with('settings')->where('slug', $slug)->firstOrFail();
+        $validated = $request->validate([
+            'image' => ['required', 'file', 'mimes:jpg,jpeg,png', 'max:10240'],
+            'paper_size' => ['required', 'string', 'in:A4,A3'],
+            'photo_count' => ['required', 'integer', 'min:1', 'max:36'],
+        ]);
+
+        $bytes = file_get_contents($validated['image']->getRealPath());
+        $dataUri = $passportService->generatePassportPreviewDataUri(
+            $shop,
+            (string) $bytes,
+            $validated['paper_size'],
+            (int) $validated['photo_count']
+        );
+
+        return response()->json(['preview_url' => $dataUri]);
+    }
+
+    public function idCardPreview(Request $request, string $slug, PassportPhotoService $passportService): JsonResponse
+    {
+        Shop::where('slug', $slug)->firstOrFail();
+        $validated = $request->validate([
+            'front_image' => ['required', 'file', 'mimes:jpg,jpeg,png', 'max:10240'],
+            'back_image' => ['required', 'file', 'mimes:jpg,jpeg,png', 'max:10240'],
+        ]);
+
+        $frontBytes = (string) file_get_contents($validated['front_image']->getRealPath());
+        $backBytes = (string) file_get_contents($validated['back_image']->getRealPath());
+
+        $dataUri = $passportService->generateIdCardSheetDataUri($frontBytes, $backBytes);
+
+        return response()->json(['preview_url' => $dataUri]);
     }
 }

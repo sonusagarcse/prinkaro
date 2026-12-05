@@ -80,6 +80,35 @@ def test_local_job_store_prevents_duplicates(tmp_path: Path):
     assert recent[0]["spooler_job_id"] == "77"
 
 
+def test_print_engine_duplex_edge_resolution_and_capability_guard(tmp_path: Path):
+    from print_engine import PrintEngine, PrintEngineError
+    from printer_manager import PrinterInfo
+
+    assert PrintEngine.resolve_duplex_mode({"print_side": "single"}) == 1
+    assert PrintEngine.resolve_duplex_mode({"print_side": "double"}) == 2
+    assert PrintEngine.resolve_duplex_mode({"print_side": "double_long"}) == 2
+    assert PrintEngine.resolve_duplex_mode({"print_side": "double", "duplex_edge": "long_edge"}) == 2
+    assert PrintEngine.resolve_duplex_mode({"print_side": "double_short"}) == 3
+    assert PrintEngine.resolve_duplex_mode({"print_side": "double", "duplex_edge": "short_edge"}) == 3
+
+    mgr = MagicMock()
+    mgr.list_printers.return_value = [
+        PrinterInfo(name="SimplexOnly", status="online", supports_duplex=False),
+    ]
+    engine = PrintEngine(mgr)
+    pdf = tmp_path / "sample.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n%%EOF")
+
+    with pytest.raises(PrintEngineError, match="does not support automatic duplex"):
+        engine.print_document(
+            file_path=pdf,
+            mime_type="application/pdf",
+            printer_name="SimplexOnly",
+            configuration={"print_side": "double", "duplex_edge": "short_edge"},
+            copies=1,
+        )
+
+
 def test_device_key_protection_dpapi_persistence_and_corruption_detection(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     cfg = AgentConfig(device_uid="WIN-SEC-01", device_name="Counter 1")

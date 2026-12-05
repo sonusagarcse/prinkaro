@@ -112,13 +112,24 @@ class CashOrderService
 
             OrderSetting::create([
                 'order_item_id' => $item->id,
+                'print_category' => $config['print_category'] ?? 'pdf',
                 'paper_size' => $config['paper_size'] ?? 'A4',
                 'print_mode' => $config['print_mode'] ?? 'bw',
                 'print_side' => $config['print_side'] ?? 'single',
+                'duplex_edge' => $this->pricingService->resolveEffectiveDuplexEdge(
+                    $shop,
+                    $document,
+                    $config['print_side'] ?? 'single',
+                    $config['duplex_edge'] ?? null,
+                    $config['orientation'] ?? null
+                ),
                 'page_range' => $config['page_range'] ?? 'all',
                 'orientation' => $config['orientation'] ?? 'auto',
                 'scaling' => $config['scaling'] ?? 'fit_to_page',
                 'copies' => $calc['copies'],
+                'photo_count_per_sheet' => $config['photo_count_per_sheet'] ?? null,
+                'photo_dimensions' => $config['photo_dimensions'] ?? null,
+                'print_configuration_snapshot' => $config,
             ]);
 
             OrderStatusLog::create([
@@ -330,6 +341,7 @@ class CashOrderService
                         'paper_size' => $settings?->paper_size ?? 'A4',
                         'print_mode' => $settings?->print_mode ?? 'bw',
                         'print_side' => $settings?->print_side ?? 'single',
+                        'duplex_edge' => $settings?->duplex_edge ?? (($settings?->print_side ?? 'single') === 'double' ? 'long_edge' : null),
                         'page_range' => $settings?->page_range ?? 'all',
                         'orientation' => $settings?->orientation ?? 'auto',
                         'scaling' => $settings?->scaling ?? 'fit_to_page',

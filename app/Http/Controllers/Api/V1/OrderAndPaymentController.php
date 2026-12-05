@@ -28,13 +28,17 @@ class OrderAndPaymentController extends Controller
             'shop_slug' => ['required', 'string', 'exists:shops,slug'],
             'document_id' => ['required', 'integer', 'exists:documents,id'],
             'printer_id' => ['nullable', 'integer'],
-            'paper_size' => ['required', 'in:A4,A3,Legal,Letter,Custom'],
+            'print_category' => ['nullable', 'in:pdf,passport_photo'],
+            'paper_size' => ['required', \App\Models\PricingRule::paperSizeValidationRule()],
             'print_mode' => ['required', 'in:bw,grayscale,color'],
-            'print_side' => ['required', 'in:single,double'],
+            'print_side' => ['required', 'in:single,double,double_long,double_short'],
+            'duplex_edge' => ['nullable', 'in:long_edge,short_edge'],
             'page_range' => ['nullable', 'string', 'max:120'],
             'orientation' => ['nullable', 'in:portrait,landscape,auto'],
             'scaling' => ['nullable', 'in:fit_to_page,actual_size,fit_printable_area'],
             'copies' => ['required', 'integer', 'min:1', 'max:200'],
+            'photo_count_per_sheet' => ['nullable', 'integer', 'min:1', 'max:36'],
+            'photo_dimensions' => ['nullable', 'array'],
             'service_id' => ['nullable', 'integer'],
             'coupon_code' => ['nullable', 'string', 'max:50'],
             'customer_name' => ['nullable', 'string', 'max:120'],
@@ -42,6 +46,13 @@ class OrderAndPaymentController extends Controller
             'payment_mode' => ['nullable', 'in:online,cash'],
             'idempotency_key' => ['nullable', 'string', 'max:100'],
         ]);
+
+        $normalizedDuplex = \App\Models\OrderSetting::normalizeDuplexSelection(
+            $validated['print_side'],
+            $validated['duplex_edge'] ?? null
+        );
+        $validated['print_side'] = $normalizedDuplex['print_side'];
+        $validated['duplex_edge'] = $normalizedDuplex['duplex_edge'];
 
         $shop = Shop::with('settings')->where('slug', $validated['shop_slug'])->firstOrFail();
         if ($shop->status !== Shop::STATUS_ACTIVE || !$shop->qr_enabled) {
@@ -118,8 +129,9 @@ class OrderAndPaymentController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Order created. Complete Razorpay payment to queue print job.',
+            'message' => 'Order created. Complete online payment to queue print job.',
             'data' => [
+                'gateway' => $result['gateway'] ?? 'razorpay',
                 'order_id' => $result['order']->id,
                 'order_number' => $result['order']->order_number,
                 'payment_mode' => Order::MODE_ONLINE,
@@ -127,6 +139,9 @@ class OrderAndPaymentController extends Controller
                 'currency' => $result['order']->currency,
                 'razorpay_order_id' => $result['razorpay_order_id'],
                 'razorpay_key_id' => $result['razorpay_key_id'],
+                'cashfree_order_id' => $result['cashfree_order_id'] ?? '',
+                'cashfree_payment_session_id' => $result['cashfree_payment_session_id'] ?? '',
+                'cashfree_mode' => $result['cashfree_mode'] ?? '',
                 'amount_paise' => $result['amount_paise'],
                 'tracking_url' => route('customer.orders.track', $result['order']->order_number),
             ],
@@ -166,6 +181,24 @@ class OrderAndPaymentController extends Controller
 
     public function verifyPayment(Request $request): JsonResponse
     {
+        if ($request->input('gateway') === 'cashfree' || $request->filled('cashfree_order_id')) {
+            $validated = $request->validate([
+                'cashfree_order_id' => ['required', 'string', 'max:120'],
+            ]);
+
+            $payment = $this->paymentService->verifyCashfreeOrder($validated['cashfree_order_id']);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Payment verified and print job queued.',
+                'data' => [
+                    'order_number' => $payment->order->order_number,
+                    'payment_status' => $payment->status,
+                    'tracking_url' => route('customer.orders.track', $payment->order->order_number),
+                ],
+            ]);
+        }
+
         $validated = $request->validate([
             'razorpay_order_id' => ['required', 'string'],
             'razorpay_payment_id' => ['required', 'string'],
@@ -186,6 +219,23 @@ class OrderAndPaymentController extends Controller
                 'payment_status' => $payment->status,
                 'tracking_url' => route('customer.orders.track', $payment->order->order_number),
             ],
+        ]);
+    }
+
+    public function cashfreeWebhook(Request $request): JsonResponse
+    {
+        $signature = (string) $request->header('x-webhook-signature', '');
+        $timestamp = (string) $request->header('x-webhook-timestamp', '');
+
+        if ($signature === '' || $timestamp === '') {
+            return response()->json(['success' => false, 'message' => 'Missing Cashfree webhook headers.'], Response::HTTP_BAD_REQUEST);
+        }
+
+        $result = $this->paymentService->handleCashfreeWebhook($request->getContent(), $signature, $timestamp);
+
+        return response()->json([
+            'success' => true,
+            'data' => $result,
         ]);
     }
 
