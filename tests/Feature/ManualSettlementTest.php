@@ -185,6 +185,17 @@ class ManualSettlementTest extends TestCase
         $expectedNetPaise = $breakdown['totals']['net_paise'];
         $this->assertSame(15000, $expectedNetPaise);
 
+        // Shop owner sees ₹150.00 unsettled online balance (cash excluded) and no settled payouts yet
+        $this->actingAs($ctx['owner'])
+            ->get(route('shop.settlements.index'))
+            ->assertOk()
+            ->assertSee('150.00')
+            ->assertSee('PKO-ONL-10')
+            ->assertSee('PKO-ONL-11')
+            ->assertDontSee('PKO-CSH-10')
+            ->assertDontSee('300.00')
+            ->assertSee('No settlements paid by Admin yet.');
+
         // Tampered / stale expected_net_paise must fail safely without settling
         $this->actingAs($ctx['admin'])
             ->from(route('admin.settlements.shop', $shop))
@@ -234,6 +245,21 @@ class ManualSettlementTest extends TestCase
         $nextSummary = app(ManualSettlementService::class)->getUnpaidMerchantsSummary();
         $this->assertCount(1, $nextSummary);
         $this->assertSame(4000, $nextSummary[0]['net_paise']);
+
+        // Shop /shop/settlements reflects both ₹40.00 unsettled (PKO-ONL-12) and ₹150.00 settled by Admin (UTR9988776655)
+        $this->actingAs($ctx['owner'])
+            ->get(route('shop.settlements.index'))
+            ->assertOk()
+            ->assertSee('40.00')
+            ->assertSee('150.00')
+            ->assertSee('UTR9988776655')
+            ->assertSee('PKO-ONL-12')
+            ->assertSee('EOD batch #1')
+            ->assertSee('SETTLED');
+
+        $this->actingAs($ctx['owner'])
+            ->get(route('shop.settlements.export'))
+            ->assertOk();
 
         // Reusing same UTR for next batch is rejected
         $this->expectException(ValidationException::class);
