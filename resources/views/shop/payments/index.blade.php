@@ -7,7 +7,7 @@
     <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
             <h3 class="fw-bold mb-0">Payments &amp; Receipts</h3>
-            <p class="text-muted small mb-0">{{ $shop->name }}</p>
+            <p class="text-muted small mb-0">{{ $shop->name }} &bull; Successful Paid Online Payments Only</p>
         </div>
         <a href="{{ route('shop.dashboard') }}" class="btn btn-outline-secondary btn-sm">Back to Dashboard</a>
     </div>

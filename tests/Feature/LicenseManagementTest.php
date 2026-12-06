@@ -218,4 +218,89 @@ class LicenseManagementTest extends TestCase
             throw $e;
         }
     }
+
+    public function test_suspended_license_blocks_qr_portal_uploads_and_new_orders_until_reactivated(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $shop = $this->createShop();
+        $shop->update(['slug' => 'suspended-test-cafe', 'status' => Shop::STATUS_ACTIVE, 'qr_enabled' => true]);
+        \App\Models\ShopSetting::create([
+            'shop_id' => $shop->id,
+            'online_payment_enabled' => true,
+            'cash_payment_enabled' => true,
+            'tax_percentage' => 0,
+        ]);
+
+        $plan = LicensePlan::where('slug', 'starter')->firstOrFail();
+        $issued = app(LicenseService::class)->issueLicense($shop, $plan, 'monthly');
+        $license = $issued['license'];
+        $license->update(['status' => License::STATUS_ACTIVE]);
+
+        $doc = \App\Models\Document::create([
+            'shop_id' => $shop->id,
+            'original_name' => 'sample.pdf',
+            'stored_path' => 'documents/' . $shop->id . '/sample.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size_bytes' => 512,
+            'file_hash' => hash('sha256', 'sample'),
+            'page_count' => 1,
+            'status' => 'processed',
+        ]);
+
+        // Active license allows portal + order creation
+        $this->get(route('customer.portal', $shop->slug))->assertOk();
+        $this->getJson('/api/v1/shops/' . $shop->slug)->assertOk();
+
+        // Admin suspends license
+        $adminRole = Role::where('slug', Role::SUPER_ADMIN)->firstOrFail();
+        $admin = User::factory()->create(['role_id' => $adminRole->id, 'is_active' => true]);
+        $this->actingAs($admin)
+            ->patch(route('admin.licenses.status', $license), ['status' => License::STATUS_SUSPENDED])
+            ->assertRedirect();
+
+        // Customer QR portal, shop metadata, uploads, and new orders (cash & online) must all be blocked (403)
+        $this->get(route('customer.portal', $shop->slug))->assertStatus(403);
+        $this->getJson('/api/v1/shops/' . $shop->slug)->assertStatus(403);
+
+        $this->postJson('/api/v1/documents/upload', [
+            'shop_slug' => $shop->slug,
+            'file' => \Illuminate\Http\UploadedFile::fake()->create('doc.pdf', 10, 'application/pdf'),
+        ])->assertStatus(403);
+
+        $this->postJson('/api/v1/orders', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $doc->id,
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 1,
+            'payment_mode' => 'cash',
+        ])->assertStatus(403);
+
+        $this->postJson('/api/v1/orders', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $doc->id,
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 1,
+            'payment_mode' => 'online',
+        ])->assertStatus(403);
+
+        // Reactivating license restores customer portal and order creation
+        $this->actingAs($admin)
+            ->patch(route('admin.licenses.status', $license), ['status' => License::STATUS_ACTIVE])
+            ->assertRedirect();
+
+        $this->get(route('customer.portal', $shop->slug))->assertOk();
+        $this->postJson('/api/v1/orders', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $doc->id,
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 1,
+            'payment_mode' => 'cash',
+        ])->assertStatus(201);
+    }
 }

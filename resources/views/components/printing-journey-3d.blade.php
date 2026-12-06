@@ -10,7 +10,7 @@
             <div class="container h-100 position-relative pj3d-overlay-wrap">
                 <div class="row h-100 align-items-center g-0">
                     <!-- Story Copy Column -->
-                    <div class="col-lg-5 pj3d-copy-col order-2 order-lg-1">
+                    <div class="col-lg-5 pj3d-copy-col order-2 order-lg-1 text-center text-lg-start">
                         <article class="pj3d-step is-active" data-pj-step="0">
                             <span class="pj3d-step-tag">01 &bull; SCAN</span>
                             <h3 class="pj3d-step-title">Scan the Shop QR</h3>
@@ -36,10 +36,10 @@
                         </article>
 
                         <article class="pj3d-step pj3d-step-cta" data-pj-step="4">
-                            <span class="pj3d-step-tag">PRINTKARO PLATFORM</span>
+                            <span class="pj3d-step-tag">{{ strtoupper($brandName ?? 'EAZYPRYNT') }} PLATFORM</span>
                             <h3 class="pj3d-step-title">Printing Made Effortless.</h3>
                             <p class="pj3d-step-text mb-3">Everything your print business needs, in one platform.</p>
-                            <div class="d-flex flex-wrap gap-2 pj3d-cta-actions">
+                            <div class="d-flex flex-wrap gap-2 pj3d-cta-actions justify-content-center justify-content-lg-start">
                                 <a href="{{ route('register') }}" class="btn btn-emerald px-3 px-md-4 py-2">Get Started</a>
                                 <a href="#compare" class="btn btn-clean-outline px-3 px-md-4 py-2">Explore Features</a>
                             </div>
@@ -55,7 +55,7 @@
                             <!-- Layer 1: Counter QR Standee -->
                             <div id="pj3dStandee" class="pj3d-layer pj3d-standee">
                                 <div class="pj3d-standee-card">
-                                    <div class="pj3d-standee-head">PRINTKARO</div>
+                                    <div class="pj3d-standee-head">{{ strtoupper($brandName ?? 'EAZYPRYNT') }}</div>
                                     <div class="pj3d-standee-qr">
                                         <i class="bi bi-qr-code"></i>
                                         <div id="pj3dScanLaser" class="pj3d-scan-laser"></div>

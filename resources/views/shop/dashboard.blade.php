@@ -8,6 +8,9 @@
         <div class="d-flex align-items-center gap-2">
             <h4 class="fw-bold mb-0">Dashboard Overview</h4>
             <span class="badge bg-success-subtle text-success border border-success-subtle text-uppercase">{{ $shop->status }}</span>
+            @if(!empty($prioritySupport))
+                <span class="badge rounded-pill" style="background: #FF6A00; color: #fff;"><i class="bi bi-lightning-charge-fill me-1"></i>Priority Support</span>
+            @endif
         </div>
         <p class="text-muted small mb-0 mt-1">
             <i class="bi bi-geo-alt me-1"></i>{{ $shop->city }}, {{ $shop->state }}

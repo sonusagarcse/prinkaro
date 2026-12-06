@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Models\PrintJob;
 use App\Models\Shop;
+use App\Services\PlanQuotaService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
@@ -19,8 +20,13 @@ class ReportController extends Controller
         $shop = $request->attributes->get('current_shop');
         Gate::authorize('view', $shop);
 
-        $from = $request->input('from', now()->subDays(30)->toDateString());
-        $to = $request->input('to', now()->toDateString());
+        $allowAdvancedReports = app(PlanQuotaService::class)->hasFeature($shop, 'allow_advanced_reports');
+        $from = $allowAdvancedReports
+            ? $request->input('from', now()->subDays(30)->toDateString())
+            : now()->subDays(7)->toDateString();
+        $to = $allowAdvancedReports
+            ? $request->input('to', now()->toDateString())
+            : now()->toDateString();
 
         $ordersQuery = Order::where('shop_id', $shop->id)
             ->whereDate('created_at', '>=', $from)
@@ -52,7 +58,8 @@ class ReportController extends Controller
             'paidSales',
             'failedOrders',
             'totalJobs',
-            'dailyRevenue'
+            'dailyRevenue',
+            'allowAdvancedReports'
         ));
     }
 
@@ -61,6 +68,10 @@ class ReportController extends Controller
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
         Gate::authorize('view', $shop);
+
+        if (!app(PlanQuotaService::class)->hasFeature($shop, 'allow_advanced_reports')) {
+            abort(403, 'CSV export is available on Professional and Business plans.');
+        }
 
         $from = $request->input('from', now()->subDays(30)->toDateString());
         $to = $request->input('to', now()->toDateString());

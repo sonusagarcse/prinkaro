@@ -8,51 +8,61 @@
     @if(!empty($brandFaviconUrl))
         <link rel="icon" href="{{ $brandFaviconUrl }}">
     @endif
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
     <style>
         :root {
-            --stone-50: #fafaf9;
-            --stone-100: #f5f5f4;
-            --stone-200: #e7e5e4;
-            --stone-600: #57534e;
-            --stone-800: #292524;
-            --stone-900: #1c1917;
-            --stone-950: #0c0a09;
-            --rose-600: #e11d48;
-            --rose-700: #be123c;
+            --brand-primary-blue: #0B3B8C;
+            --brand-blue: #1976FF;
+            --brand-primary-orange: #FF6A00;
+            --brand-orange: #FF8A3D;
+            --brand-light-blue: #E8F1FF;
+            --brand-bg: #F8FAFF;
+            --brand-text: #1F2937;
+            --stone-50: #F8FAFF;
+            --stone-100: #E8F1FF;
+            --stone-200: #dbe6f7;
+            --stone-600: #4b5563;
+            --stone-800: #1F2937;
+            --stone-900: #0B3B8C;
+            --stone-950: #082963;
+            --rose-600: #FF6A00;
+            --rose-700: #e55f00;
         }
         body {
-            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-            background-color: var(--stone-50);
-            color: var(--stone-900);
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: var(--brand-bg);
+            color: var(--brand-text);
             line-height: 1.6;
             min-height: 100vh;
             display: flex;
             flex-direction: column;
         }
+        h1, h2, h3, h4, h5, h6, .navbar-brand {
+            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+        }
         main { flex: 1; }
         .nav-stone {
-            background: rgba(250, 250, 249, 0.92);
+            background: rgba(248, 250, 255, 0.94);
             backdrop-filter: blur(12px);
             border-bottom: 1px solid var(--stone-200);
         }
         .brand-mark {
             width: 36px; height: 36px; border-radius: 10px;
-            background: var(--stone-900); color: #fff;
+            background: linear-gradient(135deg, var(--brand-primary-blue), var(--brand-blue)); color: #fff;
             display: inline-flex; align-items: center; justify-content: center;
         }
         .btn-rose {
-            background: var(--rose-600); color: #fff; border: 0;
+            background: var(--brand-primary-orange); color: #fff; border: 0;
             font-weight: 700; border-radius: 10px;
         }
         .btn-rose:hover { background: var(--rose-700); color: #fff; }
         .btn-stone-outline {
-            background: #fff; color: var(--stone-900);
-            border: 1px solid var(--stone-200); font-weight: 600; border-radius: 10px;
+            background: #fff; color: var(--brand-primary-blue);
+            border: 1px solid var(--brand-primary-blue); font-weight: 600; border-radius: 10px;
         }
-        .btn-stone-outline:hover { background: var(--stone-100); color: var(--stone-950); }
+        .btn-stone-outline:hover { background: var(--brand-light-blue); color: var(--brand-primary-blue); }
         .stone-card {
             background: #fff;
             border: 1px solid var(--stone-200);
@@ -68,20 +78,16 @@
     @stack('styles')
 </head>
 <body>
-@if(!empty($site['announcement_banner']))
-    <div class="text-center py-2 px-3 small fw-semibold text-white" style="background: var(--rose-600);">
-        {{ $site['announcement_banner'] }}
-    </div>
-@endif
+@include('partials.announcement-banner')
 <nav class="navbar navbar-expand-lg nav-stone sticky-top py-2">
     <div class="container">
         <a class="navbar-brand d-flex align-items-center gap-2 fw-bold text-dark" href="{{ route('home') }}">
             @if(!empty($brandLogoUrl))
-                <img src="{{ $brandLogoUrl }}" alt="{{ $brandName ?? 'EazyPrynt' }}" style="height: 34px; width: auto; object-fit: contain;">
+                <img src="{{ $brandLogoUrl }}" alt="{{ $brandName ?? 'EazyPrynt' }}" style="height: 36px; width: auto; max-width: 180px; object-fit: contain;">
             @else
                 <span class="brand-mark"><i class="bi bi-qr-code-scan"></i></span>
+                <span>{{ $site['site_brand_name'] ?? ($brandName ?? 'EazyPrynt') }}</span>
             @endif
-            <span>{{ $site['site_brand_name'] ?? ($brandName ?? 'EazyPrynt') }}</span>
         </a>
         <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#pubNav">
             <span class="navbar-toggler-icon"></span>

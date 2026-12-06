@@ -5,6 +5,7 @@ use App\Http\Controllers\Admin\AdminModuleController;
 use App\Http\Controllers\Admin\FinancialDashboardController;
 use App\Http\Controllers\Admin\LicenseManagementController;
 use App\Http\Controllers\Admin\LicenseTransferController as AdminLicenseTransferController;
+use App\Http\Controllers\Admin\ManualSettlementController;
 use App\Http\Controllers\Auth\WebAuthController;
 use App\Http\Controllers\Customer\CustomerPortalController;
 use App\Http\Controllers\Customer\OrderTrackingController;
@@ -105,6 +106,11 @@ Route::middleware(['auth', 'active'])->group(function () {
 
         Route::get('/finance', [FinancialDashboardController::class, 'index'])->name('finance.index');
         Route::post('/merchants/{account}/status', [FinancialDashboardController::class, 'updateMerchantStatus'])->name('merchants.status');
+
+        Route::get('/settlements', [ManualSettlementController::class, 'index'])->name('settlements.index');
+        Route::get('/settlements/shop/{shop}', [ManualSettlementController::class, 'show'])->name('settlements.shop');
+        Route::post('/settlements/shop/{shop}/settle', [ManualSettlementController::class, 'settle'])->name('settlements.settle');
+        Route::get('/settlements/{settlement}', [ManualSettlementController::class, 'receipt'])->name('settlements.receipt');
 
         Route::get('/kyc', [AdminModuleController::class, 'kycIndex'])->name('kyc.index');
         Route::get('/kyc/{account}', [AdminModuleController::class, 'kycShow'])->name('kyc.show');

@@ -114,19 +114,52 @@
         .studio-toolbar-btn {
             border-radius: 10px;
             font-weight: 600;
-            font-size: 0.78rem;
+            font-size: 0.74rem;
+            white-space: nowrap;
+            height: 36px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            padding: 0 8px;
         }
         .btn-pay {
-            background: linear-gradient(135deg, #059669, #10b981);
-            border: 0;
+            position: relative;
+            overflow: hidden;
+            background: linear-gradient(135deg, rgba(5, 150, 105, 0.92), rgba(16, 185, 129, 0.9));
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.38);
             color: #fff;
             font-weight: 700;
             border-radius: 14px;
             padding: 14px;
             font-size: 1rem;
-            box-shadow: 0 6px 18px rgba(16, 185, 129, 0.3);
+            box-shadow: 0 12px 28px -6px rgba(16, 185, 129, 0.48), inset 0 1px 1px rgba(255, 255, 255, 0.55);
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
         }
-        .btn-pay:disabled { background: #94a3b8; box-shadow: none; }
+        .btn-pay:not(:disabled):hover {
+            transform: translateY(-1px);
+            color: #fff;
+            box-shadow: 0 16px 34px -6px rgba(16, 185, 129, 0.6), inset 0 1px 2px rgba(255, 255, 255, 0.65);
+        }
+        .btn-pay:not(:disabled)::after {
+            content: '';
+            position: absolute;
+            top: -20%;
+            bottom: -20%;
+            left: -60%;
+            width: 45%;
+            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), transparent);
+            transform: skewX(-22deg);
+            animation: payGlassSweep 2.8s ease-in-out infinite;
+            pointer-events: none;
+        }
+        @keyframes payGlassSweep {
+            0% { left: -60%; }
+            55%, 100% { left: 130%; }
+        }
+        .btn-pay:disabled { background: #94a3b8; border-color: transparent; box-shadow: none; }
     </style>
 </head>
 <body>
@@ -285,54 +318,60 @@
             <div class="text-muted mt-1" style="font-size: 0.72rem;">Drag corners/edges to resize or drag inside to reposition.</div>
         </div>
 
-        <div class="row g-2 mb-2">
+        <div class="row g-2 mb-3">
             <div class="col-6 col-sm-3">
                 <button type="button" id="manualCropBtn" class="btn btn-outline-dark btn-sm w-100 studio-toolbar-btn" onclick="startManualCrop()">
-                    <i class="bi bi-crop me-1"></i> Crop
+                    <i class="bi bi-crop"></i><span>Crop</span>
                 </button>
             </div>
             <div class="col-6 col-sm-3">
                 <button type="button" class="btn btn-outline-dark btn-sm w-100 studio-toolbar-btn" onclick="applyAutoCrop()">
-                    <i class="bi bi-magic me-1"></i> Passport Crop
+                    <i class="bi bi-magic"></i><span>Passport Crop</span>
                 </button>
             </div>
             <div class="col-6 col-sm-3">
                 <button type="button" class="btn btn-outline-dark btn-sm w-100 studio-toolbar-btn" onclick="rotateImage()">
-                    <i class="bi bi-arrow-clockwise me-1"></i> Rotate 90°
+                    <i class="bi bi-arrow-clockwise"></i><span>Rotate 90°</span>
                 </button>
             </div>
             <div class="col-6 col-sm-3">
                 <button type="button" class="btn btn-outline-dark btn-sm w-100 studio-toolbar-btn" onclick="flipImage()">
-                    <i class="bi bi-symmetry-vertical me-1"></i> Flip
+                    <i class="bi bi-symmetry-vertical"></i><span>Flip</span>
                 </button>
             </div>
         </div>
 
-        <div class="row g-2 mb-2 p-2 rounded-3 bg-light border mx-0">
+        <div class="row g-3 mb-3 p-3 rounded-3 bg-light border mx-0">
             <div class="col-6">
-                <label class="form-label mb-0 d-flex justify-content-between" style="font-size: 0.72rem;">
+                <label class="form-label mb-1 d-flex justify-content-between" style="font-size: 0.75rem;">
                     <span class="fw-semibold text-muted">Brightness</span>
-                    <span id="brightnessVal" class="fw-bold">100%</span>
+                    <span id="brightnessVal" class="fw-bold text-primary">100%</span>
                 </label>
-                <input type="range" id="studioBrightness" class="form-range" min="70" max="140" value="100" oninput="onAdjustmentChange()">
+                <input type="range" id="studioBrightness" class="form-range mb-0" min="70" max="140" value="100" oninput="onAdjustmentChange()">
             </div>
             <div class="col-6">
-                <label class="form-label mb-0 d-flex justify-content-between" style="font-size: 0.72rem;">
+                <label class="form-label mb-1 d-flex justify-content-between" style="font-size: 0.75rem;">
                     <span class="fw-semibold text-muted">Contrast</span>
-                    <span id="contrastVal" class="fw-bold">100%</span>
+                    <span id="contrastVal" class="fw-bold text-primary">100%</span>
                 </label>
-                <input type="range" id="studioContrast" class="form-range" min="75" max="140" value="100" oninput="onAdjustmentChange()">
+                <input type="range" id="studioContrast" class="form-range mb-0" min="75" max="140" value="100" oninput="onAdjustmentChange()">
             </div>
         </div>
 
-        <div class="row g-2 mb-3 align-items-center d-none" id="passportGridControlsRow">
+        <div class="row g-2 mb-3 align-items-end p-3 rounded-3 bg-light border mx-0 d-none" id="passportGridControlsRow">
             <div class="col-8">
+                <label for="passportCount" class="form-label mb-1 fw-semibold text-muted" style="font-size: 0.74rem;">Photos Per Sheet</label>
                 <select id="passportCount" class="form-select form-select-sm" onchange="onPassportCountChange()">
-                    <option value="0" selected>Single Photo (No Grid)</option>
+                    <option value="0">Single Photo (No Grid)</option>
+                    @php $firstSelected = false; @endphp
                     @foreach(($passportCfg['counts_by_size'] ?? ['A4' => [2,4,6,9]]) as $pSize => $pCounts)
                         @if(in_array($pSize, $passportCfg['enabled_sizes'] ?? ['A4', 'A3'], true))
                             @foreach((array) $pCounts as $pCount)
-                                <option value="{{ (int) $pCount }}" data-paper="{{ $pSize }}">
+                                @php
+                                    $isDefaultTwo = !$firstSelected && (int) $pCount === 2;
+                                    if ($isDefaultTwo) $firstSelected = true;
+                                @endphp
+                                <option value="{{ (int) $pCount }}" data-paper="{{ $pSize }}" @selected($isDefaultTwo)>
                                     Passport Sheet: {{ (int) $pCount }} Photos ({{ $pSize }})
                                 </option>
                             @endforeach
@@ -341,9 +380,9 @@
                 </select>
             </div>
             <div class="col-4">
-                <div class="form-check form-switch mb-0 small">
-                    <input class="form-check-input" type="checkbox" id="passportCutBorder" checked onchange="drawStudioPreview()">
-                    <label class="form-check-label" for="passportCutBorder" style="font-size: 0.75rem;">Cut Border</label>
+                <div class="form-check form-switch d-flex align-items-center justify-content-end gap-2 bg-white border rounded-2 px-2" style="height: 31px;">
+                    <input class="form-check-input m-0" type="checkbox" id="passportCutBorder" checked onchange="drawStudioPreview()">
+                    <label class="form-check-label fw-semibold" for="passportCutBorder" style="font-size: 0.73rem;">Cut Border</label>
                 </div>
             </div>
         </div>
@@ -456,7 +495,8 @@
     @php
         $onlineEnabled = (bool) ($shop->settings?->online_payment_enabled ?? true);
         $cashEnabled = (bool) ($shop->settings?->cash_payment_enabled ?? false);
-        $defaultPayMode = $onlineEnabled ? 'online' : ($cashEnabled ? 'cash' : '');
+        $onlineAvailable = $onlineEnabled && ($gatewayEnabled ?? true);
+        $defaultPayMode = $onlineAvailable ? 'online' : ($cashEnabled ? 'cash' : ($onlineEnabled ? 'online' : ''));
     @endphp
     <div class="md-card" id="checkoutCard">
         <div class="d-flex align-items-center gap-2 mb-3">
@@ -474,7 +514,10 @@
             <div class="row g-2 mb-3">
                 @if($onlineEnabled)
                     <div class="{{ $cashEnabled ? 'col-6' : 'col-12' }}">
-                        <button type="button" class="mode-btn {{ $defaultPayMode === 'online' ? 'active' : '' }}" data-paymode="online" onclick="selectPaymentMode('online')">
+                        <button type="button" class="mode-btn position-relative h-100 {{ $defaultPayMode === 'online' ? 'active' : '' }}" data-paymode="online" onclick="selectPaymentMode('online')">
+                            <span class="position-absolute top-0 end-0 m-2 badge rounded-pill shadow-sm" style="background: #FF6A00; color: #fff; font-size: 0.6rem; letter-spacing: 0.04em;">
+                                <i class="bi bi-lightning-charge-fill me-1"></i>FAST
+                            </span>
                             <i class="bi bi-credit-card-2-front fs-4 d-block mb-1 text-primary"></i>
                             <div class="fw-bold small">Online Payment</div>
                             <div class="text-muted" style="font-size: 0.72rem;">Pay securely online &bull; Auto-print after payment</div>
@@ -483,7 +526,7 @@
                 @endif
                 @if($cashEnabled)
                     <div class="{{ $onlineEnabled ? 'col-6' : 'col-12' }}">
-                        <button type="button" class="mode-btn {{ $defaultPayMode === 'cash' ? 'active' : '' }}" data-paymode="cash" onclick="selectPaymentMode('cash')">
+                        <button type="button" class="mode-btn h-100 {{ $defaultPayMode === 'cash' ? 'active' : '' }}" data-paymode="cash" onclick="selectPaymentMode('cash')">
                             <i class="bi bi-cash-coin fs-4 d-block mb-1 text-success"></i>
                             <div class="fw-bold small">Cash Payment</div>
                             <div class="text-muted" style="font-size: 0.72rem;">Get Print Code &bull; Pay at counter</div>
@@ -908,9 +951,17 @@ function resetStudio() {
     document.getElementById('studioContrast').value = '100';
     document.getElementById('brightnessVal').textContent = '100%';
     document.getElementById('contrastVal').textContent = '100%';
-    document.getElementById('passportCount').value = '0';
+    const pSel = document.getElementById('passportCount');
+    if (window.activeTopPrintMode === 'passport_photo' && pSel && pSel.options.length > 1) {
+        const twoOpt = Array.from(pSel.options).find(o => o.value === '2');
+        pSel.value = twoOpt ? '2' : pSel.options[1].value;
+        autoCropped = true;
+    } else if (pSel) {
+        pSel.value = '0';
+    }
     setCropUiActive(false);
     drawStudioPreview();
+    if (typeof calculatePrice === 'function') calculatePrice();
 }
 
 (function bindCropEvents() {
@@ -1367,8 +1418,9 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
                     if (typeof setAspectRatio === 'function') {
                         setAspectRatio({{ ($passportCfg['photo_width_mm'] ?? 35) / max(1, ($passportCfg['photo_height_mm'] ?? 45)) }});
                     }
-                    if (passportSelect && passportSelect.options.length > 1 && passportSelect.value === '0') {
-                        passportSelect.selectedIndex = 1;
+                    if (passportSelect && passportSelect.options.length > 1) {
+                        const twoOpt = Array.from(passportSelect.options).find(o => o.value === '2');
+                        passportSelect.value = twoOpt ? '2' : passportSelect.options[1].value;
                         if (typeof onPassportCountChange === 'function') onPassportCountChange();
                     }
                 } else if (passportSelect) {

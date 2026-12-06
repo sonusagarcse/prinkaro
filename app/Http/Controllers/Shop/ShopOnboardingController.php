@@ -8,6 +8,7 @@ use App\Models\Role;
 use App\Models\Shop;
 use App\Models\ShopSetting;
 use App\Models\ShopStaff;
+use App\Services\PlanQuotaService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -27,6 +28,8 @@ class ShopOnboardingController extends Controller
         if (!$user->hasRole(Role::SHOP_OWNER) && !$user->isSuperAdmin()) {
             abort(403, 'Only Shop Owners can register a new shop.');
         }
+
+        app(PlanQuotaService::class)->assertCanCreateBranch($user);
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],

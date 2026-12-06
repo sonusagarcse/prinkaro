@@ -34,6 +34,17 @@ class MerchantOnboardingController extends Controller
         $shop = $request->attributes->get('current_shop');
         Gate::authorize('manageStaff', $shop);
 
+        $existing = MerchantAccount::where('shop_id', $shop->id)->first();
+        if ($existing && in_array($existing->kyc_status, [
+            MerchantAccount::STATUS_KYC_PENDING,
+            MerchantAccount::STATUS_VERIFICATION_IN_PROGRESS,
+            MerchantAccount::STATUS_ACTIVE,
+        ], true)) {
+            return back()->withErrors([
+                'kyc' => 'KYC details are already ' . str_replace('_', ' ', $existing->kyc_status) . ' and cannot be modified.',
+            ]);
+        }
+
         $validated = $request->validate([
             'business_name' => ['required', 'string', 'max:150'],
             'owner_name' => ['required', 'string', 'max:150'],

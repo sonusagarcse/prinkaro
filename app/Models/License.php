@@ -31,6 +31,7 @@ class License extends Model
         'max_storage_mb',
         'max_monthly_orders',
         'features_snapshot',
+        'entitlements_snapshot',
         'offline_grace_hours',
         'issued_at',
         'expires_at',
@@ -47,6 +48,7 @@ class License extends Model
             'issued_at' => 'datetime',
             'expires_at' => 'datetime',
             'features_snapshot' => 'array',
+            'entitlements_snapshot' => 'array',
         ];
     }
 

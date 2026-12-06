@@ -25,6 +25,8 @@ class PaymentHistoryController extends Controller
 
         $payments = Payment::with(['order', 'refunds'])
             ->where('shop_id', $shop->id)
+            ->where('status', Payment::STATUS_SUCCESS)
+            ->latest('paid_at')
             ->latest()
             ->paginate(20);
 

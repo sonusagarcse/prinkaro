@@ -555,17 +555,17 @@
     .pj3d-stage {
         height: 100vh;
         height: 100svh;
-        min-height: 510px;
-        padding-top: 64px;
+        min-height: 540px;
+        padding-top: 74px;
     }
 
     .pj3d-visual-col {
-        height: 248px;
+        height: 276px;
     }
 
     .pj3d-viewport {
-        height: 248px;
-        transform: scale(0.60);
+        height: 276px;
+        transform: scale(0.58);
         transform-origin: center center;
     }
 

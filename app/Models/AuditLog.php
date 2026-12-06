@@ -60,4 +60,16 @@ class AuditLog extends Model
             'created_at' => now(),
         ]);
     }
+
+    /**
+     * Delete audit log entries older than the given retention window in days.
+     */
+    public static function pruneOlderThanDays(int $days = 5): int
+    {
+        $retentionDays = max(1, $days);
+
+        return self::whereNotNull('created_at')
+            ->where('created_at', '<', now()->subDays($retentionDays))
+            ->delete();
+    }
 }

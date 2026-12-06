@@ -21,6 +21,7 @@ class LicensePlan extends Model
         'max_storage_mb',
         'max_monthly_orders',
         'features',
+        'entitlements',
         'is_active',
         'is_demo',
         'demo_days',
@@ -35,6 +36,7 @@ class LicensePlan extends Model
             'price_half_yearly' => 'decimal:2',
             'price_annual' => 'decimal:2',
             'features' => 'array',
+            'entitlements' => 'array',
             'is_active' => 'boolean',
             'is_demo' => 'boolean',
             'demo_days' => 'integer',
@@ -49,6 +51,45 @@ class LicensePlan extends Model
     public function licenses(): HasMany
     {
         return $this->hasMany(License::class, 'plan_id');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function effectiveEntitlements(): array
+    {
+        $defaults = match (strtolower((string) $this->slug)) {
+            'starter' => [
+                'max_staff' => 0,
+                'max_branches' => 1,
+                'allow_advanced_reports' => false,
+                'allow_customer_history' => false,
+                'priority_support' => false,
+            ],
+            'professional' => [
+                'max_staff' => 3,
+                'max_branches' => 1,
+                'allow_advanced_reports' => true,
+                'allow_customer_history' => true,
+                'priority_support' => false,
+            ],
+            'business' => [
+                'max_staff' => 10,
+                'max_branches' => 5,
+                'allow_advanced_reports' => true,
+                'allow_customer_history' => true,
+                'priority_support' => true,
+            ],
+            default => [
+                'max_staff' => $this->is_demo ? 1 : 3,
+                'max_branches' => 1,
+                'allow_advanced_reports' => true,
+                'allow_customer_history' => true,
+                'priority_support' => false,
+            ],
+        };
+
+        return array_merge($defaults, is_array($this->entitlements) ? $this->entitlements : []);
     }
 
     public function priceForCycle(string $cycle): float

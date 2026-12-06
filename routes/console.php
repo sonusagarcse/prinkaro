@@ -9,6 +9,7 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('printkaro:cleanup-documents')->hourly();
+Schedule::command('printkaro:cleanup-audit-logs')->hourly();
 Schedule::command('printkaro:recover-stale-jobs')->everyFiveMinutes();
 Schedule::command('printkaro:sync-agent-release')->hourly();
 Schedule::command('licenses:security-maintenance')->everyTenMinutes();

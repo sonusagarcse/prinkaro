@@ -21,6 +21,7 @@ class ShopRevenueEntry extends Model
         'revenue_event',
         'reference_id',
         'parent_entry_id',
+        'settlement_id',
         'recognized_at',
     ];
 
@@ -45,5 +46,10 @@ class ShopRevenueEntry extends Model
     public function parentEntry(): BelongsTo
     {
         return $this->belongsTo(self::class, 'parent_entry_id');
+    }
+
+    public function settlement(): BelongsTo
+    {
+        return $this->belongsTo(Settlement::class);
     }
 }

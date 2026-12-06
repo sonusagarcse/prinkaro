@@ -30,6 +30,31 @@
                     <div class="mb-2"><label class="form-label small">Max Storage (MB)</label><input type="number" name="max_storage_mb" class="form-control form-control-sm" value="{{ $plan->max_storage_mb }}"></div>
                     <div class="mb-2"><label class="form-label small">Max Monthly Orders</label><input type="number" name="max_monthly_orders" class="form-control form-control-sm" value="{{ $plan->max_monthly_orders }}"></div>
                     <div class="mb-2"><label class="form-label small">Demo Duration (Days)</label><input type="number" min="1" max="365" name="demo_days" class="form-control form-control-sm" value="{{ $plan->demo_days ?? 14 }}"></div>
+                    @php $ent = $plan->effectiveEntitlements(); @endphp
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label small">Max Staff</label>
+                            <input type="number" min="0" max="100" name="max_staff" class="form-control form-control-sm" value="{{ $ent['max_staff'] ?? 0 }}">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small">Max Branches</label>
+                            <input type="number" min="1" max="50" name="max_branches" class="form-control form-control-sm" value="{{ $ent['max_branches'] ?? 1 }}">
+                        </div>
+                    </div>
+                    <div class="d-grid gap-1 mb-3 small">
+                        <input type="hidden" name="allow_advanced_reports" value="0">
+                        <label class="form-check-label">
+                            <input type="checkbox" name="allow_advanced_reports" value="1" class="form-check-input me-1" {{ !empty($ent['allow_advanced_reports']) ? 'checked' : '' }}> Advanced Reports &amp; CSV
+                        </label>
+                        <input type="hidden" name="allow_customer_history" value="0">
+                        <label class="form-check-label">
+                            <input type="checkbox" name="allow_customer_history" value="1" class="form-check-input me-1" {{ !empty($ent['allow_customer_history']) ? 'checked' : '' }}> Customer History
+                        </label>
+                        <input type="hidden" name="priority_support" value="0">
+                        <label class="form-check-label">
+                            <input type="checkbox" name="priority_support" value="1" class="form-check-input me-1" {{ !empty($ent['priority_support']) ? 'checked' : '' }}> Priority Support
+                        </label>
+                    </div>
                     <div class="d-flex gap-3 mb-3 small">
                         <input type="hidden" name="is_active" value="0">
                         <label class="form-check-label">

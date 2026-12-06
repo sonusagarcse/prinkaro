@@ -34,6 +34,15 @@ class CustomerPortalApiController extends Controller
             ], Response::HTTP_FORBIDDEN);
         }
 
+        try {
+            app(\App\Services\PlanQuotaService::class)->assertShopLicenseAllowsOrders($shop);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first() ?: 'Shop license is inactive.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
         return response()->json([
             'success' => true,
             'data' => [
@@ -96,6 +105,15 @@ class CustomerPortalApiController extends Controller
             ], Response::HTTP_FORBIDDEN);
         }
 
+        try {
+            app(\App\Services\PlanQuotaService::class)->assertShopLicenseAllowsOrders($shop);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first() ?: 'Shop license is inactive.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
         $customer = null;
         if (!empty($validated['customer_mobile']) || !empty($validated['customer_name'])) {
             $customer = Customer::firstOrCreate(
@@ -139,6 +157,15 @@ class CustomerPortalApiController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'This shop is not accepting uploads right now.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
+        try {
+            app(\App\Services\PlanQuotaService::class)->assertShopLicenseAllowsOrders($shop);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first() ?: 'Shop license is inactive.',
             ], Response::HTTP_FORBIDDEN);
         }
 

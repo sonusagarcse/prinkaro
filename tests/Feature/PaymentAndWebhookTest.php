@@ -169,4 +169,52 @@ class PaymentAndWebhookTest extends TestCase
         $this->assertEquals(PrintJob::STATUS_CANCELLED, $job->fresh()->status);
         $this->assertEquals(Payment::STATUS_REFUNDED, $created['payment']->fresh()->status);
     }
+
+    public function test_shop_payments_history_displays_only_successful_paid_payments(): void
+    {
+        [$owner, $shop] = $this->createShopAndDoc();
+
+        $statuses = [
+            Payment::STATUS_SUCCESS => ['order' => 'PKO-PAID-01', 'gw' => 'pay_Success01'],
+            Payment::STATUS_PENDING => ['order' => 'PKO-PEND-02', 'gw' => 'pay_Pending02'],
+            Payment::STATUS_FAILED => ['order' => 'PKO-FAIL-03', 'gw' => 'pay_Failed03'],
+            Payment::STATUS_EXPIRED => ['order' => 'PKO-EXP-04', 'gw' => 'pay_Expired04'],
+            Payment::STATUS_REFUNDED => ['order' => 'PKO-REF-05', 'gw' => 'pay_Refunded05'],
+        ];
+
+        foreach ($statuses as $status => $meta) {
+            $order = \App\Models\Order::create([
+                'order_number' => $meta['order'],
+                'shop_id' => $shop->id,
+                'subtotal' => 20,
+                'total_amount' => 20,
+                'currency' => 'INR',
+                'status' => $status === Payment::STATUS_SUCCESS ? 'ready_to_print' : 'payment_pending',
+                'payment_status' => $status === Payment::STATUS_SUCCESS ? 'paid' : 'pending',
+                'payment_mode' => 'online',
+            ]);
+
+            Payment::create([
+                'order_id' => $order->id,
+                'shop_id' => $shop->id,
+                'gateway' => 'razorpay',
+                'gateway_order_id' => 'ord_' . $meta['order'],
+                'gateway_payment_id' => $meta['gw'],
+                'amount' => 20,
+                'currency' => 'INR',
+                'status' => $status,
+                'paid_at' => $status === Payment::STATUS_SUCCESS ? now() : null,
+            ]);
+        }
+
+        $this->actingAs($owner)
+            ->get(route('shop.payments.index'))
+            ->assertOk()
+            ->assertSee('PKO-PAID-01')
+            ->assertSee('pay_Success01')
+            ->assertDontSee('PKO-PEND-02')
+            ->assertDontSee('PKO-FAIL-03')
+            ->assertDontSee('PKO-EXP-04')
+            ->assertDontSee('PKO-REF-05');
+    }
 }

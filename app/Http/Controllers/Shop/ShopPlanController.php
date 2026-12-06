@@ -92,7 +92,14 @@ class ShopPlanController extends Controller
 
         return redirect()
             ->route('shop.plans.index')
-            ->with('success', "Demo plan claimed! Your license code is {$issued['license']->license_code}.");
+            ->with('success', "Demo plan claimed! Your license code is {$issued['license']->license_code}.")
+            ->with('plan_activated_popup', [
+                'shop_name' => $shop->name,
+                'plan_name' => $demoPlan->name,
+                'license_code' => $issued['license']->license_code,
+                'activation_key' => $issued['raw_key'] ?? $issued['license']->decryptPlainKey(),
+                'is_demo' => true,
+            ]);
     }
 
     public function createOrder(Request $request): JsonResponse
@@ -175,10 +182,18 @@ class ShopPlanController extends Controller
             );
         }
 
-        $license = License::where('shop_id', $shop->id)->latest()->first();
+        $license = License::with('plan')->where('shop_id', $shop->id)->latest()->first();
         $code = $license?->license_code ?? '';
+        $planName = $license?->plan?->name ?? 'Subscription';
 
         session()->flash('success', "Plan purchased & activated! Your license code is {$code}.");
+        session()->flash('plan_activated_popup', [
+            'shop_name' => $shop->name,
+            'plan_name' => $planName,
+            'license_code' => $code,
+            'activation_key' => $license?->decryptPlainKey(),
+            'is_demo' => false,
+        ]);
 
         return response()->json([
             'success' => true,

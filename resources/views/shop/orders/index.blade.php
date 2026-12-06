@@ -5,7 +5,12 @@
 @section('content')
 <div class="container py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
-        <h3 class="fw-bold mb-0">Shop Orders</h3>
+        <div>
+            <h3 class="fw-bold mb-0">Shop Orders</h3>
+            @if(!($allowCustomerHistory ?? true))
+                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle mt-1">Showing Last 7 Days (Upgrade to Professional for Full Customer History)</span>
+            @endif
+        </div>
         <a href="{{ route('shop.dashboard') }}" class="btn btn-outline-secondary btn-sm">Back to Dashboard</a>
     </div>
     <div class="card card-pk p-4">

@@ -181,13 +181,14 @@
 <body>
 <div class="shop-shell">
     <aside class="shop-sidebar" id="shopSidebar">
-        <a href="{{ route('shop.dashboard') }}" class="sidebar-brand">
-            @if(!empty($brandLogoUrl))
-                <img src="{{ $brandLogoUrl }}" alt="{{ $brandName ?? 'EazyPrynt' }}" style="height: 32px; width: auto; object-fit: contain; border-radius: 6px;">
+        @php $shopLogoUrl = $dashboardBrandLogoUrl ?: $brandLogoUrl; @endphp
+        <a href="{{ route('shop.dashboard') }}" class="sidebar-brand {{ !empty($shopLogoUrl) ? 'justify-content-center' : '' }}">
+            @if(!empty($shopLogoUrl))
+                <img src="{{ $shopLogoUrl }}" alt="{{ $brandName ?? 'EazyPrynt' }}" style="height: 36px; width: auto; max-width: 185px; object-fit: contain; border-radius: 6px;">
             @else
                 <span class="brand-icon"><i class="bi bi-printer-fill"></i></span>
+                <span>{{ $brandName ?? "EazyPrynt" }}</span>
             @endif
-            <span>{{ $brandName ?? "EazyPrynt" }}</span>
         </a>
         <div class="sidebar-scroll">
             <div class="sidebar-section">Overview</div>
@@ -347,6 +348,7 @@
     const liveUrl = @json(route('shop.revenue.live'));
     const shopId = @json((int) $shop->id);
     const defaultShopName = @json($shop->name);
+    const brandDisplayName = @json($brandName ?? 'EazyPrynt');
     const storageKey = 'pk_last_online_rev_id_' + shopId;
     const cashStorageKey = 'pk_last_cash_order_id_' + shopId;
     let audioCtx = null;
@@ -383,20 +385,95 @@
         } catch (e) {}
     };
 
+    const formatHindiAmount = (amount) => {
+        const num = Math.max(0, Number(amount || 0));
+        const whole = Math.floor(num);
+        const paise = Math.round((num - whole) * 100);
+        return paise > 0 ? `${whole} रुपये ${paise} पैसे` : `${whole} रुपये`;
+    };
+
+    const formatHinglishAmount = (amount) => {
+        const num = Math.max(0, Number(amount || 0));
+        const whole = Math.floor(num);
+        const paise = Math.round((num - whole) * 100);
+        return paise > 0 ? `${whole} rupaye ${paise} paise` : `${whole} rupaye`;
+    };
+
+    const pickBestVoice = (langPrefix) => {
+        try {
+            const voices = window.speechSynthesis.getVoices() || [];
+            const exact = voices.filter(v => (v.lang || '').toLowerCase() === `${langPrefix}-in`);
+            const pool = exact.length ? exact : voices.filter(v => (v.lang || '').toLowerCase().startsWith(langPrefix));
+            if (!pool.length) return null;
+            return pool.find(v => /google|swara|madhur|neerja|natural|online/i.test(v.name || '')) || pool[0];
+        } catch (e) {
+            return null;
+        }
+    };
+
+    if ('speechSynthesis' in window && window.speechSynthesis.onvoiceschanged !== undefined) {
+        window.speechSynthesis.onvoiceschanged = () => {
+            pickBestVoice('hi');
+            pickBestVoice('en');
+        };
+    }
+
+    let speakTimer = null;
     window.printkaroSpeakPayment = function (amount, shopName, playTone = true, mode = 'online') {
         if (playTone) playChime();
         try {
             if (!('speechSynthesis' in window)) return;
+            if (speakTimer) clearTimeout(speakTimer);
             window.speechSynthesis.cancel();
-            const amt = formatSpokenAmount(amount);
-            const text = mode === 'cash'
-                ? `New cash order of ${amt} Rupees at ${shopName || defaultShopName}`
-                : `${amt} Rupees received at ${shopName || defaultShopName}`;
-            const utter = new SpeechSynthesisUtterance(text);
-            utter.lang = 'en-IN';
-            utter.rate = 0.96;
-            utter.pitch = 1.0;
-            window.speechSynthesis.speak(utter);
+
+            // Delay slightly after cancel() so Chrome/Edge does not clip the first syllables
+            speakTimer = setTimeout(() => {
+                try {
+                    const spokenBrand = /^eazyprynt$/i.test(String(brandDisplayName || '').trim())
+                        ? 'Easy Print'
+                        : String(brandDisplayName || 'Easy Print').trim();
+                    const hiVoice = pickBestVoice('hi');
+                    const enVoice = pickBestVoice('en');
+
+                    if (hiVoice) {
+                        const amtHi = formatHindiAmount(amount);
+                        if (mode === 'cash') {
+                            const uCash = new SpeechSynthesisUtterance(`नया कैश ऑर्डर आया है, ${amtHi}। कृपया अप्रूव करें।`);
+                            uCash.voice = hiVoice;
+                            uCash.lang = hiVoice.lang || 'hi-IN';
+                            uCash.rate = 0.98;
+                            uCash.pitch = 1.0;
+                            window.speechSynthesis.speak(uCash);
+                        } else {
+                            if (spokenBrand) {
+                                const uBrand = new SpeechSynthesisUtterance(spokenBrand);
+                                if (enVoice) uBrand.voice = enVoice;
+                                uBrand.lang = enVoice?.lang || 'en-IN';
+                                uBrand.rate = 0.96;
+                                uBrand.pitch = 1.02;
+                                window.speechSynthesis.speak(uBrand);
+                            }
+                            const uOnline = new SpeechSynthesisUtterance(`पर ${amtHi}, ऑनलाइन पेमेंट प्राप्त हुए।`);
+                            uOnline.voice = hiVoice;
+                            uOnline.lang = hiVoice.lang || 'hi-IN';
+                            uOnline.rate = 0.98;
+                            uOnline.pitch = 1.0;
+                            window.speechSynthesis.speak(uOnline);
+                        }
+                    } else {
+                        const amtEn = formatHinglishAmount(amount);
+                        const text = mode === 'cash'
+                            ? `Naya cash order aaya hai, ${amtEn}. Kripya approve karein.`
+                            : `${spokenBrand} par ${amtEn}, online payment prapt hue.`;
+                        const uFallback = new SpeechSynthesisUtterance(text);
+                        if (enVoice) uFallback.voice = enVoice;
+                        uFallback.lang = enVoice?.lang || 'en-IN';
+                        uFallback.rate = 0.95;
+                        uFallback.pitch = 1.0;
+                        window.speechSynthesis.speak(uFallback);
+                    }
+                } catch (e) {}
+            }, playTone ? 260 : 70);
         } catch (e) {}
     };
 

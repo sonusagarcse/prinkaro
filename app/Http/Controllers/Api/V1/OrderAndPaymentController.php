@@ -59,6 +59,15 @@ class OrderAndPaymentController extends Controller
             return response()->json(['success' => false, 'message' => 'Shop is not accepting orders.'], Response::HTTP_FORBIDDEN);
         }
 
+        try {
+            app(\App\Services\PlanQuotaService::class)->assertShopLicenseAllowsOrders($shop);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first() ?: 'Shop license is inactive.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
         $paymentMode = $validated['payment_mode'] ?? Order::MODE_ONLINE;
         $onlineOn = (bool) ($shop->settings?->online_payment_enabled ?? true);
         $cashOn = (bool) ($shop->settings?->cash_payment_enabled ?? false);

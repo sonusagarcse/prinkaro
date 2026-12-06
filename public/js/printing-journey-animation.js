@@ -72,7 +72,7 @@
 
             // 1. QR Standee (Scene 1 visible -> exits smoothly at p=0.28)
             const standeeOut = smoothstep(0.20, 0.30, p);
-            const standeeX = lerp(isMobile ? 76 : 112, isMobile ? 160 : 220, standeeOut);
+            const standeeX = lerp(isMobile ? 105 : 112, isMobile ? 185 : 220, standeeOut);
             const standeeY = lerp(20, 54, standeeOut);
             const standeeRotY = lerp(-18, -42, standeeOut);
             const standeeScale = lerp(1, 0.45, standeeOut);
@@ -90,7 +90,7 @@
             // 2. Smartphone (Scene 1..3 center stage -> shifts left in Scene 4..5)
             const toUpload = smoothstep(0.18, 0.30, p);
             const toPrint = smoothstep(0.68, 0.82, p);
-            const phoneX = lerp(lerp(isMobile ? -50 : -68, 0, toUpload), isMobile ? -88 : -138, toPrint);
+            const phoneX = lerp(lerp(isMobile ? -78 : -68, 0, toUpload), isMobile ? -88 : -138, toPrint);
             const phoneY = lerp(0, 12, toPrint);
             const phoneZ = lerp(lerp(40, 80, toUpload), -80, toPrint);
             const phoneRotY = lerp(lerp(12, -8, smoothstep(0.24, 0.65, p)), 18, toPrint);

@@ -10,7 +10,7 @@
                 <div class="row g-0">
                     <div class="col-lg-5 dark-panel border-0 rounded-0 p-4 p-lg-5 d-flex flex-column justify-content-between">
                         <div>
-                            <span class="badge mb-3" style="background: rgba(225, 29, 72, 0.22); color: #fda4af;">SHOP &amp; ADMIN PORTAL</span>
+                            <span class="badge mb-3" style="background: rgba(225, 29, 72, 0.22); color: #fda4af;">SHOP &amp; STAFF PORTAL</span>
                             <h3 class="fw-bold mb-3">Welcome back to {{ $brandName ?? "EazyPrynt" }}</h3>
                             <p class="small text-white-50 mb-4">
                                 Monitor live print queues, configure smart printer routing, download your QR standee, and track daily UPI revenue.

@@ -4,42 +4,89 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ $brandName ?? "EazyPrynt" }} – QR Se Print Software for Cyber Cafe, CSC &amp; Xerox Shops</title>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    @if(!empty($brandFaviconUrl))
+        <link rel="icon" href="{{ $brandFaviconUrl }}">
+    @endif
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
     <link href="{{ asset('css/printing-journey.css') }}" rel="stylesheet">
     <style>
         :root {
-            --mint-50: #f3fbf6;
-            --mint-100: #e8f6ee;
-            --mint-200: #d1fae5;
-            --slate-50: #f8fafc;
-            --slate-100: #f1f5f9;
-            --slate-200: #e2e8f0;
-            --slate-600: #475569;
-            --slate-700: #334155;
-            --slate-800: #1e293b;
-            --slate-900: #0f172a;
-            --slate-950: #020617;
-            --emerald-500: #22c55e;
-            --emerald-600: #16a34a;
-            --emerald-700: #15803d;
+            --brand-primary-blue: #0B3B8C;
+            --brand-blue: #1976FF;
+            --brand-primary-orange: #FF6A00;
+            --brand-orange: #FF8A3D;
+            --brand-light-blue: #E8F1FF;
+            --brand-bg: #F8FAFF;
+            --brand-text: #1F2937;
+            --mint-50: #F8FAFF;
+            --mint-100: #E8F1FF;
+            --mint-200: #cfe0ff;
+            --slate-50: #F8FAFF;
+            --slate-100: #E8F1FF;
+            --slate-200: #dbe6f7;
+            --slate-600: #4b5563;
+            --slate-700: #374151;
+            --slate-800: #1F2937;
+            --slate-900: #1F2937;
+            --slate-950: #0B3B8C;
+            --emerald-500: #1976FF;
+            --emerald-600: #FF6A00;
+            --emerald-700: #0B3B8C;
+        }
+        html {
+            scroll-behavior: smooth;
+            scroll-padding-top: 84px;
+        }
+        html, body {
+            overflow-x: clip;
+            max-width: 100%;
         }
         body {
-            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-            background-color: #ffffff;
-            color: var(--slate-900);
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: var(--brand-bg);
+            color: var(--brand-text);
             line-height: 1.6;
         }
+        h1, h2, h3, h4, h5, h6, .hero-title, .navbar-brand {
+            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+        }
         .pk-nav-shell {
-            position: sticky;
+            position: fixed;
             top: 0;
+            left: 0;
+            right: 0;
             z-index: 1030;
             padding: 10px 0;
-            transition: transform 0.28s ease, opacity 0.24s ease, padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-            background: rgba(232, 246, 238, 0.85);
+            transition: transform 0.28s ease, opacity 0.24s ease, padding 0.35s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.25s ease;
+            background: rgba(232, 241, 255, 0.88);
             backdrop-filter: blur(12px);
             -webkit-backdrop-filter: blur(12px);
+        }
+        .pk-nav-shell .nav-link {
+            position: relative;
+            padding-bottom: 4px;
+            transition: color 0.2s ease;
+        }
+        .pk-nav-shell .nav-link::after {
+            content: '';
+            position: absolute;
+            left: 0.5rem;
+            right: 0.5rem;
+            bottom: 0;
+            height: 2px;
+            background: var(--brand-primary-orange);
+            border-radius: 999px;
+            transform: scaleX(0);
+            transform-origin: center;
+            transition: transform 0.22s ease;
+        }
+        .pk-nav-shell .nav-link:hover {
+            color: var(--brand-primary-orange) !important;
+        }
+        .pk-nav-shell .nav-link:hover::after {
+            transform: scaleX(1);
         }
         .pk-nav-inner {
             transition: max-width 0.35s cubic-bezier(0.22, 1, 0.36, 1),
@@ -50,6 +97,9 @@
                         padding 0.35s ease;
             border: 1px solid transparent;
         }
+        .pk-nav-shell.has-announcement {
+            top: 38px;
+        }
         .pk-nav-shell.is-scrolled {
             background: transparent;
             backdrop-filter: none;
@@ -58,7 +108,7 @@
         }
         .pk-nav-shell.is-scrolled .pk-nav-inner {
             max-width: 1040px;
-            background: rgba(255, 255, 255, 0.92);
+            background: #ffffff;
             backdrop-filter: blur(18px);
             -webkit-backdrop-filter: blur(18px);
             border: 1px solid rgba(15, 23, 42, 0.08);
@@ -68,60 +118,127 @@
             box-shadow: 0 14px 36px -12px rgba(15, 23, 42, 0.14);
         }
         @media (max-width: 991.98px) {
-            .pk-nav-shell.is-mobile-hidden {
-                transform: translateY(-115%);
-                opacity: 0;
-                pointer-events: none;
-            }
             .pk-nav-shell.is-scrolled .pk-nav-inner {
                 border-radius: 22px;
+            }
+            .pk-nav-shell:not(.is-scrolled) .navbar-collapse.show {
+                background: #ffffff;
+                border-radius: 16px;
+                padding: 12px 16px;
+                margin-top: 8px;
+                box-shadow: 0 12px 28px -8px rgba(11, 59, 140, 0.14);
             }
         }
         .brand-mark {
             width: 36px; height: 36px; border-radius: 10px;
-            background: var(--emerald-600); color: #fff;
+            background: linear-gradient(135deg, var(--brand-primary-blue), var(--brand-blue)); color: #fff;
             display: inline-flex; align-items: center; justify-content: center;
-            box-shadow: 0 6px 14px -4px rgba(22, 163, 74, 0.45);
+            box-shadow: 0 6px 14px -4px rgba(11, 59, 140, 0.4);
         }
         .btn-emerald, .btn-rose {
-            background: var(--emerald-600); color: #fff; border: 0;
+            background: var(--brand-primary-orange); color: #fff; border: 0;
             font-weight: 700; border-radius: 999px; padding: 10px 22px;
             transition: transform 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
         }
         .btn-emerald:hover, .btn-rose:hover {
-            background: var(--emerald-700); color: #fff;
+            background: #e55f00; color: #fff;
             transform: translateY(-1px);
-            box-shadow: 0 10px 22px -8px rgba(22, 163, 74, 0.55);
+            box-shadow: 0 10px 22px -8px rgba(255, 106, 0, 0.55);
         }
+        .btn-brand-blue {
+            background: var(--brand-primary-blue); color: #fff; border: 0;
+            font-weight: 700; border-radius: 999px; padding: 10px 22px;
+        }
+        .btn-brand-blue:hover { background: #082d6b; color: #fff; }
         .btn-clean-outline, .btn-stone-outline {
-            background: #fff; color: var(--slate-900);
-            border: 1px solid var(--slate-200); font-weight: 600; border-radius: 999px; padding: 10px 22px;
+            background: #fff; color: var(--brand-primary-blue);
+            border: 1.5px solid var(--brand-primary-blue); font-weight: 600; border-radius: 999px; padding: 10px 22px;
             transition: background-color 0.2s ease, border-color 0.2s ease;
         }
         .btn-clean-outline:hover, .btn-stone-outline:hover {
-            background: var(--slate-100); color: var(--slate-950); border-color: #cbd5e1;
+            background: var(--brand-light-blue); color: var(--brand-primary-blue); border-color: var(--brand-primary-blue);
         }
         .hero-mint {
+            overflow-x: clip;
+            padding-top: calc(96px + var(--ep-ann-h, 0px)) !important;
             background:
-                radial-gradient(60% 70% at 85% 20%, rgba(34, 197, 94, 0.14), transparent 70%),
-                linear-gradient(180deg, var(--mint-100) 0%, #f5fbf7 75%, #ffffff 100%);
+                radial-gradient(55% 65% at 88% 18%, rgba(25, 118, 255, 0.14), transparent 70%),
+                radial-gradient(45% 55% at 12% 85%, rgba(255, 106, 0, 0.08), transparent 70%),
+                linear-gradient(180deg, var(--brand-light-blue) 0%, var(--brand-bg) 70%, #ffffff 100%);
+        }
+        .hero-pills-marquee {
+            width: 100%;
+            overflow: hidden;
+            -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 10%, #000 90%, transparent 100%);
+            mask-image: linear-gradient(to right, transparent 0%, #000 10%, #000 90%, transparent 100%);
+        }
+        .hero-pills-track {
+            display: flex;
+            flex-wrap: nowrap;
+            width: max-content;
+            gap: 10px;
+            animation: heroPillsScroll 16s linear infinite;
+        }
+        .hero-pills-marquee:hover .hero-pills-track {
+            animation-play-state: paused;
+        }
+        .hero-pills-marquee .check-pill {
+            font-size: 0.78rem;
+            padding: 5px 12px;
+            gap: 5px;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+        @keyframes heroPillsScroll {
+            0% { transform: translateX(0); }
+            100% { transform: translateX(-50%); }
         }
         .hero-title {
-            font-size: clamp(1.78rem, 6.4vw, 3.45rem);
-            font-weight: 800; letter-spacing: -0.035em; line-height: 1.14; color: var(--slate-950);
+            font-size: clamp(2.05rem, 7.6vw, 3.55rem);
+            font-weight: 800; letter-spacing: -0.035em; line-height: 1.12; color: var(--slate-950);
+        }
+        .hero-eyebrow-pill {
+            font-size: 0.78rem;
+            padding: 5px 14px;
+        }
+        @media (max-width: 767.98px) {
+            .hero-eyebrow-pill { font-size: 0.68rem !important; padding: 4px 10px !important; }
         }
         section h2 {
             font-size: clamp(1.38rem, 4.4vw, 2.05rem);
             line-height: 1.22;
             letter-spacing: -0.02em;
         }
+        @keyframes btnLightSweep {
+            0% { transform: translateX(-140%) skewX(-22deg); }
+            55%, 100% { transform: translateX(260%) skewX(-22deg); }
+        }
+        .btn-cta-shine {
+            position: relative;
+        }
+        .btn-cta-shine-track {
+            position: relative;
+            overflow: hidden;
+            display: inline-flex;
+            align-items: center;
+        }
+        .btn-cta-shine-track::before {
+            content: '';
+            position: absolute;
+            top: -20%;
+            bottom: -20%;
+            left: 0;
+            width: 42%;
+            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+            animation: btnLightSweep 2.8s ease-in-out infinite;
+            pointer-events: none;
+        }
         @media (max-width: 767.98px) {
-            .hero-mint { padding-top: 2rem !important; padding-bottom: 2.25rem !important; }
+            .hero-mint { padding-top: 84px !important; padding-bottom: 2.25rem !important; }
             .hero-mint .fs-5 { font-size: 0.98rem !important; line-height: 1.55; }
             .hero-mint .btn-lg { font-size: 0.92rem; padding: 0.65rem 1.25rem; }
             .hero-studio-card { padding: 8px; border-radius: 20px; }
             .hero-float-pill { left: 14px; right: 14px; bottom: 14px; padding: 10px 12px; }
-            .check-pill { font-size: 0.76rem; padding: 5px 11px; }
             .dark-showcase .btn-lg { font-size: 0.88rem !important; padding: 0.72rem 1.1rem !important; width: 100%; justify-content: center; }
             #compare th, #compare td { padding: 0.65rem 0.75rem !important; font-size: 0.8rem; }
         }
@@ -171,10 +288,116 @@
             border-radius: 26px;
         }
         .step-num {
-            width: 36px; height: 36px; border-radius: 12px;
-            background: var(--mint-100); color: var(--emerald-700);
-            font-weight: 800; font-size: 0.9rem;
+            width: 44px; height: 44px; border-radius: 14px;
+            background: linear-gradient(135deg, var(--brand-primary-blue), var(--brand-blue)); color: #fff;
+            font-weight: 800; font-size: 1rem;
             display: inline-flex; align-items: center; justify-content: center;
+            box-shadow: 0 10px 22px -8px rgba(11, 59, 140, 0.45);
+            transition: transform 0.3s ease, background 0.3s ease;
+        }
+        .ep-step-card {
+            position: relative;
+            background: #fff;
+            border: 1px solid var(--slate-200);
+            border-radius: 22px;
+            padding: 1.65rem 1.4rem;
+            transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.3s ease, border-color 0.3s ease;
+            overflow: hidden;
+        }
+        .ep-step-card::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; right: 0; height: 3px;
+            background: linear-gradient(90deg, var(--brand-primary-blue), var(--brand-primary-orange));
+            transform: scaleX(0);
+            transform-origin: left;
+            transition: transform 0.35s ease;
+        }
+        .ep-step-card:hover {
+            transform: translateY(-6px);
+            border-color: rgba(25, 118, 255, 0.35);
+            box-shadow: 0 22px 44px -18px rgba(11, 59, 140, 0.18);
+        }
+        .ep-step-card:hover::before {
+            transform: scaleX(1);
+        }
+        .ep-step-card:hover .step-num {
+            transform: scale(1.08) rotate(-4deg);
+            background: linear-gradient(135deg, var(--brand-primary-orange), var(--brand-orange));
+        }
+        .ep-step-badge {
+            font-size: 0.7rem;
+            font-weight: 800;
+            letter-spacing: 0.08em;
+            color: var(--brand-primary-blue);
+            background: var(--brand-light-blue);
+            padding: 4px 10px;
+            border-radius: 999px;
+        }
+        .ep-sol-icon {
+            width: 48px; height: 48px; border-radius: 14px;
+            background: var(--brand-light-blue); color: var(--brand-primary-blue);
+            display: inline-flex; align-items: center; justify-content: center;
+            font-size: 1.35rem;
+            transition: transform 0.25s ease, background-color 0.25s ease, color 0.25s ease;
+        }
+        .stone-card:hover .ep-sol-icon {
+            transform: translateY(-2px);
+            background: var(--brand-primary-orange);
+            color: #fff;
+        }
+        .ep-section-band {
+            padding-top: 5.5rem !important;
+            padding-bottom: 5.5rem !important;
+        }
+        @media (max-width: 767.98px) {
+            .ep-section-band {
+                padding-top: 3.75rem !important;
+                padding-bottom: 3.75rem !important;
+            }
+        }
+        .ep-reveal {
+            opacity: 0;
+            transform: translateY(24px);
+            will-change: transform, opacity;
+            transition: opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1), transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .ep-reveal.is-visible {
+            opacity: 1;
+            transform: translateY(0);
+        }
+        .ep-wave-word {
+            position: relative;
+            display: inline-block;
+            color: var(--brand-primary-orange);
+            padding-bottom: 6px;
+        }
+        .ep-wave-svg {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: -1px;
+            width: 100%;
+            height: 11px;
+            overflow: visible;
+            pointer-events: none;
+        }
+        .ep-wave-svg path {
+            fill: none;
+            stroke: var(--brand-primary-orange);
+            stroke-width: 3.2;
+            stroke-linecap: round;
+            stroke-dasharray: 240;
+            stroke-dashoffset: 240;
+            transition: stroke-dashoffset 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.15s;
+        }
+        .ep-wave-word.is-visible .ep-wave-svg path,
+        .ep-reveal.is-visible .ep-wave-svg path {
+            stroke-dashoffset: 0;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .ep-reveal { opacity: 1; transform: none; transition: none; }
+            .ep-wave-svg path { stroke-dashoffset: 0; transition: none; }
         }
         .check-pill {
             display: inline-flex; align-items: center; gap: 6px;
@@ -184,8 +407,69 @@
             box-shadow: 0 4px 12px -6px rgba(15, 23, 42, 0.08);
         }
         .pricing-featured {
-            border: 2px solid var(--emerald-600);
-            box-shadow: 0 20px 42px -14px rgba(22, 163, 74, 0.18);
+            border: 2px solid var(--brand-primary-blue);
+            box-shadow: 0 20px 42px -14px rgba(11, 59, 140, 0.18);
+        }
+        .ep-faq-list {
+            display: grid;
+            gap: 14px;
+        }
+        .ep-faq-card {
+            background: #ffffff;
+            border: 1px solid var(--slate-200);
+            border-radius: 20px !important;
+            overflow: hidden;
+            box-shadow: 0 10px 28px -18px rgba(11, 59, 140, 0.14);
+            transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.25s ease;
+        }
+        .ep-faq-card:hover {
+            border-color: rgba(25, 118, 255, 0.35);
+            box-shadow: 0 18px 36px -18px rgba(11, 59, 140, 0.2);
+        }
+        .ep-faq-btn {
+            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+            font-size: 1.12rem !important;
+            font-weight: 700 !important;
+            color: var(--brand-primary-blue) !important;
+            padding: 1.35rem 1.65rem !important;
+            background: #ffffff !important;
+            gap: 14px;
+        }
+        .ep-faq-btn:not(.collapsed) {
+            background: linear-gradient(90deg, var(--brand-light-blue) 0%, #ffffff 100%) !important;
+            color: var(--brand-primary-blue) !important;
+            box-shadow: none !important;
+        }
+        .ep-faq-btn:focus {
+            box-shadow: none !important;
+        }
+        .ep-faq-num {
+            width: 34px; height: 34px; border-radius: 10px;
+            background: var(--brand-light-blue); color: var(--brand-primary-blue);
+            font-size: 0.82rem; font-weight: 800;
+            display: inline-flex; align-items: center; justify-content: center;
+            flex-shrink: 0;
+            transition: background-color 0.25s ease, color 0.25s ease;
+        }
+        .ep-faq-btn:not(.collapsed) .ep-faq-num {
+            background: var(--brand-primary-orange);
+            color: #ffffff;
+        }
+        .ep-faq-body {
+            font-size: 1.04rem !important;
+            line-height: 1.72;
+            color: var(--brand-text);
+            background: #F8FAFF;
+            border-top: 1px solid rgba(25, 118, 255, 0.14);
+            padding: 1.25rem 1.65rem 1.45rem 4.65rem !important;
+        }
+        .ep-faq-answer-box {
+            border-left: 3px solid var(--brand-primary-orange);
+            padding-left: 14px;
+        }
+        @media (max-width: 767.98px) {
+            .ep-faq-btn { font-size: 1rem !important; padding: 1.1rem 1.15rem !important; }
+            .ep-faq-body { font-size: 0.96rem !important; padding: 1rem 1.15rem 1.2rem 1.15rem !important; }
         }
         .accordion-button:not(.collapsed) {
             background-color: var(--mint-50);
@@ -195,18 +479,21 @@
     </style>
 </head>
 <body>
-@if(!empty($site['announcement_banner']))
-    <div class="text-center py-2 px-3 small fw-semibold text-white" style="background: var(--slate-900);">
-        {{ $site['announcement_banner'] }}
-    </div>
-@endif
+@php
+    $announcementText = trim((string) ($site['announcement_banner'] ?? ''));
+@endphp
+@include('partials.announcement-banner')
 
-<header id="pkNavbar" class="pk-nav-shell">
+<header id="pkNavbar" class="pk-nav-shell {{ $announcementText !== '' ? 'has-announcement' : '' }}">
     <nav class="navbar navbar-expand-lg py-1">
         <div class="container pk-nav-inner py-1">
             <a class="navbar-brand d-flex align-items-center gap-2 fw-bold text-dark" href="{{ route('home') }}">
-                <span class="brand-mark"><i class="bi bi-qr-code-scan"></i></span>
-                <span>{{ $site['site_brand_name'] }}</span>
+                @if(!empty($brandLogoUrl))
+                    <img src="{{ $brandLogoUrl }}" alt="{{ $site['site_brand_name'] }}" style="height: 38px; width: auto; max-width: 190px; object-fit: contain;">
+                @else
+                    <span class="brand-mark"><i class="bi bi-qr-code-scan"></i></span>
+                    <span style="color: var(--brand-primary-blue);">{{ $site['site_brand_name'] }}</span>
+                @endif
             </a>
             <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav">
                 <span class="navbar-toggler-icon"></span>
@@ -234,49 +521,48 @@
 
 <section class="hero-mint py-5">
     <div class="container py-lg-4">
-        <div class="row align-items-center g-5">
-            <div class="col-lg-6">
-                <div class="d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill bg-white border mb-3 small fw-semibold shadow-sm">
-                    <span class="rounded-circle bg-success d-inline-block" style="width:8px;height:8px;"></span>
-                    <span>{{ $site['hero_badge'] }}</span>
+        <div class="row align-items-center g-4 g-lg-5">
+            <div class="col-lg-6 text-center text-lg-start">
+                <div class="d-inline-flex align-items-center gap-2 rounded-pill bg-white border mb-3 fw-semibold shadow-sm hero-eyebrow-pill" style="border-color: rgba(11, 59, 140, 0.15) !important;">
+                    <span class="rounded-circle d-inline-block flex-shrink-0" style="width:7px;height:7px;background: var(--brand-primary-orange);"></span>
+                    <span style="color: var(--brand-primary-blue);">{{ $site['hero_badge'] }}</span>
                 </div>
                 <h1 class="hero-title mb-3">
                     {{ $site['hero_title_line1'] }}<br>
                     <span style="color: var(--emerald-600);">{{ $site['hero_title_highlight'] }}</span> {{ $site['hero_title_line2'] }}
                 </h1>
-                <p class="fs-5 mb-4" style="color: var(--slate-600); max-width: 580px;">
+                <p class="fs-5 mb-4 mx-auto mx-lg-0" style="color: var(--slate-600); max-width: 580px;">
                     {{ $site['hero_subtitle'] }}
                 </p>
-                <div class="d-flex flex-wrap gap-3 mb-4">
-                    <a href="{{ route('register') }}" class="btn btn-emerald btn-lg px-4">
-                        {{ $site['hero_cta_primary'] }} <i class="bi bi-arrow-right ms-1"></i>
+                <div class="d-flex flex-wrap gap-3 mb-4 justify-content-center justify-content-lg-start align-items-center">
+                    <a href="{{ route('register') }}" class="btn btn-emerald btn-lg p-0 position-relative d-inline-flex align-items-center btn-cta-shine">
+                        <span class="btn-cta-shine-track px-4 py-2 rounded-pill">
+                            <span>{{ $site['hero_cta_primary'] }}</span>
+                            <i class="bi bi-arrow-right ms-2"></i>
+                        </span>
+                        <span class="position-absolute top-0 end-0 translate-middle-y badge rounded-pill shadow-sm" style="background: var(--brand-primary-blue); color: #fff; font-size: 0.64rem; padding: 4px 8px; right: -8px !important; top: -2px !important; letter-spacing: 0.03em; z-index: 2;">
+                            It's Free
+                        </span>
                     </a>
                     <a href="#how-it-works" class="btn btn-clean-outline btn-lg px-4">
                         {{ $site['hero_cta_secondary'] }}
                     </a>
                 </div>
-                <div class="d-flex flex-wrap gap-2">
-                    <span class="check-pill"><i class="bi bi-check-circle-fill text-success"></i> {{ $site['hero_pill_1'] }}</span>
-                    <span class="check-pill"><i class="bi bi-check-circle-fill text-success"></i> {{ $site['hero_pill_2'] }}</span>
-                    <span class="check-pill"><i class="bi bi-check-circle-fill text-success"></i> {{ $site['hero_pill_3'] }}</span>
+                <div class="hero-pills-marquee">
+                    <div class="hero-pills-track justify-content-lg-start">
+                        <span class="check-pill"><i class="bi bi-check-circle-fill" style="color: var(--brand-blue);"></i> {{ $site['hero_pill_1'] }}</span>
+                        <span class="check-pill"><i class="bi bi-check-circle-fill" style="color: var(--brand-blue);"></i> {{ $site['hero_pill_2'] }}</span>
+                        <span class="check-pill"><i class="bi bi-check-circle-fill" style="color: var(--brand-blue);"></i> {{ $site['hero_pill_3'] }}</span>
+                        <span class="check-pill hero-pills-dup" aria-hidden="true"><i class="bi bi-check-circle-fill" style="color: var(--brand-blue);"></i> {{ $site['hero_pill_1'] }}</span>
+                        <span class="check-pill hero-pills-dup" aria-hidden="true"><i class="bi bi-check-circle-fill" style="color: var(--brand-blue);"></i> {{ $site['hero_pill_2'] }}</span>
+                        <span class="check-pill hero-pills-dup" aria-hidden="true"><i class="bi bi-check-circle-fill" style="color: var(--brand-blue);"></i> {{ $site['hero_pill_3'] }}</span>
+                    </div>
                 </div>
             </div>
 
             <div class="col-lg-6">
                 <div class="hero-studio-card">
                     <img src="{{ asset('images/hero-printkaro.jpg') }}" alt="{{ $brandName ?? "EazyPrynt" }} QR Automated Print Counter" class="hero-studio-img">
-                    <div class="hero-float-pill">
-                        <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap">
-                            <div>
-                                <div class="text-uppercase fw-bold" style="font-size: 0.68rem; color: var(--emerald-700); letter-spacing: .06em;">Counter Standee Preview &bull; {{ $site['demo_shop_name'] }}</div>
-                                <div class="fw-bold text-dark small">{{ $site['demo_file_name'] }} <span class="text-muted fw-normal">&bull; A4 &bull; B&amp;W &bull; 2 Pages</span></div>
-                            </div>
-                            <div class="text-end">
-                                <span class="badge rounded-pill" style="background: var(--mint-100); color: var(--emerald-700);">PAID ₹{{ $site['demo_amount'] }}</span>
-                                <div class="text-success fw-bold" style="font-size: 0.72rem;">Auto-routed in 0.4s &rarr; Printing</div>
-                            </div>
-                        </div>
-                    </div>
                 </div>
             </div>
         </div>
@@ -285,66 +571,81 @@
 
 <x-printing-journey-3d />
 
-<section id="how-it-works" class="py-5 border-top border-bottom bg-white">
+<section id="how-it-works" class="ep-section-band border-top border-bottom" style="background: linear-gradient(180deg, #ffffff 0%, var(--brand-bg) 100%);">
     <div class="container py-2">
-        <div class="mb-4">
-            <h2 class="fw-extrabold mb-1" style="font-weight: 800;">How {{ $brandName ?? "EazyPrynt" }} Automates Your Counter</h2>
-            <p class="text-muted mb-0">4 steps from customer's phone to physical paper — without touching your PC.</p>
+        <div class="mb-5 text-center ep-reveal">
+            <span class="d-inline-block rounded-pill px-3 py-1 mb-2 small fw-bold" style="background: var(--brand-light-blue); color: var(--brand-primary-blue); letter-spacing: 0.06em; font-size: 0.72rem;">4-STEP AUTOMATION</span>
+            <h2 class="fw-extrabold mb-2" style="font-weight: 800; color: var(--brand-primary-blue);">
+                How {{ $brandName ?? "EazyPrynt" }} <span class="ep-wave-word">Automates<svg class="ep-wave-svg" viewBox="0 0 180 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 10 Q 30 2, 60 8 T 120 8 T 178 6"/></svg></span> Your Counter
+            </h2>
+            <p class="text-muted mb-0 mx-auto" style="max-width: 560px;">4 steps from customer's phone to physical paper — without touching your PC.</p>
         </div>
-        <div class="row g-3">
-            <div class="col-md-6 col-lg-3">
-                <div class="stone-card p-4 h-100">
-                    <div class="step-num mb-3">1</div>
-                    <h6 class="fw-bold">Scan Shop QR</h6>
+        <div class="row g-3 g-lg-4 text-center text-lg-start">
+            <div class="col-md-6 col-lg-3 ep-reveal" style="transition-delay: 0ms;">
+                <div class="ep-step-card h-100">
+                    <div class="d-flex align-items-center justify-content-center justify-content-lg-between mb-3 gap-2">
+                        <div class="step-num"><i class="bi bi-qr-code-scan"></i></div>
+                        <span class="ep-step-badge">STEP 01</span>
+                    </div>
+                    <h6 class="fw-bold mb-2">Scan Shop QR</h6>
                     <p class="small text-muted mb-0">Customer scans your laminated QR standee using phone camera or Google Lens. Opens in mobile browser.</p>
                 </div>
             </div>
-            <div class="col-md-6 col-lg-3">
-                <div class="stone-card p-4 h-100">
-                    <div class="step-num mb-3">2</div>
-                    <h6 class="fw-bold">Upload &amp; Configure</h6>
-                    <p class="small text-muted mb-0">Uploads PDF or photo privately. Picks A4/A3, B&amp;W/Color, Single/Double side, and page range.</p>
+            <div class="col-md-6 col-lg-3 ep-reveal" style="transition-delay: 80ms;">
+                <div class="ep-step-card h-100">
+                    <div class="d-flex align-items-center justify-content-center justify-content-lg-between mb-3 gap-2">
+                        <div class="step-num"><i class="bi bi-cloud-arrow-up"></i></div>
+                        <span class="ep-step-badge">STEP 02</span>
+                    </div>
+                    <h6 class="fw-bold mb-2">Upload &amp; Configure</h6>
+                    <p class="small text-muted mb-0">Uploads PDF, Photo, or ID Card privately. Picks paper size, B&amp;W/Color, Single/Double side, and range.</p>
                 </div>
             </div>
-            <div class="col-md-6 col-lg-3">
-                <div class="stone-card p-4 h-100">
-                    <div class="step-num mb-3">3</div>
-                    <h6 class="fw-bold">Instant UPI Payment</h6>
-                    <p class="small text-muted mb-0">Server calculates exact price and verifies Razorpay UPI/Card payment before queuing the job.</p>
+            <div class="col-md-6 col-lg-3 ep-reveal" style="transition-delay: 160ms;">
+                <div class="ep-step-card h-100">
+                    <div class="d-flex align-items-center justify-content-center justify-content-lg-between mb-3 gap-2">
+                        <div class="step-num"><i class="bi bi-lightning-charge"></i></div>
+                        <span class="ep-step-badge">STEP 03</span>
+                    </div>
+                    <h6 class="fw-bold mb-2">Instant UPI / Cash</h6>
+                    <p class="small text-muted mb-0">Server calculates exact price and verifies Razorpay/Cashfree UPI payment (or counter Cash approval).</p>
                 </div>
             </div>
-            <div class="col-md-6 col-lg-3">
-                <div class="stone-card p-4 h-100">
-                    <div class="step-num mb-3">4</div>
-                    <h6 class="fw-bold">Auto-Print &amp; Load Balance</h6>
-                    <p class="small text-muted mb-0">Smart Router picks the fastest compatible printer and Windows Print Agent submits it automatically.</p>
+            <div class="col-md-6 col-lg-3 ep-reveal" style="transition-delay: 240ms;">
+                <div class="ep-step-card h-100">
+                    <div class="d-flex align-items-center justify-content-center justify-content-lg-between mb-3 gap-2">
+                        <div class="step-num"><i class="bi bi-printer"></i></div>
+                        <span class="ep-step-badge">STEP 04</span>
+                    </div>
+                    <h6 class="fw-bold mb-2">Auto-Print &amp; Route</h6>
+                    <p class="small text-muted mb-0">Smart Router picks the fastest compatible printer and Windows Print Agent prints automatically.</p>
                 </div>
             </div>
         </div>
     </div>
 </section>
 
-<section class="py-5">
+<section class="ep-section-band">
     <div class="container">
-        <div class="dark-showcase p-4 p-lg-5 position-relative overflow-hidden" style="background: radial-gradient(75% 90% at 100% 0%, rgba(22, 163, 74, 0.18), transparent 60%), linear-gradient(135deg, #0f172a 0%, #0b1320 100%); border: 1px solid rgba(255,255,255,0.08);">
+        <div class="dark-showcase p-4 p-lg-5 position-relative overflow-hidden ep-reveal" style="background: linear-gradient(135deg, #0B3B8C 0%, #092b66 65%, #FF6A00 140%); border: 1px solid rgba(255,255,255,0.12);">
             <div class="row align-items-center g-4 g-lg-5">
-                <div class="col-lg-7">
-                    <span class="badge rounded-pill px-3 py-2 mb-3 fw-semibold" style="background: rgba(34, 197, 94, 0.14); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.28); letter-spacing: 0.06em;">
+                <div class="col-lg-7 text-center text-lg-start">
+                    <span class="badge rounded-pill px-3 py-2 mb-3 fw-semibold" style="background: rgba(255, 106, 0, 0.18); color: #ffd4b3; border: 1px solid rgba(255, 138, 61, 0.4); letter-spacing: 0.06em;">
                         <i class="bi bi-windows me-1"></i> WINDOWS PRINT AGENT
                     </span>
                     <h2 class="fw-bold mb-2" style="letter-spacing: -0.025em;">Auto-Print Across Multiple Printers</h2>
-                    <p class="text-white-50 mb-4" style="max-width: 480px;">
+                    <p class="text-white-50 mb-4 mx-auto mx-lg-0" style="max-width: 480px;">
                         Automatically picks the fastest idle printer, balances queues, and prints paid jobs in seconds.
                     </p>
 
-                    <div class="d-flex flex-wrap gap-3 small text-white-50 mb-4">
-                        <span><i class="bi bi-check-circle-fill text-success me-1"></i> Smart Load Balancing</span>
-                        <span><i class="bi bi-check-circle-fill text-success me-1"></i> Auto Paper Failover</span>
-                        <span><i class="bi bi-check-circle-fill text-success me-1"></i> Encrypted Outbound Sync</span>
+                    <div class="d-flex flex-wrap gap-3 small text-white-50 mb-4 justify-content-center justify-content-lg-start">
+                        <span><i class="bi bi-check-circle-fill me-1" style="color: var(--brand-orange);"></i> Smart Load Balancing</span>
+                        <span><i class="bi bi-check-circle-fill me-1" style="color: var(--brand-orange);"></i> Auto Paper Failover</span>
+                        <span><i class="bi bi-check-circle-fill me-1" style="color: var(--brand-orange);"></i> Encrypted Outbound Sync</span>
                     </div>
 
-                    <div class="d-flex flex-wrap align-items-center gap-3">
-                        <a href="{{ route('agent.download') }}" class="btn btn-lg d-inline-flex align-items-center gap-2 px-4 py-3 fw-bold rounded-pill text-white" style="background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%); border: 1px solid rgba(255, 255, 255, 0.28); box-shadow: 0 14px 34px -6px rgba(34, 197, 94, 0.6);">
+                    <div class="d-flex flex-wrap align-items-center gap-3 justify-content-center justify-content-lg-start">
+                        <a href="{{ route('agent.download') }}" class="btn btn-lg d-inline-flex align-items-center gap-2 px-4 py-3 fw-bold rounded-pill text-white btn-cta-shine-track" style="background: linear-gradient(135deg, #FF6A00 0%, #FF8A3D 100%); border: 1px solid rgba(255, 255, 255, 0.28); box-shadow: 0 14px 34px -6px rgba(255, 106, 0, 0.55);">
                             <i class="bi bi-windows fs-5"></i>
                             <span>Download Windows Print Agent (.exe)</span>
                             <i class="bi bi-download ms-1"></i>
@@ -354,26 +655,26 @@
                 </div>
 
                 <div class="col-lg-5">
-                    <div class="p-3 p-sm-4 rounded-4" style="background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.1); backdrop-filter: blur(10px);">
+                    <div class="p-3 p-sm-4 rounded-4" style="background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); backdrop-filter: blur(10px);">
                         <div class="d-flex justify-content-between align-items-center mb-3">
                             <span class="small fw-semibold text-white-50">Smart Queue Router</span>
-                            <span class="badge rounded-pill" style="background: rgba(34, 197, 94, 0.18); color: #4ade80;">
+                            <span class="badge rounded-pill" style="background: rgba(25, 118, 255, 0.25); color: #93c5fd;">
                                 <i class="bi bi-circle-fill me-1" style="font-size: 0.45rem;"></i> Live
                             </span>
                         </div>
 
                         <div class="d-grid gap-2 small">
-                            <div class="d-flex justify-content-between align-items-center px-3 py-2 rounded-3" style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);">
+                            <div class="d-flex justify-content-between align-items-center px-3 py-2 rounded-3" style="background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);">
                                 <span class="text-white-50"><i class="bi bi-printer me-2"></i>Canon Color <span class="opacity-75">(10 queued)</span></span>
                                 <span class="text-warning fw-semibold">Busy</span>
                             </div>
-                            <div class="d-flex justify-content-between align-items-center px-3 py-2 rounded-3" style="background: rgba(34, 197, 94, 0.14); border: 1px solid rgba(34, 197, 94, 0.4);">
-                                <span class="text-white fw-semibold"><i class="bi bi-printer-fill text-success me-2"></i>Epson Color <span class="text-white-50 fw-normal">(2 queued)</span></span>
-                                <span class="badge rounded-pill bg-success">Selected &check;</span>
+                            <div class="d-flex justify-content-between align-items-center px-3 py-2 rounded-3" style="background: rgba(255, 106, 0, 0.16); border: 1px solid rgba(255, 138, 61, 0.55);">
+                                <span class="text-white fw-semibold"><i class="bi bi-printer-fill me-2" style="color: var(--brand-orange);"></i>Epson Color <span class="text-white-50 fw-normal">(2 queued)</span></span>
+                                <span class="badge rounded-pill" style="background: var(--brand-primary-orange);">Selected &check;</span>
                             </div>
-                            <div class="d-flex justify-content-between align-items-center px-3 py-2 rounded-3" style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);">
+                            <div class="d-flex justify-content-between align-items-center px-3 py-2 rounded-3" style="background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);">
                                 <span class="text-white-50"><i class="bi bi-printer me-2"></i>HP LaserJet <span class="opacity-75">(B&amp;W)</span></span>
-                                <span class="text-secondary">Standby</span>
+                                <span class="text-white-50">Standby</span>
                             </div>
                         </div>
                     </div>
@@ -383,38 +684,43 @@
     </div>
 </section>
 
-<section id="compare" class="py-5 bg-white border-top border-bottom">
-    <div class="container">
-        <h2 class="fw-bold mb-4">Traditional Counter vs {{ $brandName ?? "EazyPrynt" }} Automated Kiosk</h2>
+<section id="compare" class="ep-section-band bg-white border-top border-bottom">
+    <div class="container ep-reveal">
+        <div class="text-center mb-5">
+            <h2 class="fw-bold mb-1" style="color: var(--brand-primary-blue);">
+                Traditional Counter vs <span class="ep-wave-word">Automated Kiosk<svg class="ep-wave-svg" viewBox="0 0 180 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 10 Q 30 2, 60 8 T 120 8 T 178 6"/></svg></span>
+            </h2>
+            <p class="text-muted small mb-0">See how {{ $brandName ?? "EazyPrynt" }} eliminates counter delays &amp; WhatsApp chaos.</p>
+        </div>
         <div class="table-responsive stone-card">
             <table class="table mb-0 align-middle">
-                <thead style="background: var(--mint-50);">
+                <thead style="background: var(--brand-light-blue);">
                     <tr>
                         <th class="p-3">Daily Counter Problem</th>
                         <th class="p-3 text-muted">Traditional (WhatsApp / Pendrive)</th>
-                        <th class="p-3" style="color: var(--emerald-700);">{{ $brandName ?? "EazyPrynt" }} Automated</th>
+                        <th class="p-3" style="color: var(--brand-primary-blue);">{{ $brandName ?? "EazyPrynt" }} Automated</th>
                     </tr>
                 </thead>
                 <tbody class="small">
                     <tr>
                         <td class="p-3 fw-semibold">Receiving Customer Files</td>
                         <td class="p-3 text-muted">Save number, WhatsApp chat, or risky USB pendrive</td>
-                        <td class="p-3 fw-semibold text-success">1-second QR scan &amp; direct browser upload</td>
+                        <td class="p-3 fw-semibold" style="color: var(--brand-primary-blue);"><i class="bi bi-check-circle-fill me-1" style="color: var(--brand-blue);"></i>1-second QR scan &amp; direct browser upload</td>
                     </tr>
                     <tr>
                         <td class="p-3 fw-semibold">Privacy (Aadhaar / PAN)</td>
                         <td class="p-3 text-muted">Files stay forever in Downloads &amp; WhatsApp history</td>
-                        <td class="p-3 fw-semibold text-success">Private storage + automatic retention deletion</td>
+                        <td class="p-3 fw-semibold" style="color: var(--brand-primary-blue);"><i class="bi bi-check-circle-fill me-1" style="color: var(--brand-blue);"></i>Private storage + automatic retention deletion</td>
                     </tr>
                     <tr>
                         <td class="p-3 fw-semibold">Payment &amp; Billing</td>
                         <td class="p-3 text-muted">Manual page counting &amp; change arguments</td>
-                        <td class="p-3 fw-semibold text-success">Exact page-based UPI payment before printing</td>
+                        <td class="p-3 fw-semibold" style="color: var(--brand-primary-blue);"><i class="bi bi-check-circle-fill me-1" style="color: var(--brand-blue);"></i>Exact page-based UPI payment before printing</td>
                     </tr>
                     <tr>
                         <td class="p-3 fw-semibold">Multiple Printers</td>
                         <td class="p-3 text-muted">Manually pick printer every time</td>
-                        <td class="p-3 fw-semibold text-success">Smart Load Balancing, Priority &amp; Auto-Fallback</td>
+                        <td class="p-3 fw-semibold" style="color: var(--brand-primary-blue);"><i class="bi bi-check-circle-fill me-1" style="color: var(--brand-blue);"></i>Smart Load Balancing, Priority &amp; Auto-Fallback</td>
                     </tr>
                 </tbody>
             </table>
@@ -422,34 +728,39 @@
     </div>
 </section>
 
-<section id="solutions" class="py-5">
+<section id="solutions" class="ep-section-band">
     <div class="container">
-        <h2 class="fw-bold mb-4">Built for Every Indian Print Counter</h2>
-        <div class="row g-3">
-            <div class="col-md-3">
+        <div class="text-center mb-5 ep-reveal">
+            <h2 class="fw-bold mb-1" style="color: var(--brand-primary-blue);">
+                Built for Every <span class="ep-wave-word">Indian Print Counter<svg class="ep-wave-svg" viewBox="0 0 180 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 10 Q 30 2, 60 8 T 120 8 T 178 6"/></svg></span>
+            </h2>
+            <p class="text-muted small mb-0">Designed for cyber cafes, CSC operators, and busy xerox stores.</p>
+        </div>
+        <div class="row g-3 text-center text-lg-start">
+            <div class="col-md-6 col-lg-3 ep-reveal" style="transition-delay: 0ms;">
                 <div class="stone-card p-4 h-100">
-                    <i class="bi bi-pc-display fs-3 mb-2 d-block" style="color: var(--emerald-600);"></i>
+                    <div class="ep-sol-icon mb-3"><i class="bi bi-pc-display"></i></div>
                     <h6 class="fw-bold">Cyber Cafes</h6>
                     <p class="small text-muted mb-0">Stop crowding at your main PC during exam form &amp; admit card rush.</p>
                 </div>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-6 col-lg-3 ep-reveal" style="transition-delay: 80ms;">
                 <div class="stone-card p-4 h-100">
-                    <i class="bi bi-building-check fs-3 mb-2 d-block" style="color: var(--emerald-600);"></i>
+                    <div class="ep-sol-icon mb-3"><i class="bi bi-building-check"></i></div>
                     <h6 class="fw-bold">CSC &amp; Digital Seva</h6>
                     <p class="small text-muted mb-0">Keep working on e-Mitra / Jan Seva portals while walk-in prints run automatically.</p>
                 </div>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-6 col-lg-3 ep-reveal" style="transition-delay: 160ms;">
                 <div class="stone-card p-4 h-100">
-                    <i class="bi bi-files fs-3 mb-2 d-block" style="color: var(--emerald-600);"></i>
+                    <div class="ep-sol-icon mb-3"><i class="bi bi-files"></i></div>
                     <h6 class="fw-bold">College Xerox Shops</h6>
                     <p class="small text-muted mb-0">Handle 50-page notes, double-sided discounts, and multi-printer queues effortlessly.</p>
                 </div>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-6 col-lg-3 ep-reveal" style="transition-delay: 240ms;">
                 <div class="stone-card p-4 h-100">
-                    <i class="bi bi-shop fs-3 mb-2 d-block" style="color: var(--emerald-600);"></i>
+                    <div class="ep-sol-icon mb-3"><i class="bi bi-shop"></i></div>
                     <h6 class="fw-bold">Multi-Branch Stores</h6>
                     <p class="small text-muted mb-0">Manage staff roles, printers, pricing, and revenue reports from one cloud dashboard.</p>
                 </div>
@@ -458,31 +769,33 @@
     </div>
 </section>
 
-<section id="pricing" class="py-5 bg-white border-top border-bottom">
+<section id="pricing" class="ep-section-band bg-white border-top border-bottom">
     <div class="container">
-        <div class="mb-4">
-            <h2 class="fw-bold mb-1">Simple, Flat Pricing — 0% Commission</h2>
+        <div class="mb-5 text-center ep-reveal">
+            <h2 class="fw-bold mb-1" style="color: var(--brand-primary-blue);">
+                Simple, Flat Pricing — <span class="ep-wave-word">0% Commission<svg class="ep-wave-svg" viewBox="0 0 180 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 10 Q 30 2, 60 8 T 120 8 T 178 6"/></svg></span>
+            </h2>
             <p class="text-muted mb-0">You keep 100% of your printing earnings. Upgrade or cancel anytime.</p>
         </div>
         <div class="row g-4">
             @foreach($plans as $plan)
-                <div class="col-md-4">
-                    <div class="stone-card p-4 h-100 d-flex flex-column {{ $plan->slug === 'professional' ? 'pricing-featured' : '' }}">
-                        <div class="d-flex justify-content-between align-items-center mb-2">
+                <div class="col-md-4 ep-reveal">
+                    <div class="stone-card p-4 h-100 d-flex flex-column text-center text-md-start {{ $plan->slug === 'professional' ? 'pricing-featured' : '' }}">
+                        <div class="d-flex justify-content-between align-items-center mb-2 gap-2 flex-wrap justify-content-center justify-content-md-between">
                             <h5 class="fw-bold mb-0">{{ $plan->name }}</h5>
                             @if($plan->slug === 'professional')
-                                <span class="badge rounded-pill" style="background: var(--emerald-600);">MOST POPULAR</span>
+                                <span class="badge rounded-pill" style="background: var(--brand-primary-orange);">MOST POPULAR</span>
                             @endif
                         </div>
                         <p class="small text-muted">{{ $plan->description }}</p>
-                        <div class="fs-2 fw-extrabold mb-3" style="font-weight: 800;">
+                        <div class="fs-2 fw-extrabold mb-3" style="font-weight: 800; color: var(--brand-primary-blue);">
                             ₹{{ number_format((float) $plan->price_monthly, 0) }}<span class="fs-6 fw-normal text-muted">/month</span>
                         </div>
-                        <ul class="list-unstyled small d-grid gap-2 mb-4">
-                            <li><i class="bi bi-check2 text-success me-1"></i> {{ $plan->max_devices }} Windows Print Agent(s)</li>
-                            <li><i class="bi bi-check2 text-success me-1"></i> Up to {{ $plan->max_printers }} Printer(s)</li>
+                        <ul class="list-unstyled small d-grid gap-2 mb-4 text-start">
+                            <li><i class="bi bi-check2-circle me-1" style="color: var(--brand-blue);"></i> {{ $plan->max_devices }} Windows Print Agent(s)</li>
+                            <li><i class="bi bi-check2-circle me-1" style="color: var(--brand-blue);"></i> Up to {{ $plan->max_printers }} Printer(s)</li>
                             @foreach($plan->features ?? [] as $feat)
-                                <li><i class="bi bi-check2 text-success me-1"></i> {{ $feat }}</li>
+                                <li><i class="bi bi-check2-circle me-1" style="color: var(--brand-blue);"></i> {{ $feat }}</li>
                             @endforeach
                         </ul>
                         <a href="{{ route('register') }}" class="btn {{ $plan->slug === 'professional' ? 'btn-rose' : 'btn-stone-outline' }} mt-auto w-100">
@@ -495,16 +808,16 @@
     </div>
 </section>
 
-<section id="reviews" class="py-5 border-top bg-white">
-    <div class="container mb-4">
-        <div class="d-flex flex-wrap justify-content-between align-items-end gap-2">
-            <div>
-                <span class="pj3d-eyebrow mb-2">Verified Shop Owners</span>
-                <h2 class="fw-bold mb-1">Trusted by Cyber Cafes &amp; Print Shops</h2>
-                <p class="text-muted mb-0 small">Real feedback submitted directly from {{ $brandName ?? "EazyPrynt" }} shop dashboards.</p>
-            </div>
+<section id="reviews" class="ep-section-band border-top bg-white">
+    <div class="container mb-5">
+        <div class="text-center ep-reveal">
+            <span class="d-inline-block rounded-pill px-3 py-1 mb-2 small fw-bold" style="background: var(--brand-light-blue); color: var(--brand-primary-blue); letter-spacing: 0.06em; font-size: 0.72rem;">VERIFIED SHOP OWNERS</span>
+            <h2 class="fw-bold mb-1" style="color: var(--brand-primary-blue);">
+                Trusted by <span class="ep-wave-word">Cyber Cafes &amp; Print Shops<svg class="ep-wave-svg" viewBox="0 0 180 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 10 Q 30 2, 60 8 T 120 8 T 178 6"/></svg></span>
+            </h2>
+            <p class="text-muted mb-1 small">Real feedback submitted directly from {{ $brandName ?? "EazyPrynt" }} shop dashboards.</p>
             @if(($reviews ?? collect())->isNotEmpty())
-                <div class="small fw-semibold text-dark">
+                <div class="small fw-semibold text-dark mt-2">
                     <span class="text-warning">&#9733;</span>
                     {{ number_format((float) $reviews->avg('rating'), 1) }} / 5.0
                     <span class="text-muted">({{ $reviews->count() }} review{{ $reviews->count() > 1 ? 's' : '' }})</span>
@@ -553,43 +866,58 @@
     @endif
 </section>
 
-<section id="faq" class="py-5">
-    <div class="container" style="max-width: 820px;">
-        <h2 class="fw-bold mb-4">Frequently Asked Questions</h2>
-        <div class="accordion stone-card overflow-hidden" id="faqAcc">
-            <div class="accordion-item border-0 border-bottom">
+<section id="faq" class="ep-section-band" style="background: linear-gradient(180deg, var(--brand-bg) 0%, #ffffff 100%);">
+    <div class="container-xxl px-3 px-lg-5 ep-reveal" style="max-width: 1120px;">
+        <div class="text-center mb-5">
+            <span class="d-inline-block rounded-pill px-3 py-1 mb-2 small fw-bold" style="background: var(--brand-light-blue); color: var(--brand-primary-blue); letter-spacing: 0.06em; font-size: 0.72rem;">GOT QUESTIONS?</span>
+            <h2 class="fw-bold mb-2" style="color: var(--brand-primary-blue);">
+                Frequently Asked <span class="ep-wave-word">Questions<svg class="ep-wave-svg" viewBox="0 0 180 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 10 Q 30 2, 60 8 T 120 8 T 178 6"/></svg></span>
+            </h2>
+            <p class="text-muted mb-0 mx-auto" style="max-width: 560px;">Everything shop owners ask before switching from WhatsApp &amp; USB drives.</p>
+        </div>
+        <div class="accordion ep-faq-list" id="faqAcc">
+            <div class="accordion-item ep-faq-card">
                 <h2 class="accordion-header">
-                    <button class="accordion-button fw-semibold" type="button" data-bs-toggle="collapse" data-bs-target="#f1">
-                        Do customers need to install any mobile app?
+                    <button class="accordion-button ep-faq-btn" type="button" data-bs-toggle="collapse" data-bs-target="#f1">
+                        <span class="ep-faq-num">01</span>
+                        <span>Do customers need to install any mobile app?</span>
                     </button>
                 </h2>
                 <div id="f1" class="accordion-collapse collapse show" data-bs-parent="#faqAcc">
-                    <div class="accordion-body small text-muted">
-                        No. Customers scan your shop QR code and everything opens directly in Chrome or Safari on their phone.
+                    <div class="accordion-body ep-faq-body">
+                        <div class="ep-faq-answer-box">
+                            <strong>No app required.</strong> Customers scan your shop QR code and everything opens directly in Chrome or Safari on their phone.
+                        </div>
                     </div>
                 </div>
             </div>
-            <div class="accordion-item border-0 border-bottom">
+            <div class="accordion-item ep-faq-card">
                 <h2 class="accordion-header">
-                    <button class="accordion-button collapsed fw-semibold" type="button" data-bs-toggle="collapse" data-bs-target="#f2">
-                        Does it work with my existing USB laser or inkjet printer?
+                    <button class="accordion-button collapsed ep-faq-btn" type="button" data-bs-toggle="collapse" data-bs-target="#f2">
+                        <span class="ep-faq-num">02</span>
+                        <span>Does it work with my existing USB laser or inkjet printer?</span>
                     </button>
                 </h2>
                 <div id="f2" class="accordion-collapse collapse" data-bs-parent="#faqAcc">
-                    <div class="accordion-body small text-muted">
-                        Yes. {{ $brandName ?? "EazyPrynt" }} Agent uses the native Windows Print Spooler (`pywin32`), so any printer installed on your Windows 10/11 PC works automatically.
+                    <div class="accordion-body ep-faq-body">
+                        <div class="ep-faq-answer-box">
+                            <strong>Yes, 100% compatible.</strong> {{ $brandName ?? "EazyPrynt" }} Agent uses the native Windows Print Spooler (<code>pywin32</code>), so any printer installed on your Windows 10/11 PC works automatically.
+                        </div>
                     </div>
                 </div>
             </div>
-            <div class="accordion-item border-0">
+            <div class="accordion-item ep-faq-card">
                 <h2 class="accordion-header">
-                    <button class="accordion-button collapsed fw-semibold" type="button" data-bs-toggle="collapse" data-bs-target="#f3">
-                        What happens to sensitive customer documents like PAN or Aadhaar?
+                    <button class="accordion-button collapsed ep-faq-btn" type="button" data-bs-toggle="collapse" data-bs-target="#f3">
+                        <span class="ep-faq-num">03</span>
+                        <span>What happens to sensitive customer documents like PAN or Aadhaar?</span>
                     </button>
                 </h2>
                 <div id="f3" class="accordion-collapse collapse" data-bs-parent="#faqAcc">
-                    <div class="accordion-body small text-muted">
-                        Documents are stored in private non-public storage, downloaded only by your authorized Print Agent via short-lived signed URLs, and automatically deleted after your retention period.
+                    <div class="accordion-body ep-faq-body">
+                        <div class="ep-faq-answer-box">
+                            <strong>Private &amp; auto-deleted.</strong> Documents are stored in private non-public storage, downloaded only by your authorized Print Agent via short-lived signed URLs, and automatically deleted after your retention period.
+                        </div>
                     </div>
                 </div>
             </div>
@@ -613,28 +941,22 @@
 <script>
     (function () {
         const nav = document.getElementById('pkNavbar');
+        const annBar = document.getElementById('epAnnouncementBar');
         const menu = document.getElementById('mainNav');
         if (!nav) return;
 
-        let lastY = window.scrollY || 0;
         const syncNav = () => {
             const y = Math.max(0, window.scrollY || 0);
-            nav.classList.toggle('is-scrolled', y > 24);
-
-            const isMobile = window.innerWidth < 992;
-            const menuOpen = menu && menu.classList.contains('show');
-            const delta = y - lastY;
-
-            if (!isMobile || menuOpen || y <= 72) {
-                nav.classList.remove('is-mobile-hidden');
-                lastY = y;
-            } else if (delta >= 4) {
-                nav.classList.add('is-mobile-hidden');
-                lastY = y;
-            } else if (delta <= -4) {
-                nav.classList.remove('is-mobile-hidden');
-                lastY = y;
+            if (annBar) {
+                const barHeight = annBar.offsetHeight || 0;
+                document.documentElement.style.setProperty('--ep-ann-h', barHeight + 'px');
+                nav.style.top = Math.max(0, barHeight - y) + 'px';
+            } else {
+                document.documentElement.style.removeProperty('--ep-ann-h');
+                nav.style.top = '';
             }
+            const scrollThreshold = annBar ? (annBar.offsetHeight || 24) : 24;
+            nav.classList.toggle('is-scrolled', y > scrollThreshold);
         };
 
         syncNav();
@@ -643,6 +965,21 @@
         window.addEventListener('pageshow', syncNav);
         if (menu) {
             menu.addEventListener('show.bs.collapse', () => nav.classList.remove('is-mobile-hidden'));
+        }
+
+        const reveals = document.querySelectorAll('.ep-reveal');
+        if ('IntersectionObserver' in window && reveals.length) {
+            const io = new IntersectionObserver((entries) => {
+                entries.forEach((entry) => {
+                    if (entry.isIntersecting) {
+                        entry.target.classList.add('is-visible');
+                        io.unobserve(entry.target);
+                    }
+                });
+            }, { threshold: 0.12 });
+            reveals.forEach((el) => io.observe(el));
+        } else {
+            reveals.forEach((el) => el.classList.add('is-visible'));
         }
     })();
 </script>

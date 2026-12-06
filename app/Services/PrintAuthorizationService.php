@@ -59,7 +59,9 @@ class PrintAuthorizationService
         }
 
         // Enforce active license if provided or present for shop
-        $activeLicense = $license ?? app(PlanQuotaService::class)->activeLicenseForShop($shop);
+        $quotaService = app(PlanQuotaService::class);
+        $quotaService->assertShopLicenseAllowsOrders($shop);
+        $activeLicense = $license ?? $quotaService->activeLicenseForShop($shop);
         if ($license !== null && (!$license->isValidForUse() || $license->status !== License::STATUS_ACTIVE)) {
             throw ValidationException::withMessages(['license' => 'Shop license is expired, suspended, or revoked.']);
         }

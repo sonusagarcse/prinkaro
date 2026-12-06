@@ -71,7 +71,7 @@
                         <tr>
                             <td>{{ $log->created_at?->format('d M, H:i') }}</td>
                             <td>{{ $log->actor?->name ?? 'System' }}</td>
-                            <td>{{ $log->from_status ?? '-' }} &rarr; <strong>{{ $log->to_status }}</strong></td>
+                            <td><strong>{{ str_replace('_', ' ', ucfirst((string) ($log->status ?? $log->to_status ?? '-'))) }}</strong></td>
                             <td>{{ $log->message }}</td>
                         </tr>
                         @empty

@@ -13,7 +13,7 @@
     </a>
 </div>
 
-<form method="POST" action="{{ route('admin.cms.update') }}">
+<form method="POST" action="{{ route('admin.cms.update') }}" enctype="multipart/form-data">
     @csrf
     @method('PUT')
 
@@ -112,6 +112,84 @@
                         <label class="form-label small fw-semibold">Supported Hardware Note</label>
                         <textarea name="frontend[about_hardware_note]" rows="2" class="form-control form-control-sm">{{ $site['about_hardware_note'] }}</textarea>
                     </div>
+                    <div class="col-12 pt-2 border-top">
+                        <div class="small fw-bold text-primary mb-2"><i class="bi bi-people-fill me-1"></i>Leadership Messages (/about)</div>
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label small fw-semibold">Founder &amp; CEO Name</label>
+                        <input type="text" name="frontend[about_ceo_name]" class="form-control form-control-sm" value="{{ $site['about_ceo_name'] }}" placeholder="Optional name">
+                    </div>
+                    <div class="col-md-7">
+                        <label class="form-label small fw-semibold">Founder &amp; CEO Title</label>
+                        <input type="text" name="frontend[about_ceo_role]" class="form-control form-control-sm" value="{{ $site['about_ceo_role'] }}">
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Founder &amp; CEO Message</label>
+                        <textarea name="frontend[about_ceo_message]" rows="2" class="form-control form-control-sm">{{ $site['about_ceo_message'] }}</textarea>
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label small fw-semibold">Co-Founder Name</label>
+                        <input type="text" name="frontend[about_coo_name]" class="form-control form-control-sm" value="{{ $site['about_coo_name'] }}" placeholder="Optional name">
+                    </div>
+                    <div class="col-md-7">
+                        <label class="form-label small fw-semibold">Co-Founder Title</label>
+                        <input type="text" name="frontend[about_coo_role]" class="form-control form-control-sm" value="{{ $site['about_coo_role'] }}">
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Co-Founder &amp; Operations Message</label>
+                        <textarea name="frontend[about_coo_message]" rows="2" class="form-control form-control-sm">{{ $site['about_coo_message'] }}</textarea>
+                    </div>
+                </div>
+            </div>
+
+            <div class="glass-card p-4 mb-4">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h6 class="fw-bold mb-0"><i class="bi bi-people text-primary me-2"></i>Meet Our Team (/about Centered Cards)</h6>
+                    <span class="text-muted small">Active members auto-center</span>
+                </div>
+                <input type="hidden" name="team_enabled_submitted" value="1">
+                <div class="row g-2 mb-3">
+                    <div class="col-sm-5">
+                        <label class="form-label small fw-semibold mb-1">Eyebrow Label</label>
+                        <input type="text" name="frontend[about_team_eyebrow]" class="form-control form-control-sm" value="{{ $site['about_team_eyebrow'] }}" placeholder="WHO MADE IT">
+                    </div>
+                    <div class="col-sm-7">
+                        <label class="form-label small fw-semibold mb-1">Section Title</label>
+                        <input type="text" name="frontend[about_team_heading]" class="form-control form-control-sm" value="{{ $site['about_team_heading'] }}" placeholder="MEET THE TEAM">
+                    </div>
+                </div>
+                <div class="row g-3">
+                    @foreach([1, 2, 3, 4] as $slot)
+                        <div class="col-md-6">
+                            <div class="p-3 rounded-3 border bg-light-subtle h-100">
+                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input" type="checkbox" name="frontend[about_team_{{ $slot }}_enabled]" value="1" id="teamEnable{{ $slot }}" @checked(($site["about_team_{$slot}_enabled"] ?? '0') === '1')>
+                                        <label class="form-check-label small fw-bold" for="teamEnable{{ $slot }}">Member #{{ $slot }}</label>
+                                    </div>
+                                    @if(!empty($site["about_team_{$slot}_image"]) && file_exists(public_path($site["about_team_{$slot}_image"])))
+                                        <img src="{{ asset($site["about_team_{$slot}_image"]) }}" alt="Team {{ $slot }}" class="rounded border" style="width: 34px; height: 34px; object-fit: cover;">
+                                    @endif
+                                </div>
+                                <div class="mb-2">
+                                    <label class="form-label small fw-semibold mb-1">Name</label>
+                                    <input type="text" name="frontend[about_team_{{ $slot }}_name]" class="form-control form-control-sm" value="{{ $site["about_team_{$slot}_name"] }}">
+                                </div>
+                                <div class="mb-2">
+                                    <label class="form-label small fw-semibold mb-1">Position</label>
+                                    <input type="text" name="frontend[about_team_{{ $slot }}_role]" class="form-control form-control-sm" value="{{ $site["about_team_{$slot}_role"] }}">
+                                </div>
+                                <div class="mb-2">
+                                    <label class="form-label small fw-semibold mb-1">Bio (Shown on click)</label>
+                                    <textarea name="frontend[about_team_{{ $slot }}_bio]" rows="2" class="form-control form-control-sm">{{ $site["about_team_{$slot}_bio"] }}</textarea>
+                                </div>
+                                <div>
+                                    <label class="form-label small fw-semibold mb-1">Upload Photo (PNG/JPG/WEBP)</label>
+                                    <input type="file" name="team_photo_{{ $slot }}" class="form-control form-control-sm" accept=".png,.jpg,.jpeg,.webp">
+                                </div>
+                            </div>
+                        </div>
+                    @endforeach
                 </div>
             </div>
 

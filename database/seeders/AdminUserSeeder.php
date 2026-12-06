@@ -16,7 +16,7 @@ class AdminUserSeeder extends Seeder
 
         if ($superAdminRole && !User::where('email', 'admin@printkaro.in')->exists()) {
             User::create([
-                'name' => 'PrintKaro Super Admin',
+                'name' => 'Super Admin',
                 'email' => 'admin@printkaro.in',
                 'phone' => '9999999999',
                 'password' => Hash::make(env('PRINTKARO_ADMIN_PASSWORD', 'PrintKaro@2026')),

@@ -27,7 +27,15 @@
     <div class="row g-4">
         <div class="col-lg-4">
             <div class="card card-pk p-4">
-                <h5 class="fw-bold mb-3">Add Staff Member</h5>
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h5 class="fw-bold mb-0">Add Staff Member</h5>
+                    <span class="badge bg-light text-dark border">{{ $staffMembers->count() }} / {{ $maxStaff ?? 10 }}</span>
+                </div>
+                @if(($maxStaff ?? 10) === 0)
+                    <div class="alert alert-warning small mb-3">
+                        Your current plan does not include Staff Accounts. <a href="{{ route('shop.plans.index') }}" class="fw-semibold">Upgrade to Professional</a> to add managers &amp; operators.
+                    </div>
+                @endif
                 <form method="POST" action="{{ route('shop.staff.store') }}">
                     @csrf
                     <div class="mb-3">

@@ -71,11 +71,16 @@
                         <span>Online Payment Voice Alert (Speaker Soundbox)</span>
                     </div>
                     <div class="small text-muted mt-1">
-                        When a customer pays online, show a bottom-right popup and announce on speaker (e.g., <em>"5 Rupees received at {{ $shop->name }}"</em>).
+                        Online payment aur naye cash order par clear Hindi voice soundbox announcement bajegi (e.g., <em>"{{ $brandName ?? 'EazyPrynt' }} पर 5 रुपये, ऑनलाइन पेमेंट प्राप्त हुए"</em>).
                     </div>
-                    <button type="button" class="btn btn-outline-primary btn-sm mt-2" onclick="window.printkaroSpeakPayment && window.printkaroSpeakPayment(5, @js($shop->name), true)">
-                        <i class="bi bi-play-circle me-1"></i> Test Voice Alert
-                    </button>
+                    <div class="d-flex flex-wrap gap-2 mt-2">
+                        <button type="button" class="btn btn-outline-primary btn-sm" onclick="window.printkaroSpeakPayment && window.printkaroSpeakPayment(5, @js($shop->name), true, 'online')">
+                            <i class="bi bi-play-circle me-1"></i> Test Online Alert (Hindi)
+                        </button>
+                        <button type="button" class="btn btn-outline-warning btn-sm" onclick="window.printkaroSpeakPayment && window.printkaroSpeakPayment(10, @js($shop->name), true, 'cash')">
+                            <i class="bi bi-play-circle me-1"></i> Test Cash Order Alert (Hindi)
+                        </button>
+                    </div>
                 </div>
                 <div class="form-check form-switch fs-4 mb-0">
                     <input class="form-check-input" type="checkbox" role="switch" id="voiceSwitch" name="payment_voice_alert_enabled" value="1" @checked($voiceOn)>

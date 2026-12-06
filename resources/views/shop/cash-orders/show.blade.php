@@ -261,8 +261,8 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
-                <label class="form-label fw-semibold small">Mandatory Rejection Reason</label>
-                <textarea name="rejection_reason" class="form-control" rows="3" required placeholder="e.g. Corrupted file, customer cancelled, cash not paid..."></textarea>
+                <label class="form-label fw-semibold small">Rejection Reason (Optional)</label>
+                <textarea name="rejection_reason" class="form-control" rows="3" placeholder="Optional: e.g. Corrupted file, customer cancelled, cash not paid..."></textarea>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>

@@ -8,6 +8,7 @@ use App\Models\Order;
 use App\Models\PrintJob;
 use App\Models\Shop;
 use App\Services\CashOrderService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -21,7 +22,7 @@ class CashOrderController extends Controller
     {
     }
 
-    public function pending(Request $request): View
+    public function pending(Request $request): View|JsonResponse
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
@@ -73,6 +74,13 @@ class CashOrderController extends Controller
         };
 
         $orders = $query->paginate(20)->withQueryString();
+
+        if ($request->boolean('partial')) {
+            return response()->json([
+                'counters' => $counters,
+                'rows_html' => view('shop.cash-orders._rows', compact('orders'))->render(),
+            ]);
+        }
 
         return view('shop.cash-orders.pending', compact('shop', 'orders', 'counters', 'filter', 'search', 'sort'));
     }
@@ -164,10 +172,10 @@ class CashOrderController extends Controller
         }
 
         $validated = $request->validate([
-            'rejection_reason' => ['required', 'string', 'max:500'],
+            'rejection_reason' => ['nullable', 'string', 'max:500'],
         ]);
 
-        $this->cashOrderService->rejectCashOrder($shop, $order, $request->user(), $validated['rejection_reason'], $request);
+        $this->cashOrderService->rejectCashOrder($shop, $order, $request->user(), (string) ($validated['rejection_reason'] ?? ''), $request);
 
         return redirect()
             ->route('shop.cash-orders.show', $order)

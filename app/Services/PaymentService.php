@@ -47,6 +47,7 @@ class PaymentService
         ?string $idempotencyKey = null
     ): array {
         $shop->loadMissing('settings');
+        app(PlanQuotaService::class)->assertShopLicenseAllowsOrders($shop);
         if (!($shop->settings?->online_payment_enabled ?? true)) {
             throw ValidationException::withMessages([
                 'payment_mode' => 'Online payment is not enabled for this shop.',

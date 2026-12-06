@@ -121,6 +121,11 @@ class User extends Authenticatable
         return $this->hasRole(Role::SUPER_ADMIN);
     }
 
+    public function displayName(): string
+    {
+        return $this->name === 'PrintKaro Super Admin' ? 'Super Admin' : (string) $this->name;
+    }
+
     public function isShopMember(): bool
     {
         return $this->hasAnyRole([

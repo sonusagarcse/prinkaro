@@ -144,6 +144,8 @@ class AdminDashboardController extends Controller
             'is_active' => ['nullable', 'boolean'],
             'is_demo' => ['nullable', 'boolean'],
             'demo_days' => ['nullable', 'integer', 'min:1', 'max:365'],
+            'max_staff' => ['nullable', 'integer', 'min:0', 'max:100'],
+            'max_branches' => ['nullable', 'integer', 'min:1', 'max:50'],
             'apply_to_existing' => ['nullable', 'boolean'],
             'override_reason' => ['nullable', 'string', 'max:500'],
         ]);
@@ -157,12 +159,22 @@ class AdminDashboardController extends Controller
             ]);
         }
 
+        $currentEnt = $plan->effectiveEntitlements();
+        $newEntitlements = [
+            'max_staff' => $request->has('max_staff') ? (int) $validated['max_staff'] : (int) $currentEnt['max_staff'],
+            'max_branches' => $request->has('max_branches') ? (int) $validated['max_branches'] : (int) $currentEnt['max_branches'],
+            'allow_advanced_reports' => $request->has('allow_advanced_reports') ? $request->boolean('allow_advanced_reports') : (bool) $currentEnt['allow_advanced_reports'],
+            'allow_customer_history' => $request->has('allow_customer_history') ? $request->boolean('allow_customer_history') : (bool) $currentEnt['allow_customer_history'],
+            'priority_support' => $request->has('priority_support') ? $request->boolean('priority_support') : (bool) $currentEnt['priority_support'],
+        ];
+
         $plan->update([
             'price_monthly' => $validated['price_monthly'],
             'max_devices' => $validated['max_devices'],
             'max_printers' => $validated['max_printers'],
             'max_storage_mb' => $validated['max_storage_mb'],
             'max_monthly_orders' => $validated['max_monthly_orders'],
+            'entitlements' => $newEntitlements,
             'is_active' => $request->has('is_active') ? $request->boolean('is_active') : $plan->is_active,
             'is_demo' => $request->has('is_demo') ? $request->boolean('is_demo') : $plan->is_demo,
             'demo_days' => (int) ($validated['demo_days'] ?? $plan->demo_days ?? 14),
@@ -183,6 +195,7 @@ class AdminDashboardController extends Controller
                     'max_printers' => $validated['max_printers'],
                     'max_storage_mb' => $validated['max_storage_mb'],
                     'max_monthly_orders' => $validated['max_monthly_orders'],
+                    'entitlements_snapshot' => $newEntitlements,
                 ]);
         }
 
@@ -196,15 +209,76 @@ class AdminDashboardController extends Controller
         return back()->with('success', "Plan '{$plan->name}' updated to v{$newVersion}. Existing customer entitlements preserved.");
     }
 
-    public function auditLogs(): View
+    public function auditLogs(Request $request): View
     {
-        $logs = AuditLog::with('actor')->latest('id')->paginate(30);
-        return view('admin.audit-logs.index', compact('logs'));
+        $retentionDays = 5;
+        $autoPrunedCount = AuditLog::pruneOlderThanDays($retentionDays);
+
+        $search = trim((string) $request->query('q', ''));
+        $selectedRole = trim((string) $request->query('role', ''));
+
+        $query = AuditLog::with('actor')->latest('id');
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search): void {
+                $q->where('event', 'like', "%{$search}%")
+                    ->orWhere('ip_address', 'like', "%{$search}%")
+                    ->orWhere('actor_role', 'like', "%{$search}%")
+                    ->orWhereHas('actor', function ($aq) use ($search): void {
+                        $aq->where('email', 'like', "%{$search}%")
+                            ->orWhere('name', 'like', "%{$search}%");
+                    });
+            });
+        }
+
+        if ($selectedRole !== '') {
+            $query->where('actor_role', $selectedRole);
+        }
+
+        $logs = $query->paginate(25)->withQueryString();
+        $totalLogs = AuditLog::count();
+        $todayLogs = AuditLog::where('created_at', '>=', now()->startOfDay())->count();
+        $roles = AuditLog::query()
+            ->whereNotNull('actor_role')
+            ->where('actor_role', '!=', '')
+            ->distinct()
+            ->orderBy('actor_role')
+            ->pluck('actor_role');
+
+        return view('admin.audit-logs.index', compact(
+            'logs',
+            'totalLogs',
+            'todayLogs',
+            'retentionDays',
+            'autoPrunedCount',
+            'search',
+            'selectedRole',
+            'roles',
+        ));
+    }
+
+    /**
+     * Core system keys managed directly on the Platform Settings page.
+     *
+     * @return array<int, string>
+     */
+    private function platformSettingKeys(): array
+    {
+        return [
+            'default_currency',
+            'default_tax_percent',
+            'file_retention_hours',
+            'maintenance_mode',
+            'support_email',
+        ];
     }
 
     public function settings(): View
     {
-        $settings = SystemSetting::orderBy('group')->orderBy('key')->get();
+        $settings = SystemSetting::whereIn('key', $this->platformSettingKeys())
+            ->orderBy('group')
+            ->orderBy('key')
+            ->get();
         $ran = DB::table('migrations')->pluck('migration')->all();
         $files = collect(glob(database_path('migrations/*.php')) ?: [])
             ->map(fn ($path) => pathinfo($path, PATHINFO_FILENAME))
@@ -220,7 +294,9 @@ class AdminDashboardController extends Controller
         $request->validate([
             'site_brand_name' => ['nullable', 'string', 'max:80'],
             'brand_logo' => ['nullable', 'file', 'mimes:png,jpg,jpeg,webp,svg', 'max:2048'],
+            'dashboard_brand_logo' => ['nullable', 'file', 'mimes:png,jpg,jpeg,webp,svg', 'max:2048'],
             'brand_favicon' => ['nullable', 'file', 'mimes:png,ico,svg,jpg,jpeg', 'max:1024'],
+            'remove_dashboard_logo' => ['nullable', 'boolean'],
         ]);
 
         if ($request->filled('site_brand_name')) {
@@ -239,6 +315,17 @@ class AdminDashboardController extends Controller
             SystemSetting::setValue('brand_logo_path', 'uploads/branding/' . $filename, 'frontend');
         }
 
+        if ($request->boolean('remove_dashboard_logo')) {
+            SystemSetting::setValue('dashboard_brand_logo_path', '', 'frontend');
+        }
+
+        if ($request->hasFile('dashboard_brand_logo')) {
+            $file = $request->file('dashboard_brand_logo');
+            $filename = 'dashboard_logo_' . time() . '.' . $file->getClientOriginalExtension();
+            $file->move($uploadDir, $filename);
+            SystemSetting::setValue('dashboard_brand_logo_path', 'uploads/branding/' . $filename, 'frontend');
+        }
+
         if ($request->hasFile('brand_favicon')) {
             $file = $request->file('brand_favicon');
             $filename = 'favicon_' . time() . '.' . $file->getClientOriginalExtension();
@@ -246,11 +333,20 @@ class AdminDashboardController extends Controller
             SystemSetting::setValue('brand_favicon_path', 'uploads/branding/' . $filename, 'frontend');
         }
 
+        $allowedKeys = $this->platformSettingKeys();
         $data = $request->input('settings', []);
+        $savedKeys = [];
         foreach ($data as $key => $value) {
-            SystemSetting::setValue((string) $key, $value);
+            $keyStr = (string) $key;
+            if (!in_array($keyStr, $allowedKeys, true)) {
+                continue;
+            }
+            $existing = SystemSetting::where('key', $keyStr)->first();
+            $group = $existing?->group ?: 'general';
+            SystemSetting::setValue($keyStr, $value, $group);
+            $savedKeys[] = $keyStr;
         }
-        AuditLog::record('admin.settings.updated', $request->user(), null, null, ['keys' => array_keys($data)], $request);
+        AuditLog::record('admin.settings.updated', $request->user(), null, null, ['keys' => $savedKeys], $request);
 
         return back()->with('success', 'Platform settings updated.');
     }

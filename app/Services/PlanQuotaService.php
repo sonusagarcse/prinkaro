@@ -30,6 +30,32 @@ class PlanQuotaService
     }
 
     /**
+     * Block customer portal ordering / printing when the shop's license is suspended, revoked, or expired.
+     */
+    public function assertShopLicenseAllowsOrders(Shop $shop): void
+    {
+        $activeLicense = $this->activeLicenseForShop($shop);
+        if ($activeLicense && $activeLicense->isValidForUse()) {
+            return;
+        }
+
+        $latestLicense = License::where('shop_id', $shop->id)->latest('id')->first();
+        if (!$latestLicense) {
+            return;
+        }
+
+        $message = match ($latestLicense->status) {
+            License::STATUS_SUSPENDED => 'This shop license is currently suspended. New print orders are blocked.',
+            License::STATUS_REVOKED => 'This shop license has been revoked. New print orders are blocked.',
+            default => 'This shop license has expired or is inactive. New print orders are blocked.',
+        };
+
+        throw ValidationException::withMessages([
+            'license' => $message,
+        ]);
+    }
+
+    /**
      * @return array{has_license: bool, license: ?License, devices_used: int, max_devices: int, printers_used: int, max_printers: int, storage_used_bytes: int, storage_used_mb: float, max_storage_mb: int, monthly_orders_used: int, max_monthly_orders: int}
      */
     public function getUsageSummary(Shop $shop): array
@@ -268,6 +294,91 @@ class PlanQuotaService
 
         if ($usage && $usage->orders_count > 0) {
             $usage->decrement('orders_count');
+        }
+    }
+
+    /**
+     * Resolve feature entitlements for a shop, preserving permissive defaults when unlicensed or legacy.
+     *
+     * @return array{max_staff: int, max_branches: int, allow_advanced_reports: bool, allow_customer_history: bool, priority_support: bool}
+     */
+    public function entitlementsFor(Shop $shop): array
+    {
+        $legacyDefaults = [
+            'max_staff' => 10,
+            'max_branches' => 5,
+            'allow_advanced_reports' => true,
+            'allow_customer_history' => true,
+            'priority_support' => false,
+        ];
+
+        $license = $this->activeLicenseForShop($shop);
+        if (!$license || !is_array($license->entitlements_snapshot)) {
+            return $legacyDefaults;
+        }
+
+        return [
+            'max_staff' => (int) ($license->entitlements_snapshot['max_staff'] ?? 10),
+            'max_branches' => max(1, (int) ($license->entitlements_snapshot['max_branches'] ?? 5)),
+            'allow_advanced_reports' => (bool) ($license->entitlements_snapshot['allow_advanced_reports'] ?? true),
+            'allow_customer_history' => (bool) ($license->entitlements_snapshot['allow_customer_history'] ?? true),
+            'priority_support' => (bool) ($license->entitlements_snapshot['priority_support'] ?? false),
+        ];
+    }
+
+    public function hasFeature(Shop $shop, string $key): bool
+    {
+        return (bool) ($this->entitlementsFor($shop)[$key] ?? false);
+    }
+
+    public function maxStaffFor(Shop $shop): int
+    {
+        return (int) $this->entitlementsFor($shop)['max_staff'];
+    }
+
+    public function assertCanAddStaff(Shop $shop): void
+    {
+        $maxStaff = $this->maxStaffFor($shop);
+        $currentCount = $shop->staff()->count();
+
+        if ($maxStaff === 0) {
+            throw ValidationException::withMessages([
+                'staff' => 'Your current plan does not include Staff Accounts. Please upgrade to Professional or Business.',
+            ]);
+        }
+
+        if ($currentCount >= $maxStaff) {
+            throw ValidationException::withMessages([
+                'staff' => "Staff limit reached ({$maxStaff} max on your current plan). Upgrade your plan to add more staff.",
+            ]);
+        }
+    }
+
+    public function assertCanCreateBranch(\App\Models\User $user): void
+    {
+        $existingShops = Shop::where('owner_id', $user->id)->get();
+        if ($existingShops->isEmpty()) {
+            return; // First shop is always allowed (onboarding)
+        }
+
+        $maxBranches = 1;
+        $hasAnyExplicitLicense = false;
+        foreach ($existingShops as $shop) {
+            $license = $this->activeLicenseForShop($shop);
+            if ($license && is_array($license->entitlements_snapshot)) {
+                $hasAnyExplicitLicense = true;
+                $maxBranches = max($maxBranches, (int) ($license->entitlements_snapshot['max_branches'] ?? 1));
+            }
+        }
+
+        if (!$hasAnyExplicitLicense) {
+            return; // Legacy / unlicensed shops remain undisturbed
+        }
+
+        if ($existingShops->count() >= $maxBranches) {
+            throw ValidationException::withMessages([
+                'name' => "Branch limit reached ({$maxBranches} shop max on your current plan). Upgrade to Business to manage multiple branches.",
+            ]);
         }
     }
 }

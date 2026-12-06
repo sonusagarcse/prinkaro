@@ -46,6 +46,10 @@ class AdminModulesAndCmsTest extends TestCase
                     'contact_phone' => '+91 90000 11111',
                     'contact_email' => 'care@printkaro.in',
                     'about_headline' => 'Built for Modern Print Shops',
+                    'about_ceo_name' => 'Aarav Verma',
+                    'about_ceo_message' => 'Empowering every local print shop.',
+                    'about_coo_name' => 'Priya Nair',
+                    'about_coo_message' => 'Delivering smooth daily operations.',
                 ],
             ])
             ->assertRedirect();
@@ -54,12 +58,73 @@ class AdminModulesAndCmsTest extends TestCase
             ->assertOk()
             ->assertSee('PrintKaro Pro')
             ->assertSee('Diwali Special: 20% Off Starter Plan!')
+            ->assertSee('id="epAnnouncementBar"', false)
+            ->assertSee('ep-announcement-bar', false)
+            ->assertSee('has-announcement', false)
             ->assertSee('Smart QR Printing.')
             ->assertSee('+91 90000 11111');
 
+        // Announcement banner also appears consistently with shining blue highlight on About, Contact & Login
         $this->get(route('about'))
             ->assertOk()
-            ->assertSee('Built for Modern Print Shops');
+            ->assertSee('ep-announcement-bar', false)
+            ->assertSee('Diwali Special: 20% Off Starter Plan!');
+
+        $this->get(route('contact'))
+            ->assertOk()
+            ->assertSee('ep-announcement-bar', false)
+            ->assertSee('Diwali Special: 20% Off Starter Plan!');
+
+        // Clearing the announcement banner removes the top bar and restores default navbar layout
+        $this->actingAs($admin)
+            ->put(route('admin.cms.update'), [
+                'frontend' => [
+                    'announcement_banner' => '',
+                ],
+            ])
+            ->assertRedirect();
+
+        $this->get(route('home'))
+            ->assertOk()
+            ->assertDontSee('id="epAnnouncementBar"', false)
+            ->assertDontSee('pk-nav-shell has-announcement', false);
+
+        $this->get(route('about'))
+            ->assertOk()
+            ->assertSee('Built for Modern Print Shops')
+            ->assertSee('Founder &amp; CEO', false)
+            ->assertSee('Aarav Verma')
+            ->assertSee('Empowering every local print shop.')
+            ->assertSee('Co-Founder &amp; Head of Business Operations', false)
+            ->assertSee('Priya Nair')
+            ->assertSee('Delivering smooth daily operations.')
+            ->assertSee('id="ourTeamSection"', false)
+            ->assertSee('team-cards-flex', false)
+            ->assertSee('Print Agent &amp; Cloud Systems', false);
+
+        // Enabling only 1 or 2 members in CMS shows only active members cleanly centered
+        $this->actingAs($admin)
+            ->put(route('admin.cms.update'), [
+                'team_enabled_submitted' => '1',
+                'frontend' => [
+                    'about_team_1_enabled' => '1',
+                    'about_team_1_name' => 'Rohan Gupta',
+                    'about_team_1_role' => 'Founder',
+                    'about_team_2_enabled' => '1',
+                    'about_team_2_name' => 'Neha Roy',
+                    'about_team_2_role' => 'Operations Head',
+                    'about_team_3_enabled' => '0',
+                    'about_team_4_enabled' => '0',
+                ],
+            ])
+            ->assertRedirect();
+
+        $this->get(route('about'))
+            ->assertOk()
+            ->assertSee('data-count="2"', false)
+            ->assertSee('Rohan Gupta')
+            ->assertSee('Neha Roy')
+            ->assertDontSee('Lead Developer');
 
         $this->get(route('contact'))
             ->assertOk()
@@ -261,5 +326,118 @@ class AdminModulesAndCmsTest extends TestCase
             ->post(route('admin.system.migrate'))
             ->assertRedirect()
             ->assertSessionHas('success');
+    }
+
+    public function test_brand_logo_hides_brand_name_text_on_home_and_dashboard_sidebars(): void
+    {
+        $admin = $this->createSuperAdmin();
+        $ownerRole = Role::where('slug', Role::SHOP_OWNER)->firstOrFail();
+        $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+        $shop = Shop::create([
+            'owner_id' => $owner->id,
+            'name' => 'Logo Test Shop',
+            'mobile' => '9876543210',
+            'address' => 'Main Market',
+            'city' => 'Patna',
+            'district' => 'Patna',
+            'state' => 'Bihar',
+            'pin_code' => '800001',
+            'status' => Shop::STATUS_ACTIVE,
+        ]);
+        \App\Models\ShopSetting::create(['shop_id' => $shop->id]);
+        $owner->update(['current_shop_id' => $shop->id]);
+
+        // Without logo, brand name text renders on home, admin sidebar, and shop sidebar
+        $this->get(route('home'))
+            ->assertOk()
+            ->assertSee('<span style="color: var(--brand-primary-blue);">EazyPrynt</span>', false);
+
+        $this->actingAs($admin)
+            ->get(route('admin.dashboard'))
+            ->assertOk()
+            ->assertSee('<div>EazyPrynt</div>', false);
+
+        $this->actingAs($owner)
+            ->get(route('shop.dashboard'))
+            ->assertOk()
+            ->assertSee('<span>EazyPrynt</span>', false);
+
+        // With brand logo set, brand name text is hidden next to the logo on home & sidebars
+        SystemSetting::setValue('brand_logo_path', 'images/hero-printkaro.jpg', 'frontend');
+
+        $this->get(route('home'))
+            ->assertOk()
+            ->assertSee('images/hero-printkaro.jpg')
+            ->assertDontSee('<span style="color: var(--brand-primary-blue);">EazyPrynt</span>', false);
+
+        $this->actingAs($admin)
+            ->get(route('admin.dashboard'))
+            ->assertOk()
+            ->assertSee('images/hero-printkaro.jpg')
+            ->assertDontSee('<div>EazyPrynt</div>', false)
+            ->assertDontSee('color: #94a3b8;">Super Admin', false);
+
+        // Topbar maps legacy 'PrintKaro Super Admin' display name to 'Super Admin'
+        $admin->update(['name' => 'PrintKaro Super Admin']);
+        $this->actingAs($admin->fresh())
+            ->get(route('admin.dashboard'))
+            ->assertOk()
+            ->assertDontSee('PrintKaro Super Admin')
+            ->assertSee('Super Admin');
+
+        // With separate dashboard logo set, home keeps website logo while dashboards use dashboard logo
+        SystemSetting::setValue('dashboard_brand_logo_path', 'images/printer-agent.jpg', 'frontend');
+        if (!file_exists(public_path('images/printer-agent.jpg'))) {
+            // Point to another existing public image if printer-agent.jpg isn't present
+            $altImage = collect(glob(public_path('images/*.{jpg,png,svg}'), GLOB_BRACE) ?: [])
+                ->map(fn ($p) => 'images/' . basename($p))
+                ->first(fn ($rel) => $rel !== 'images/hero-printkaro.jpg');
+            if ($altImage) {
+                SystemSetting::setValue('dashboard_brand_logo_path', $altImage, 'frontend');
+            }
+        }
+
+        $dashLogo = SystemSetting::getValue('dashboard_brand_logo_path');
+
+        $this->get(route('home'))
+            ->assertOk()
+            ->assertSee('images/hero-printkaro.jpg')
+            ->assertDontSee('<span style="color: var(--brand-primary-blue);">EazyPrynt</span>', false);
+
+        $this->actingAs($admin)
+            ->get(route('admin.dashboard'))
+            ->assertOk()
+            ->assertSee($dashLogo)
+            ->assertDontSee('<div>EazyPrynt</div>', false);
+
+        $this->actingAs($owner)
+            ->get(route('shop.dashboard'))
+            ->assertOk()
+            ->assertSee($dashLogo)
+            ->assertDontSee('<span>EazyPrynt</span>', false);
+
+        // /admin/settings exposes Dashboard Logo upload & hides gateway/CMS/agent keys even if stored under 'general'
+        SystemSetting::setValue('razorpay_key_id', 'rzp_test_hidden_in_platform', 'razorpay');
+        SystemSetting::setValue('payment_gateway', 'cashfree', 'razorpay');
+        SystemSetting::setValue('razorpay_enabled', '1', 'general');
+        SystemSetting::setValue('hero_badge', 'Should Only Live In CMS', 'general');
+        SystemSetting::setValue('announcement_banner', 'CMS Banner', 'general');
+        $this->actingAs($admin)
+            ->get(route('admin.settings'))
+            ->assertOk()
+            ->assertSee('Dashboard Logo (Dark Sidebar)')
+            ->assertDontSee('RAZORPAY KEY ID')
+            ->assertDontSee('RAZORPAY ENABLED')
+            ->assertDontSee('PAYMENT GATEWAY')
+            ->assertDontSee('HERO BADGE')
+            ->assertDontSee('ANNOUNCEMENT BANNER')
+            ->assertDontSee('Should Only Live In CMS')
+            ->assertDontSee('rzp_test_hidden_in_platform');
+
+        // Confirm Frontend CMS has hero_badge field cleanly
+        $this->actingAs($admin)
+            ->get(route('admin.cms.index'))
+            ->assertOk()
+            ->assertSee('Hero Badge');
     }
 }

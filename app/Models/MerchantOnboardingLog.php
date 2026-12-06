@@ -30,4 +30,9 @@ class MerchantOnboardingLog extends Model
     {
         return $this->belongsTo(MerchantAccount::class);
     }
+
+    public function actor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'actor_id');
+    }
 }

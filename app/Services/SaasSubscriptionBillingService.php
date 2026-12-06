@@ -174,6 +174,7 @@ class SaasSubscriptionBillingService
                     'max_storage_mb' => (int) $plan->max_storage_mb,
                     'max_monthly_orders' => (int) $plan->max_monthly_orders,
                     'features' => $plan->features ?? [],
+                    'entitlements' => $plan->effectiveEntitlements(),
                 ],
                 'billing_cycle' => $locked->billing_cycle,
                 'amount' => $locked->amount_paise / 100,

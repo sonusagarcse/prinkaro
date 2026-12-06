@@ -139,16 +139,14 @@
 <body>
 <div class="admin-shell">
     <aside class="admin-sidebar" id="adminSidebar">
-        <a href="{{ route('admin.dashboard') }}" class="admin-brand">
-            @if(!empty($brandLogoUrl))
-                <img src="{{ $brandLogoUrl }}" alt="{{ $brandName ?? 'EazyPrynt' }}" style="height: 32px; width: auto; object-fit: contain; border-radius: 6px;">
+        @php $adminLogoUrl = $dashboardBrandLogoUrl ?: $brandLogoUrl; @endphp
+        <a href="{{ route('admin.dashboard') }}" class="admin-brand {{ !empty($adminLogoUrl) ? 'justify-content-center' : '' }}">
+            @if(!empty($adminLogoUrl))
+                <img src="{{ $adminLogoUrl }}" alt="{{ $brandName ?? 'EazyPrynt' }}" style="height: 36px; width: auto; max-width: 190px; object-fit: contain; border-radius: 6px;">
             @else
                 <span class="admin-brand-badge"><i class="bi bi-shield-check"></i></span>
-            @endif
-            <div>
                 <div>{{ $brandName ?? "EazyPrynt" }}</div>
-                <div style="font-size: 0.68rem; font-weight: 500; color: #94a3b8;">Super Admin</div>
-            </div>
+            @endif
         </a>
         <div class="admin-nav">
             <div class="admin-nav-label">Overview</div>
@@ -170,6 +168,9 @@
                 <i class="bi bi-layers-fill"></i><span>Subscription Plans</span>
             </a>
             <div class="admin-nav-label">Payments &amp; KYC</div>
+            <a href="{{ route('admin.settlements.index') }}" class="admin-nav-link {{ request()->routeIs('admin.settlements.*') ? 'active' : '' }}">
+                <i class="bi bi-cash-coin"></i><span>Manual Settlements</span>
+            </a>
             <a href="{{ route('admin.finance.index') }}" class="admin-nav-link {{ request()->routeIs('admin.finance.*') ? 'active' : '' }}">
                 <i class="bi bi-bank2"></i><span>Finance &amp; Revenue</span>
             </a>
@@ -211,7 +212,7 @@
             </div>
             <div class="d-flex align-items-center gap-2">
                 <span class="badge bg-primary-subtle text-primary border border-primary-subtle py-2 px-3 d-none d-sm-inline">
-                    <i class="bi bi-person-circle me-1"></i>{{ auth()->user()->name }}
+                    <i class="bi bi-person-circle me-1"></i>{{ auth()->user()->displayName() }}
                 </span>
                 <form method="POST" action="{{ route('logout') }}" class="d-inline">
                     @csrf

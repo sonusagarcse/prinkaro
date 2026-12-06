@@ -8,6 +8,7 @@ use App\Models\Role;
 use App\Models\Shop;
 use App\Models\ShopStaff;
 use App\Models\User;
+use App\Services\PlanQuotaService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -26,8 +27,9 @@ class StaffController extends Controller
 
         $staffMembers = $shop->staff()->with(['user', 'role'])->latest()->get();
         $assignableRoles = Role::whereIn('slug', [Role::SHOP_MANAGER, Role::SHOP_OPERATOR])->get();
+        $maxStaff = app(PlanQuotaService::class)->maxStaffFor($shop);
 
-        return view('shop.staff.index', compact('shop', 'staffMembers', 'assignableRoles'));
+        return view('shop.staff.index', compact('shop', 'staffMembers', 'assignableRoles', 'maxStaff'));
     }
 
     public function store(Request $request): RedirectResponse
@@ -35,6 +37,8 @@ class StaffController extends Controller
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
         Gate::authorize('manageStaff', $shop);
+
+        app(PlanQuotaService::class)->assertCanAddStaff($shop);
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],

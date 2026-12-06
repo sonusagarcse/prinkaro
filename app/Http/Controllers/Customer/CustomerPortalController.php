@@ -26,6 +26,12 @@ class CustomerPortalController extends Controller
             abort(403, 'This shop printing portal is currently unavailable.');
         }
 
+        try {
+            app(\App\Services\PlanQuotaService::class)->assertShopLicenseAllowsOrders($shop);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            abort(403, collect($e->errors())->flatten()->first() ?: 'This shop printing portal is currently unavailable.');
+        }
+
         $shop->increment('qr_scans_count');
         $this->pricingService->ensureDefaultRules($shop);
 

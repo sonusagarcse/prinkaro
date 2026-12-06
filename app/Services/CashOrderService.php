@@ -53,6 +53,7 @@ class CashOrderService
         ?string $idempotencyKey = null
     ): Order {
         $shop->loadMissing('settings');
+        app(PlanQuotaService::class)->assertShopLicenseAllowsOrders($shop);
         if (!($shop->settings?->cash_payment_enabled ?? false)) {
             throw ValidationException::withMessages([
                 'payment_mode' => 'Cash payment is not enabled for this shop.',
@@ -280,7 +281,9 @@ class CashOrderService
                 throw ValidationException::withMessages(['document' => 'Document file is missing from private storage and cannot be approved.']);
             }
 
-            $activeLicense = app(PlanQuotaService::class)->activeLicenseForShop($shop);
+            $quotaService = app(PlanQuotaService::class);
+            $quotaService->assertShopLicenseAllowsOrders($shop);
+            $activeLicense = $quotaService->activeLicenseForShop($shop);
             if ($activeLicense && (!$activeLicense->isValidForUse() || $activeLicense->status !== \App\Models\License::STATUS_ACTIVE)) {
                 throw ValidationException::withMessages(['license' => 'Active shop license is required before approving print jobs.']);
             }
@@ -400,13 +403,14 @@ class CashOrderService
         });
     }
 
-    public function rejectCashOrder(Shop $shop, Order $order, User $actor, string $reason, ?Request $request = null): Order
+    public function rejectCashOrder(Shop $shop, Order $order, User $actor, ?string $reason = null, ?Request $request = null): Order
     {
-        if (trim($reason) === '') {
-            throw ValidationException::withMessages(['rejection_reason' => 'A rejection reason is required.']);
+        $cleanReason = trim((string) ($reason ?? ''));
+        if ($cleanReason === '') {
+            $cleanReason = 'Rejected by shopkeeper';
         }
 
-        return DB::transaction(function () use ($shop, $order, $actor, $reason, $request): Order {
+        return DB::transaction(function () use ($shop, $order, $actor, $cleanReason, $request): Order {
             /** @var Order $locked */
             $locked = Order::where('id', $order->id)
                 ->where('shop_id', $shop->id)
@@ -429,7 +433,7 @@ class CashOrderService
                 'status' => 'rejected',
                 'rejected_at' => $now,
                 'rejected_by' => $actor->id,
-                'rejection_reason' => trim($reason),
+                'rejection_reason' => $cleanReason,
                 'print_authorized' => false,
             ]);
 
@@ -440,7 +444,7 @@ class CashOrderService
                 'from_status' => 'awaiting_approval',
                 'to_status' => 'rejected',
                 'changed_by' => $actor->id,
-                'note' => 'Rejected: ' . trim($reason),
+                'note' => 'Rejected: ' . $cleanReason,
                 'created_at' => $now,
             ]);
 
@@ -451,13 +455,13 @@ class CashOrderService
                 'action' => 'cash_order.rejected',
                 'old_status' => $oldApproval,
                 'new_status' => Order::APPROVAL_REJECTED,
-                'reason' => trim($reason),
+                'reason' => $cleanReason,
                 'created_at' => $now,
             ]);
 
             AuditLog::record('cash_order.rejected', $actor, $locked, ['approval_status' => $oldApproval], [
                 'approval_status' => Order::APPROVAL_REJECTED,
-                'rejection_reason' => trim($reason),
+                'rejection_reason' => $cleanReason,
             ], $request);
 
             return $locked->fresh();

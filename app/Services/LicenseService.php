@@ -84,6 +84,7 @@ class LicenseService
             'max_storage_mb' => (int) $plan->max_storage_mb,
             'max_monthly_orders' => (int) $plan->max_monthly_orders,
             'features' => $plan->features ?? [],
+            'entitlements' => $plan->effectiveEntitlements(),
         ];
 
         $license = DB::transaction(function () use ($shop, $plan, $billingCycle, $normalizedKey, $now, $expiresAt, $actor, $crypto, $entitlementsSnapshot) {
@@ -115,6 +116,7 @@ class LicenseService
                 'max_storage_mb' => $plan->max_storage_mb,
                 'max_monthly_orders' => $plan->max_monthly_orders,
                 'features_snapshot' => $plan->features ?? [],
+                'entitlements_snapshot' => $plan->effectiveEntitlements(),
                 'offline_grace_hours' => (int) config('license.default_offline_grace_hours', 48),
                 'issued_at' => $now,
                 'expires_at' => $expiresAt,
@@ -489,6 +491,7 @@ class LicenseService
                 'max_storage_mb' => $plan->max_storage_mb,
                 'max_monthly_orders' => $plan->max_monthly_orders,
                 'features_snapshot' => $plan->features ?? [],
+                'entitlements_snapshot' => $plan->effectiveEntitlements(),
                 'expires_at' => $newExpiry,
             ]);
 

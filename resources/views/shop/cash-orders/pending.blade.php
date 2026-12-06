@@ -8,15 +8,21 @@
         <h4 class="fw-bold mb-1">Pending Cash Orders</h4>
         <p class="text-muted small mb-0">Review cash print requests, collect payment at the counter, and approve printing.</p>
     </div>
+    <div class="d-flex align-items-center gap-2">
+        <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2 rounded-pill" id="liveCashBadge">
+            <span class="spinner-grow spinner-grow-sm me-1" style="width: 8px; height: 8px;" role="status"></span>
+            Live Auto-Refresh
+        </span>
+    </div>
 </div>
 
 <div class="row g-3 mb-4">
-    <div class="col-6 col-md-4 col-xl-2"><div class="md-card p-3"><div class="small text-muted">Total Cash</div><div class="fs-4 fw-bold">{{ $counters['total'] }}</div></div></div>
-    <div class="col-6 col-md-4 col-xl-2"><div class="md-card p-3 border-start border-4 border-warning"><div class="small text-muted">Pending Approval</div><div class="fs-4 fw-bold text-warning">{{ $counters['pending'] }}</div></div></div>
-    <div class="col-6 col-md-4 col-xl-2"><div class="md-card p-3"><div class="small text-muted">Approved</div><div class="fs-4 fw-bold text-success">{{ $counters['approved'] }}</div></div></div>
-    <div class="col-6 col-md-4 col-xl-2"><div class="md-card p-3"><div class="small text-muted">Printing</div><div class="fs-4 fw-bold text-primary">{{ $counters['printing'] }}</div></div></div>
-    <div class="col-6 col-md-4 col-xl-2"><div class="md-card p-3"><div class="small text-muted">Completed</div><div class="fs-4 fw-bold text-success">{{ $counters['completed'] }}</div></div></div>
-    <div class="col-6 col-md-4 col-xl-2"><div class="md-card p-3"><div class="small text-muted">Rejected</div><div class="fs-4 fw-bold text-danger">{{ $counters['rejected'] }}</div></div></div>
+    <div class="col-6 col-md-4 col-xl-2"><div class="md-card p-3"><div class="small text-muted">Total Cash</div><div class="fs-4 fw-bold" id="cnt-total">{{ $counters['total'] }}</div></div></div>
+    <div class="col-6 col-md-4 col-xl-2"><div class="md-card p-3 border-start border-4 border-warning"><div class="small text-muted">Pending Approval</div><div class="fs-4 fw-bold text-warning" id="cnt-pending">{{ $counters['pending'] }}</div></div></div>
+    <div class="col-6 col-md-4 col-xl-2"><div class="md-card p-3"><div class="small text-muted">Approved</div><div class="fs-4 fw-bold text-success" id="cnt-approved">{{ $counters['approved'] }}</div></div></div>
+    <div class="col-6 col-md-4 col-xl-2"><div class="md-card p-3"><div class="small text-muted">Printing</div><div class="fs-4 fw-bold text-primary" id="cnt-printing">{{ $counters['printing'] }}</div></div></div>
+    <div class="col-6 col-md-4 col-xl-2"><div class="md-card p-3"><div class="small text-muted">Completed</div><div class="fs-4 fw-bold text-success" id="cnt-completed">{{ $counters['completed'] }}</div></div></div>
+    <div class="col-6 col-md-4 col-xl-2"><div class="md-card p-3"><div class="small text-muted">Rejected</div><div class="fs-4 fw-bold text-danger" id="cnt-rejected">{{ $counters['rejected'] }}</div></div></div>
 </div>
 
 <div class="md-card p-3 mb-4">
@@ -67,44 +73,8 @@
                     <th>Action</th>
                 </tr>
             </thead>
-            <tbody>
-                @forelse($orders as $order)
-                    @php
-                        $item = $order->items->first();
-                        $doc = $item?->document;
-                        $cfg = $item?->settings;
-                    @endphp
-                    <tr>
-                        <td><span class="badge bg-dark fs-6">{{ $order->print_code }}</span></td>
-                        <td class="fw-semibold">{{ $order->order_number }}</td>
-                        <td>
-                            <div>{{ $order->customer?->name ?? 'Guest' }}</div>
-                            @if($order->customer?->mobile)
-                                <div class="text-muted">{{ $order->customer->mobile }}</div>
-                            @endif
-                        </td>
-                        <td class="text-truncate" style="max-width: 170px;">{{ $doc?->original_name ?? '-' }}</td>
-                        <td>{{ $item?->pages_count ?? 1 }}p &times; {{ $item?->copies ?? 1 }}</td>
-                        <td>{{ strtoupper($cfg?->paper_size ?? 'A4') }} &bull; {{ strtoupper($cfg?->print_mode ?? 'bw') }} &bull; {{ ucfirst($cfg?->print_side ?? 'single') }}</td>
-                        <td class="fw-bold">₹{{ number_format((float) $order->total_amount, 2) }}</td>
-                        <td>{{ $order->created_at?->format('d M, h:i A') }}</td>
-                        <td>
-                            <span class="badge {{ $order->payment_status === 'paid' ? 'bg-success' : 'bg-warning text-dark' }} text-uppercase">{{ $order->payment_status }}</span>
-                        </td>
-                        <td>
-                            <span class="badge {{ $order->approval_status === 'approved' ? 'bg-success' : ($order->approval_status === 'rejected' ? 'bg-danger' : 'bg-warning text-dark') }} text-uppercase">
-                                {{ $order->approval_status }}
-                            </span>
-                        </td>
-                        <td>
-                            <a href="{{ route('shop.cash-orders.show', $order) }}" class="btn btn-sm btn-primary">
-                                Review
-                            </a>
-                        </td>
-                    </tr>
-                @empty
-                    <tr><td colspan="11" class="text-center py-4 text-muted">No cash orders matching this filter.</td></tr>
-                @endforelse
+            <tbody id="cashOrdersTbody">
+                @include('shop.cash-orders._rows', ['orders' => $orders])
             </tbody>
         </table>
     </div>
@@ -113,3 +83,43 @@
     @endif
 </div>
 @endsection
+
+@push('scripts')
+<script>
+(function () {
+    const tbody = document.getElementById('cashOrdersTbody');
+    if (!tbody) return;
+
+    const currentPage = Number(new URLSearchParams(window.location.search).get('page') || 1);
+    if (currentPage > 1) return;
+
+    let polling = false;
+    @php
+        $cashPollUrl = route('shop.cash-orders.pending', ['partial' => 1, 'status' => $filter, 'q' => $search, 'sort' => $sort]);
+    @endphp
+    const pollUrl = @json($cashPollUrl);
+
+    setInterval(async () => {
+        if (polling || document.hidden) return;
+        polling = true;
+        try {
+            const res = await fetch(pollUrl, { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data.counters) {
+                ['total', 'pending', 'approved', 'printing', 'completed', 'rejected'].forEach((k) => {
+                    const el = document.getElementById(`cnt-${k}`);
+                    if (el && data.counters[k] !== undefined) el.textContent = data.counters[k];
+                });
+            }
+            if (typeof data.rows_html === 'string' && tbody.innerHTML !== data.rows_html) {
+                tbody.innerHTML = data.rows_html;
+            }
+        } catch (e) {
+        } finally {
+            polling = false;
+        }
+    }, 3000);
+})();
+</script>
+@endpush

@@ -7,7 +7,7 @@
      style="background: linear-gradient(135deg, rgba(67, 56, 202, 0.90), rgba(37, 99, 235, 0.86)); color: #fff;">
     <div>
         <span class="badge bg-white text-primary mb-2 px-3 py-1 rounded-pill">Platform Overview</span>
-        <h4 class="fw-bold mb-1">Welcome back, {{ auth()->user()->name }}</h4>
+        <h4 class="fw-bold mb-1">Welcome back, {{ auth()->user()->displayName() }}</h4>
         <p class="small opacity-75 mb-0">Monitor registered Cyber Cafes, active licenses, revenue, and connected Windows Print Agents.</p>
     </div>
     <div class="d-flex flex-wrap gap-2">

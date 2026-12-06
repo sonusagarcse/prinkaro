@@ -81,6 +81,8 @@ class ShopDashboardController extends Controller
 
         $accessibleShops = $request->user()->accessibleShops();
 
+        $prioritySupport = app(\App\Services\PlanQuotaService::class)->hasFeature($shop, 'priority_support');
+
         return view('shop.dashboard', compact(
             'shop',
             'accessibleShops',
@@ -97,7 +99,8 @@ class ShopDashboardController extends Controller
             'onlineAgents',
             'license',
             'canManageLicense',
-            'availableDemoPlan'
+            'availableDemoPlan',
+            'prioritySupport'
         ));
     }
 

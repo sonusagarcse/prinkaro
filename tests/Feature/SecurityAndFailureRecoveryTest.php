@@ -102,4 +102,52 @@ class SecurityAndFailureRecoveryTest extends TestCase
 
         $this->assertDatabaseHas('license_plans', ['id' => $plan->id, 'price_monthly' => 349, 'max_devices' => 2]);
     }
+
+    public function test_audit_logs_page_and_command_auto_delete_history_older_than_five_days(): void
+    {
+        $admin = User::where('email', 'admin@printkaro.in')->firstOrFail();
+
+        $oldLog = \App\Models\AuditLog::create([
+            'actor_id' => $admin->id,
+            'actor_role' => 'super_admin',
+            'event' => 'old.expired.event',
+            'ip_address' => '127.0.0.1',
+            'created_at' => now()->subDays(6),
+        ]);
+
+        $boundaryKeepLog = \App\Models\AuditLog::create([
+            'actor_id' => $admin->id,
+            'actor_role' => 'super_admin',
+            'event' => 'recent.kept.event',
+            'new_values' => ['note' => 'keep me'],
+            'ip_address' => '127.0.0.1',
+            'created_at' => now()->subDays(4),
+        ]);
+
+        // Visiting /admin/audit-logs automatically prunes > 5 days and renders recent logs cleanly
+        $this->actingAs($admin)
+            ->get(route('admin.audit-logs.index'))
+            ->assertOk()
+            ->assertDontSee('old.expired.event')
+            ->assertSee('recent.kept.event')
+            ->assertSee('Auto-Delete &gt; 5 Days', false);
+
+        $this->assertDatabaseMissing('audit_logs', ['id' => $oldLog->id]);
+        $this->assertDatabaseHas('audit_logs', ['id' => $boundaryKeepLog->id]);
+
+        // Artisan cleanup command also removes logs older than 5 days
+        $oldCmdLog = \App\Models\AuditLog::create([
+            'actor_id' => $admin->id,
+            'actor_role' => 'super_admin',
+            'event' => 'cmd.expired.event',
+            'ip_address' => '127.0.0.1',
+            'created_at' => now()->subDays(5)->subMinute(),
+        ]);
+
+        $this->artisan('printkaro:cleanup-audit-logs')
+            ->assertSuccessful();
+
+        $this->assertDatabaseMissing('audit_logs', ['id' => $oldCmdLog->id]);
+        $this->assertDatabaseHas('audit_logs', ['id' => $boundaryKeepLog->id]);
+    }
 }

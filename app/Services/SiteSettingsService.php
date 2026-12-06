@@ -35,6 +35,37 @@ class SiteSettingsService
             'about_headline' => 'Built for Indian Cyber Cafes, CSCs & Xerox Counters',
             'about_subheadline' => 'EazyPrynt eliminates counter crowding, WhatsApp number-saving chaos, and USB pendrive virus risks by turning any existing Windows printer into an automated QR-to-Print kiosk.',
             'about_hardware_note' => 'Compatible with HP LaserJet 1020, Canon LBP2900B, Epson EcoTank L3250, Brother DCP, and any printer installed on Windows 10 or Windows 11.',
+            'about_leadership_heading' => 'Leadership & Vision',
+            'about_leadership_subheading' => 'The people building reliable, commission-free print automation for neighborhood cyber cafes and copy centers across India.',
+            'about_ceo_name' => '',
+            'about_ceo_role' => 'Founder & CEO',
+            'about_ceo_message' => 'Every print shop owner deserves simple, dependable automation that stops WhatsApp and pendrive chaos without taking a cut from daily earnings. We built EazyPrynt so customers print seamlessly from any phone while shopkeepers retain full control, privacy, and 100% of their print revenue.',
+            'about_coo_name' => '',
+            'about_coo_role' => 'Co-Founder & Head of Business Operations',
+            'about_coo_message' => 'Our focus in daily operations is fast merchant onboarding, smooth Windows Print Agent setup, transparent daily settlements, and responsive partner support—ensuring every cyber cafe, CSC, and Xerox counter stays productive through peak customer hours.',
+            'about_team_eyebrow' => 'WHO MADE IT',
+            'about_team_heading' => 'MEET THE TEAM',
+            'about_team_subheading' => '',
+            'about_team_1_enabled' => '1',
+            'about_team_1_name' => 'Founder & CEO',
+            'about_team_1_role' => 'Product & Vision',
+            'about_team_1_bio' => 'Leads product architecture, zero-commission merchant strategy, and our vision to modernize neighborhood print counters across India.',
+            'about_team_1_image' => 'images/team/team-1.jpg',
+            'about_team_2_enabled' => '1',
+            'about_team_2_name' => 'Co-Founder',
+            'about_team_2_role' => 'Head of Business Operations',
+            'about_team_2_bio' => 'Oversees merchant onboarding, KYC verification, reliable end-of-day settlements, and shop growth partnerships.',
+            'about_team_2_image' => 'images/team/team-2.jpg',
+            'about_team_3_enabled' => '1',
+            'about_team_3_name' => 'Lead Developer',
+            'about_team_3_role' => 'Print Agent & Cloud Systems',
+            'about_team_3_bio' => 'Builds the Windows Print Spooler agent, automatic duplex calibration, and real-time multi-printer fallback routing.',
+            'about_team_3_image' => 'images/team/team-3.jpg',
+            'about_team_4_enabled' => '0',
+            'about_team_4_name' => 'Partner Support Lead',
+            'about_team_4_role' => 'Merchant Success & Onboarding',
+            'about_team_4_bio' => 'Helps new Cyber Cafes and CSCs install printers, set pricing rules, and keep peak-hour print queues flowing smoothly.',
+            'about_team_4_image' => 'images/team/team-4.jpg',
             'contact_phone' => '+91 98765 43210',
             'contact_email' => 'support@eazyprynt.in',
             'contact_hours' => '9:00 AM – 9:00 PM IST (Mon–Sat)',
@@ -76,26 +107,26 @@ class SiteSettingsService
 
     public static function brandLogoUrl(): ?string
     {
-        try {
-            if (!Schema::hasTable('system_settings')) {
-                return null;
-            }
-            $path = SystemSetting::getValue('brand_logo_path');
-            if ($path && file_exists(public_path($path))) {
-                return asset($path);
-            }
-        } catch (Throwable) {
-        }
-        return null;
+        return self::resolveBrandingAssetUrl('brand_logo_path');
+    }
+
+    public static function dashboardBrandLogoUrl(): ?string
+    {
+        return self::resolveBrandingAssetUrl('dashboard_brand_logo_path');
     }
 
     public static function brandFaviconUrl(): ?string
+    {
+        return self::resolveBrandingAssetUrl('brand_favicon_path');
+    }
+
+    private static function resolveBrandingAssetUrl(string $settingKey): ?string
     {
         try {
             if (!Schema::hasTable('system_settings')) {
                 return null;
             }
-            $path = SystemSetting::getValue('brand_favicon_path');
+            $path = SystemSetting::getValue($settingKey);
             if ($path && file_exists(public_path($path))) {
                 return asset($path);
             }

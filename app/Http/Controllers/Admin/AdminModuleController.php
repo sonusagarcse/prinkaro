@@ -28,12 +28,32 @@ class AdminModuleController extends Controller
         foreach (array_keys($defaults) as $key) {
             $rules["frontend.{$key}"] = ['nullable', 'string', 'max:1000'];
         }
+        foreach ([1, 2, 3, 4] as $slot) {
+            $rules["team_photo_{$slot}"] = ['nullable', 'file', 'mimes:png,jpg,jpeg,webp', 'max:3072'];
+        }
         $request->validate($rules);
 
         $input = $request->input('frontend', []);
         foreach (array_keys($defaults) as $key) {
+            if (str_ends_with($key, '_enabled') && $request->has('team_enabled_submitted')) {
+                SystemSetting::setValue($key, !empty($input[$key]) ? '1' : '0', 'frontend', false);
+                continue;
+            }
             if (array_key_exists($key, $input)) {
                 SystemSetting::setValue($key, (string) ($input[$key] ?? ''), 'frontend', false);
+            }
+        }
+
+        $teamUploadDir = public_path('uploads/team');
+        foreach ([1, 2, 3, 4] as $slot) {
+            if ($request->hasFile("team_photo_{$slot}")) {
+                if (!is_dir($teamUploadDir)) {
+                    @mkdir($teamUploadDir, 0755, true);
+                }
+                $file = $request->file("team_photo_{$slot}");
+                $filename = "team_{$slot}_" . time() . '.' . $file->getClientOriginalExtension();
+                $file->move($teamUploadDir, $filename);
+                SystemSetting::setValue("about_team_{$slot}_image", 'uploads/team/' . $filename, 'frontend', false);
             }
         }
 

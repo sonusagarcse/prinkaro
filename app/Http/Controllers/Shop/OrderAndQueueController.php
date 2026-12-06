@@ -35,16 +35,19 @@ class OrderAndQueueController extends Controller
         $shop = $request->attributes->get('current_shop');
         Gate::authorize('view', $shop);
 
+        $allowCustomerHistory = app(\App\Services\PlanQuotaService::class)->hasFeature($shop, 'allow_customer_history');
+
         $orders = Order::with(['customer', 'items.document', 'printJobs'])
             ->where('shop_id', $shop->id)
             ->where('payment_status', 'paid')
+            ->when(!$allowCustomerHistory, fn ($q) => $q->where('created_at', '>=', now()->subDays(7)))
             ->when($request->filled('payment_method'), fn ($q) => $q->where('payment_method', $request->string('payment_method')))
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->string('status')))
             ->when($request->filled('source'), fn ($q) => $q->where('source', $request->string('source')))
             ->latest()
             ->paginate(20);
 
-        return view('shop.orders.index', compact('shop', 'orders'));
+        return view('shop.orders.index', compact('shop', 'orders', 'allowCustomerHistory'));
     }
 
     public function queue(Request $request): View
