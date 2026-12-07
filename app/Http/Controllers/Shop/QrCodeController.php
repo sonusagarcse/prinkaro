@@ -59,9 +59,11 @@ class QrCodeController extends Controller
         $shop = $request->attributes->get('current_shop');
         Gate::authorize('view', $shop);
 
-        $qrSvg = $this->renderSvg($shop->portalUrl());
+        $url = $shop->portalUrl();
+        $qrSvg = $this->renderSvg($url, 1);
+        $qrPngDataUri = 'data:image/png;base64,' . base64_encode($this->renderPng($url, 1));
 
-        return view('shop.qr.poster', compact('shop', 'qrSvg'));
+        return view('shop.qr.poster', compact('shop', 'qrSvg', 'qrPngDataUri'));
     }
 
     public function regenerate(Request $request): RedirectResponse
@@ -88,24 +90,26 @@ class QrCodeController extends Controller
         return back()->with('success', 'QR portal status updated.');
     }
 
-    private function renderSvg(string $url): string
+    private function renderSvg(string $url, int $quietzone = 4): string
     {
         $options = new QROptions([
             'outputInterface' => QRMarkupSVG::class,
             'eccLevel' => EccLevel::M,
             'scale' => 8,
+            'quietzoneSize' => $quietzone,
             'outputBase64' => false,
         ]);
 
         return (new QRCode($options))->render($url);
     }
 
-    private function renderPng(string $url): string
+    private function renderPng(string $url, int $quietzone = 4): string
     {
         $options = new QROptions([
             'outputInterface' => QRGdImagePNG::class,
             'eccLevel' => EccLevel::M,
-            'scale' => 10,
+            'scale' => 14,
+            'quietzoneSize' => $quietzone,
             'outputBase64' => false,
         ]);
 

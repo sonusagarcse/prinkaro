@@ -216,4 +216,65 @@ class CustomerPortalAndPricingTest extends TestCase
             'copies' => 1,
         ])->assertStatus(422);
     }
+
+    public function test_smalot_pdfparser_counts_pages_with_rotation_and_portal_supports_webp_heic(): void
+    {
+        Storage::fake('local');
+        $shop = $this->createShopWithSettings();
+
+        $this->assertTrue(class_exists(\Smalot\PdfParser\Parser::class));
+
+        // Build a complete PDF with valid xref where page 1 is portrait and page 2 is portrait MediaBox rotated 90deg (effective landscape)
+        $objs = [
+            1 => "<< /Type /Catalog /Pages 2 0 R >>",
+            2 => "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+            3 => "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>",
+            4 => "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Rotate 90 >>",
+        ];
+        $pdf = "%PDF-1.4\n";
+        $offsets = [0];
+        foreach ($objs as $num => $body) {
+            $offsets[$num] = strlen($pdf);
+            $pdf .= "{$num} 0 obj\n{$body}\nendobj\n";
+        }
+        $xrefPos = strlen($pdf);
+        $pdf .= "xref\n0 " . (count($objs) + 1) . "\n0000000000 65535 f \n";
+        foreach ($objs as $num => $_) {
+            $pdf .= sprintf("%010d 00000 n \n", $offsets[$num]);
+        }
+        $pdf .= "trailer\n<< /Size " . (count($objs) + 1) . " /Root 1 0 R >>\nstartxref\n{$xrefPos}\n%%EOF";
+
+        $tmpPath = tempnam(sys_get_temp_dir(), 'pk_pdf_');
+        file_put_contents($tmpPath, $pdf);
+        try {
+            $docSvc = app(\App\Services\DocumentService::class);
+            $this->assertSame(2, $docSvc->countPdfPages($tmpPath));
+            $orient = $docSvc->detectPdfOrientations($tmpPath, 2);
+            $this->assertSame('mixed', $orient['summary']);
+            $this->assertSame(['portrait', 'landscape'], $orient['orientations']);
+        } finally {
+            @unlink($tmpPath);
+        }
+
+        // Portal UI exposes WEBP & HEIC/HEIF conversion support on standard, passport, and ID card inputs
+        $this->get(route('customer.portal', $shop->slug))
+            ->assertOk()
+            ->assertSee('.webp,.heic,.heif', false)
+            ->assertSee('normalizeUploadImageFile', false);
+
+        // Backend also safely accepts image/webp upload directly if browser did not convert
+        if (function_exists('imagewebp')) {
+            $im = imagecreatetruecolor(8, 8);
+            ob_start();
+            imagewebp($im);
+            $webpBytes = (string) ob_get_clean();
+            imagedestroy($im);
+
+            $webpFile = UploadedFile::fake()->createWithContent('photo.webp', $webpBytes);
+            $this->postJson('/api/v1/documents/upload', [
+                'shop_slug' => $shop->slug,
+                'file' => $webpFile,
+            ])->assertStatus(201)->assertJsonPath('data.page_count', 1);
+        }
+    }
 }

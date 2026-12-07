@@ -346,4 +346,21 @@ class ShopDashboardOperationsTest extends TestCase
         $this->actingAs($owner)->delete(route('shop.pricing.rule.destroy', $rule))->assertRedirect();
         $this->assertDatabaseMissing('pricing_rules', ['id' => $rule->id]);
     }
+
+    public function test_shop_qr_poster_renders_template_with_dynamic_bold_shop_name_and_qr(): void
+    {
+        [$owner, $shop] = $this->setupShopOwner();
+        $shop->update(['name' => 'Shree Balaji Digital Cyber Cafe & CSC Print Kendra']);
+
+        $this->actingAs($owner)
+            ->get(route('shop.qr.poster'))
+            ->assertOk()
+            ->assertSee('images/qr-poster-template.jpg')
+            ->assertSee('210mm')
+            ->assertSee('poster-shop-name-text', false)
+            ->assertSee('Shree Balaji Digital Cyber Cafe &amp; CSC Print Kendra', false)
+            ->assertSee('poster-qr-slot', false)
+            ->assertSee('<svg', false)
+            ->assertSee('downloadPosterBtn', false);
+    }
 }

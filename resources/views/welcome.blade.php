@@ -561,9 +561,7 @@
             </div>
 
             <div class="col-lg-6">
-                <div class="hero-studio-card">
-                    <img src="{{ asset('images/hero-printkaro.jpg') }}" alt="{{ $brandName ?? "EazyPrynt" }} QR Automated Print Counter" class="hero-studio-img">
-                </div>
+                <x-hero-shop-showcase :site="$site" :brand-name="$brandName ?? 'EazyPrynt'" />
             </div>
         </div>
     </div>

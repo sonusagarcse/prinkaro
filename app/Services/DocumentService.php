@@ -16,9 +16,10 @@ class DocumentService
         'application/pdf',
         'image/jpeg',
         'image/png',
+        'image/webp',
     ];
 
-    private const ALLOWED_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png'];
+    private const ALLOWED_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'webp'];
 
     public function upload(Shop $shop, UploadedFile $file, ?Customer $customer = null): Document
     {
@@ -97,6 +98,18 @@ class DocumentService
 
     public function countPdfPages(string $path): int
     {
+        try {
+            if (class_exists(\Smalot\PdfParser\Parser::class) && is_file($path) && filesize($path) > 0) {
+                $pdf = (new \Smalot\PdfParser\Parser())->parseFile($path);
+                $pages = count($pdf->getPages());
+                if ($pages > 0) {
+                    return $pages;
+                }
+            }
+        } catch (\Throwable) {
+            // Fall back to lightweight pattern scan for minimal/synthetic PDF streams.
+        }
+
         $content = @file_get_contents($path);
         if ($content === false) {
             return 1;
@@ -170,17 +183,41 @@ class DocumentService
      */
     public function detectPdfOrientations(string $path, int $fallbackPageCount = 1): array
     {
-        $content = @file_get_contents($path);
-        if ($content === false) {
-            return ['summary' => 'portrait', 'orientations' => array_fill(0, max(1, $fallbackPageCount), 'portrait')];
+        $orientations = [];
+
+        try {
+            if (class_exists(\Smalot\PdfParser\Parser::class) && is_file($path) && filesize($path) > 0) {
+                $pdf = (new \Smalot\PdfParser\Parser())->parseFile($path);
+                foreach ($pdf->getPages() as $page) {
+                    $details = $page->getDetails();
+                    $box = $details['MediaBox'] ?? null;
+                    if (is_array($box) && count($box) >= 4) {
+                        $w = abs((float) $box[2] - (float) $box[0]);
+                        $h = abs((float) $box[3] - (float) $box[1]);
+                        $rotate = (int) ($details['Rotate'] ?? 0) % 360;
+                        if (abs($rotate) === 90 || abs($rotate) === 270) {
+                            [$w, $h] = [$h, $w];
+                        }
+                        $orientations[] = $w > $h ? 'landscape' : 'portrait';
+                    }
+                }
+            }
+        } catch (\Throwable) {
+            $orientations = [];
         }
 
-        $orientations = [];
-        if (preg_match_all('/\/MediaBox\s*\[\s*([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s*\]/', $content, $boxes, PREG_SET_ORDER)) {
-            foreach ($boxes as $m) {
-                $w = abs((float) $m[3] - (float) $m[1]);
-                $h = abs((float) $m[4] - (float) $m[2]);
-                $orientations[] = $w > $h ? 'landscape' : 'portrait';
+        if (empty($orientations)) {
+            $content = @file_get_contents($path);
+            if ($content === false) {
+                return ['summary' => 'portrait', 'orientations' => array_fill(0, max(1, $fallbackPageCount), 'portrait')];
+            }
+
+            if (preg_match_all('/\/MediaBox\s*\[\s*([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s*\]/', $content, $boxes, PREG_SET_ORDER)) {
+                foreach ($boxes as $m) {
+                    $w = abs((float) $m[3] - (float) $m[1]);
+                    $h = abs((float) $m[4] - (float) $m[2]);
+                    $orientations[] = $w > $h ? 'landscape' : 'portrait';
+                }
             }
         }
 

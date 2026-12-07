@@ -235,11 +235,11 @@
         <div class="row g-2 mb-3">
             <div class="col-6">
                 <label class="form-label small fw-semibold">1. Front Side</label>
-                <input type="file" id="idCardFrontInput" class="form-control form-control-sm" accept=".jpg,.jpeg,.png">
+                <input type="file" id="idCardFrontInput" class="form-control form-control-sm" accept=".jpg,.jpeg,.png,.webp,.heic,.heif">
             </div>
             <div class="col-6">
                 <label class="form-label small fw-semibold">2. Back Side</label>
-                <input type="file" id="idCardBackInput" class="form-control form-control-sm" accept=".jpg,.jpeg,.png">
+                <input type="file" id="idCardBackInput" class="form-control form-control-sm" accept=".jpg,.jpeg,.png,.webp,.heic,.heif">
             </div>
         </div>
         <div id="idCardPreviewWrap" class="d-none text-center border rounded p-2 bg-light mb-2">
@@ -256,14 +256,14 @@
                 <span class="badge rounded-pill bg-primary">1</span>
                 <h6 class="fw-bold mb-0">Upload Document or Photo</h6>
             </div>
-            <span class="small text-muted">PDF, JPG, PNG</span>
+            <span class="small text-muted">PDF, JPG, PNG, WEBP, HEIC</span>
         </div>
 
         <label for="docFile" class="upload-zone d-block mb-0">
             <i class="bi bi-cloud-arrow-up fs-1 text-primary d-block mb-1"></i>
             <div class="fw-semibold">Tap to choose PDF or Photo</div>
             <div class="small text-muted">Private storage &bull; Auto-deleted after printing</div>
-            <input type="file" id="docFile" class="d-none" accept=".pdf,.jpg,.jpeg,.png">
+            <input type="file" id="docFile" class="d-none" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif">
         </label>
 
         <div id="uploadStatus" class="small mt-2"></div>
@@ -1131,12 +1131,93 @@ async function saveEditedImage() {
     }, 'image/png');
 }
 
+// Convert browser .webp / .heic / .heif images cleanly to .jpg before upload
+window.normalizeUploadImageFile = async function (rawFile) {
+    if (!rawFile) return rawFile;
+    const nameLower = String(rawFile.name || '').toLowerCase();
+    const mimeLower = String(rawFile.type || '').toLowerCase();
+    const isWebp = mimeLower === 'image/webp' || nameLower.endsWith('.webp');
+    const isHeic = mimeLower === 'image/heic' || mimeLower === 'image/heif' || nameLower.endsWith('.heic') || nameLower.endsWith('.heif');
+
+    if (!isWebp && !isHeic) {
+        return rawFile;
+    }
+
+    const baseName = (rawFile.name || 'photo').replace(/\.(webp|heic|heif)$/i, '') || 'photo';
+
+    const drawBlobToJpgFile = (blobOrFile) => new Promise((resolve, reject) => {
+        const objectUrl = URL.createObjectURL(blobOrFile);
+        const img = new Image();
+        img.onload = () => {
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = img.naturalWidth || img.width;
+                canvas.height = img.naturalHeight || img.height;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.drawImage(img, 0, 0);
+                canvas.toBlob((outBlob) => {
+                    URL.revokeObjectURL(objectUrl);
+                    if (!outBlob) {
+                        reject(new Error('Canvas JPEG conversion failed.'));
+                        return;
+                    }
+                    resolve(new File([outBlob], `${baseName}.jpg`, { type: 'image/jpeg' }));
+                }, 'image/jpeg', 0.93);
+            } catch (err) {
+                URL.revokeObjectURL(objectUrl);
+                reject(err);
+            }
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(objectUrl);
+            reject(new Error('Image decode failed.'));
+        };
+        img.src = objectUrl;
+    });
+
+    if (isWebp) {
+        return await drawBlobToJpgFile(rawFile);
+    }
+
+    // For HEIC/HEIF: try native browser decode first (Safari), otherwise lazy-load heic2any
+    try {
+        return await drawBlobToJpgFile(rawFile);
+    } catch (_) {
+        if (typeof window.heic2any !== 'function') {
+            await new Promise((resolve, reject) => {
+                const s = document.createElement('script');
+                s.src = 'https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js';
+                s.async = true;
+                s.onload = resolve;
+                s.onerror = () => reject(new Error('Could not load HEIC converter.'));
+                document.head.appendChild(s);
+            });
+        }
+        const converted = await window.heic2any({ blob: rawFile, toType: 'image/jpeg', quality: 0.92 });
+        const outBlob = Array.isArray(converted) ? converted[0] : converted;
+        return new File([outBlob], `${baseName}.jpg`, { type: 'image/jpeg' });
+    }
+};
+
 document.getElementById('docFile').addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
+    const rawFile = e.target.files[0];
+    if (!rawFile) return;
 
     const status = document.getElementById('uploadStatus');
-    status.innerHTML = '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Uploading &amp; inspecting document...</span>';
+    const isNeedsConvert = /\.(webp|heic|heif)$/i.test(rawFile.name || '') || ['image/webp', 'image/heic', 'image/heif'].includes((rawFile.type || '').toLowerCase());
+    status.innerHTML = isNeedsConvert
+        ? '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Converting photo &amp; uploading...</span>'
+        : '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Uploading &amp; inspecting document...</span>';
+
+    let file = rawFile;
+    try {
+        file = await window.normalizeUploadImageFile(rawFile);
+    } catch (convErr) {
+        status.innerHTML = `<span class="text-danger">${convErr.message || 'Could not convert this photo. Please choose JPG or PNG.'}</span>`;
+        return;
+    }
 
     // Load into Photo Studio if image
     if (file.type.startsWith('image/')) {
@@ -1405,7 +1486,7 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
                 idCardStudio?.classList.add('d-none');
                 standardCard?.classList.remove('d-none');
                 if (fileInputEl) {
-                    fileInputEl.setAttribute('accept', mode === 'passport_photo' ? '.jpg,.jpeg,.png' : '.pdf,.jpg,.jpeg,.png');
+                    fileInputEl.setAttribute('accept', mode === 'passport_photo' ? '.jpg,.jpeg,.png,.webp,.heic,.heif' : '.pdf,.jpg,.jpeg,.png,.webp,.heic,.heif');
                 }
                 if (pageRangeWrap) pageRangeWrap.classList.toggle('d-none', mode === 'passport_photo');
                 if (printSideEl) printSideEl.classList.toggle('d-none', mode === 'passport_photo');
@@ -1434,11 +1515,21 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
 
     async function refreshIdCardPreview() {
         if (!frontInput?.files?.[0] || !backInput?.files?.[0]) return;
-        idPreviewStatus.textContent = 'Generating horizontal A4 sheet & calculating price...';
+        idPreviewStatus.textContent = 'Preparing images, generating horizontal A4 sheet & calculating price...';
+        let frontFile, backFile;
+        try {
+            [frontFile, backFile] = await Promise.all([
+                window.normalizeUploadImageFile(frontInput.files[0]),
+                window.normalizeUploadImageFile(backInput.files[0]),
+            ]);
+        } catch (convErr) {
+            idPreviewStatus.textContent = convErr.message || 'Could not convert HEIC/WEBP photo. Please use JPG or PNG.';
+            return;
+        }
         const fd = new FormData();
         fd.append('shop_slug', shopSlug);
-        fd.append('front_image', frontInput.files[0]);
-        fd.append('back_image', backInput.files[0]);
+        fd.append('front_image', frontFile);
+        fd.append('back_image', backFile);
         try {
             const res = await fetch(`${API_BASE}/documents/upload-id-card`, {
                 method: 'POST',

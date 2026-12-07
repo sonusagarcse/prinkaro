@@ -60,6 +60,9 @@ class AdminModulesAndCmsTest extends TestCase
             ->assertSee('Diwali Special: 20% Off Starter Plan!')
             ->assertSee('id="epAnnouncementBar"', false)
             ->assertSee('ep-announcement-bar', false)
+            ->assertSee('id="epHeroShowcase"', false)
+            ->assertSee('id="epHsPlayVoiceBtn"', false)
+            ->assertSee('Easy Print par ₹40, ऑनलाइन पेमेंट प्राप्त हुए।')
             ->assertSee('has-announcement', false)
             ->assertSee('Smart QR Printing.')
             ->assertSee('+91 90000 11111');
