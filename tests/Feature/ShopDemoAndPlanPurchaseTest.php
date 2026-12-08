@@ -164,4 +164,46 @@ class ShopDemoAndPlanPurchaseTest extends TestCase
             ->assertSee($license->license_code)
             ->assertSee($license->decryptPlainKey());
     }
+
+    public function test_admin_can_extend_trial_license_by_custom_15_days(): void
+    {
+        [$owner, $shop] = $this->createShopOwnerWithShop('trial-extend@demo-test.in');
+        $starter = LicensePlan::where('slug', 'starter')->firstOrFail();
+
+        $adminRole = Role::where('slug', Role::SUPER_ADMIN)->firstOrFail();
+        $admin = User::factory()->create(['role_id' => $adminRole->id, 'is_active' => true]);
+
+        $issued = app(\App\Services\LicenseService::class)->issueLicense($shop, $starter, 'trial', null, $admin);
+        /** @var License $license */
+        $license = $issued['license'];
+        $originalExpiry = $license->expires_at->copy();
+
+        $this->actingAs($admin)
+            ->get(route('admin.licenses.index'))
+            ->assertOk()
+            ->assertSee('Extend / Renew')
+            ->assertSee('renewLicenseModal');
+
+        // Empty custom_days rejected when billing_cycle=custom
+        $this->actingAs($admin)
+            ->post(route('admin.licenses.renew', $license), [
+                'plan_id' => $starter->id,
+                'billing_cycle' => 'custom',
+            ])
+            ->assertSessionHasErrors('custom_days');
+
+        // Extend by 15 custom days
+        $this->actingAs($admin)
+            ->post(route('admin.licenses.renew', $license), [
+                'plan_id' => $starter->id,
+                'billing_cycle' => 'custom',
+                'custom_days' => 15,
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $license->refresh();
+        $this->assertSame(License::STATUS_ACTIVE, $license->status);
+        $this->assertEquals($originalExpiry->addDays(15)->timestamp, $license->expires_at->timestamp);
+    }
 }

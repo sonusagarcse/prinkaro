@@ -43,13 +43,18 @@
                     </div>
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Billing Cycle</label>
-                        <select class="form-select" name="billing_cycle" required>
+                        <select class="form-select" name="billing_cycle" id="issueBillingCycle" required>
                             <option value="trial">Free Trial (14 Days)</option>
                             <option value="monthly" selected>Monthly (30 Days)</option>
                             <option value="quarterly">Quarterly (90 Days)</option>
                             <option value="half_yearly">Half-Yearly (180 Days)</option>
                             <option value="annual">Annual (365 Days)</option>
+                            <option value="custom">Custom Days</option>
                         </select>
+                    </div>
+                    <div class="mb-3 d-none" id="issueCustomDaysGroup">
+                        <label class="form-label fw-semibold">Custom Days</label>
+                        <input type="number" class="form-control" name="custom_days" id="issueCustomDaysInput" min="1" max="3650" placeholder="e.g. 15">
                     </div>
                     <button type="submit" class="btn btn-pk-primary w-100 fw-semibold">Generate License Key</button>
                 </form>
@@ -86,14 +91,28 @@
                                         </span>
                                     </td>
                                     <td class="text-end">
-                                        <form method="POST" action="{{ route('admin.licenses.status', $license) }}" class="d-inline">
-                                            @csrf
-                                            @method('PATCH')
-                                            <input type="hidden" name="status" value="{{ $license->status === 'SUSPENDED' ? 'ACTIVE' : 'SUSPENDED' }}">
-                                            <button type="submit" class="btn btn-outline-warning btn-sm">
-                                                {{ $license->status === 'SUSPENDED' ? 'Reactivate' : 'Suspend' }}
+                                        <div class="d-inline-flex gap-1">
+                                            <button type="button"
+                                                class="btn btn-outline-primary btn-sm js-extend-license-btn"
+                                                data-bs-toggle="modal"
+                                                data-bs-target="#renewLicenseModal"
+                                                data-action="{{ route('admin.licenses.renew', $license) }}"
+                                                data-code="{{ $license->license_code }}"
+                                                data-shop="{{ $license->shop?->name }}"
+                                                data-plan-id="{{ $license->plan_id }}"
+                                                data-plan-name="{{ $license->plan?->name }}"
+                                                data-expires="{{ $license->expires_at?->format('d M Y') ?? 'N/A' }}">
+                                                Extend / Renew
                                             </button>
-                                        </form>
+                                            <form method="POST" action="{{ route('admin.licenses.status', $license) }}" class="d-inline">
+                                                @csrf
+                                                @method('PATCH')
+                                                <input type="hidden" name="status" value="{{ $license->status === 'SUSPENDED' ? 'ACTIVE' : 'SUSPENDED' }}">
+                                                <button type="submit" class="btn btn-outline-warning btn-sm">
+                                                    {{ $license->status === 'SUSPENDED' ? 'Reactivate' : 'Suspend' }}
+                                                </button>
+                                            </form>
+                                        </div>
                                     </td>
                                 </tr>
                             @empty
@@ -107,4 +126,118 @@
         </div>
     </div>
 </div>
+
+<div class="modal fade" id="renewLicenseModal" tabindex="-1" aria-labelledby="renewLicenseModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form method="POST" id="renewLicenseForm" action="">
+                @csrf
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold" id="renewLicenseModalLabel">Extend / Renew License</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="small text-muted mb-3">
+                        <div><strong>Shop:</strong> <span id="renewModalShop">-</span></div>
+                        <div><strong>License:</strong> <code id="renewModalCode">-</code></div>
+                        <div><strong>Current Expiry:</strong> <span id="renewModalExpires">-</span></div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Plan</label>
+                        <select class="form-select" name="plan_id" id="renewModalPlanId" required>
+                            @foreach($plans as $plan)
+                                <option value="{{ $plan->id }}">{{ $plan->name }} ({{ $plan->max_devices }} Dev / {{ $plan->max_printers }} Prt)</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Extension / Billing Cycle</label>
+                        <select class="form-select" name="billing_cycle" id="renewModalCycle" required>
+                            <option value="custom" selected>Custom Days (e.g. +15 Days)</option>
+                            <option value="trial">Trial (14 Days)</option>
+                            <option value="monthly">Monthly (30 Days)</option>
+                            <option value="quarterly">Quarterly (90 Days)</option>
+                            <option value="half_yearly">Half-Yearly (180 Days)</option>
+                            <option value="annual">Annual (365 Days)</option>
+                        </select>
+                    </div>
+                    <div class="mb-2" id="renewCustomDaysGroup">
+                        <label class="form-label fw-semibold">Days to Add</label>
+                        <input type="number" class="form-control" name="custom_days" id="renewCustomDaysInput" min="1" max="3650" value="15" required>
+                        <div class="form-text">Active license me current expiry ke baad days judenge; expired hone par aaj se add honge.</div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-pk-primary fw-semibold">Extend / Renew License</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const issueCycle = document.getElementById('issueBillingCycle');
+    const issueGroup = document.getElementById('issueCustomDaysGroup');
+    const issueInput = document.getElementById('issueCustomDaysInput');
+    if (issueCycle && issueGroup && issueInput) {
+        const syncIssueCustom = () => {
+            const isCustom = issueCycle.value === 'custom';
+            issueGroup.classList.toggle('d-none', !isCustom);
+            issueInput.required = isCustom;
+            if (!isCustom) issueInput.value = '';
+        };
+        issueCycle.addEventListener('change', syncIssueCustom);
+        syncIssueCustom();
+    }
+
+    const renewForm = document.getElementById('renewLicenseForm');
+    const renewShop = document.getElementById('renewModalShop');
+    const renewCode = document.getElementById('renewModalCode');
+    const renewExpires = document.getElementById('renewModalExpires');
+    const renewPlanSelect = document.getElementById('renewModalPlanId');
+    const renewCycle = document.getElementById('renewModalCycle');
+    const renewCustomGroup = document.getElementById('renewCustomDaysGroup');
+    const renewCustomInput = document.getElementById('renewCustomDaysInput');
+
+    const syncRenewCustom = () => {
+        if (!renewCycle || !renewCustomGroup || !renewCustomInput) return;
+        const isCustom = renewCycle.value === 'custom';
+        renewCustomGroup.classList.toggle('d-none', !isCustom);
+        renewCustomInput.required = isCustom;
+        if (isCustom && !renewCustomInput.value) renewCustomInput.value = '15';
+        if (!isCustom) renewCustomInput.value = '';
+    };
+
+    if (renewCycle) {
+        renewCycle.addEventListener('change', syncRenewCustom);
+        syncRenewCustom();
+    }
+
+    document.querySelectorAll('.js-extend-license-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            renewForm.action = btn.dataset.action || '';
+            renewShop.textContent = btn.dataset.shop || '-';
+            renewCode.textContent = btn.dataset.code || '-';
+            renewExpires.textContent = btn.dataset.expires || 'N/A';
+
+            const planId = btn.dataset.planId;
+            if (planId && renewPlanSelect) {
+                let opt = Array.from(renewPlanSelect.options).find((o) => o.value === planId);
+                if (!opt && btn.dataset.planName) {
+                    opt = new Option(btn.dataset.planName, planId);
+                    renewPlanSelect.add(opt);
+                }
+                if (opt) renewPlanSelect.value = planId;
+            }
+            if (renewCycle) {
+                renewCycle.value = 'custom';
+                if (renewCustomInput) renewCustomInput.value = '15';
+                syncRenewCustom();
+            }
+        });
+    });
+});
+</script>
 @endsection

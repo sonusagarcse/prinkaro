@@ -35,7 +35,7 @@ class LicenseManagementController extends Controller
             'shop_id' => ['required', 'exists:shops,id'],
             'plan_id' => ['required', 'exists:license_plans,id'],
             'billing_cycle' => ['required', 'in:trial,monthly,quarterly,half_yearly,annual,custom'],
-            'custom_days' => ['nullable', 'integer', 'min:1', 'max:3650'],
+            'custom_days' => ['required_if:billing_cycle,custom', 'nullable', 'integer', 'min:1', 'max:3650'],
         ]);
 
         $shop = Shop::findOrFail($validated['shop_id']);
@@ -45,7 +45,7 @@ class LicenseManagementController extends Controller
             $shop,
             $plan,
             $validated['billing_cycle'],
-            $validated['custom_days'] ?? null,
+            isset($validated['custom_days']) ? (int) $validated['custom_days'] : null,
             $request->user()
         );
 
@@ -58,7 +58,7 @@ class LicenseManagementController extends Controller
         $validated = $request->validate([
             'plan_id' => ['required', 'exists:license_plans,id'],
             'billing_cycle' => ['required', 'in:trial,monthly,quarterly,half_yearly,annual,custom'],
-            'custom_days' => ['nullable', 'integer', 'min:1', 'max:3650'],
+            'custom_days' => ['required_if:billing_cycle,custom', 'nullable', 'integer', 'min:1', 'max:3650'],
         ]);
 
         $plan = LicensePlan::findOrFail($validated['plan_id']);
@@ -66,7 +66,7 @@ class LicenseManagementController extends Controller
             $license,
             $plan,
             $validated['billing_cycle'],
-            $validated['custom_days'] ?? null,
+            isset($validated['custom_days']) ? (int) $validated['custom_days'] : null,
             $request->user()
         );
 
