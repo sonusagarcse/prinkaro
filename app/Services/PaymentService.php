@@ -310,6 +310,22 @@ class PaymentService
         }
 
         $payment = Payment::where('gateway_order_id', $cashfreeOrderId)->firstOrFail();
+        $expectedPaise = (int) ($payment->amount_paise ?: round(((float) $payment->amount) * 100));
+        $reportedAmount = $resp->json('order_amount');
+        if ($reportedAmount === null || $reportedAmount === '' || abs((int) round(((float) $reportedAmount) * 100) - $expectedPaise) > 1) {
+            throw ValidationException::withMessages([
+                'cashfree_order_id' => 'Cashfree order amount mismatch.',
+            ]);
+        }
+
+        $reportedCurrency = strtoupper((string) ($resp->json('order_currency') ?: 'INR'));
+        $expectedCurrency = strtoupper((string) ($payment->currency ?: 'INR'));
+        if ($reportedCurrency !== $expectedCurrency) {
+            throw ValidationException::withMessages([
+                'cashfree_order_id' => 'Cashfree order currency mismatch.',
+            ]);
+        }
+
         $cfPaymentId = (string) ($resp->json('cf_order_id') ?: ('CF-' . $cashfreeOrderId));
         $this->markPaymentSuccessful($payment, $cfPaymentId, 'cashfree');
 
@@ -329,6 +345,13 @@ class PaymentService
         $expected = base64_encode(hash_hmac('sha256', $timestamp . $rawBody, $secret, true));
         if (!hash_equals($expected, $signature)) {
             throw ValidationException::withMessages(['signature' => 'Invalid Cashfree webhook signature.']);
+        }
+
+        if ($timestamp !== '' && ctype_digit($timestamp)) {
+            $tsSec = strlen($timestamp) > 10 ? (int) floor(((int) $timestamp) / 1000) : (int) $timestamp;
+            if (abs(now()->timestamp - $tsSec) > 86400) {
+                throw ValidationException::withMessages(['signature' => 'Stale Cashfree webhook timestamp.']);
+            }
         }
 
         $payload = json_decode($rawBody, true);
@@ -358,9 +381,19 @@ class PaymentService
             ]);
 
             if ($orderId !== '') {
+                $gwAmount = $payload['data']['payment']['payment_amount'] ?? ($payload['data']['order']['order_amount'] ?? null);
+                $gwCurrency = strtoupper((string) ($payload['data']['payment']['payment_currency'] ?? ($payload['data']['order']['order_currency'] ?? 'INR')));
+
                 $payment = Payment::where('gateway_order_id', $orderId)->first();
                 if ($payment) {
                     if ($eventType === 'PAYMENT_SUCCESS_WEBHOOK' && $cfPaymentId !== '') {
+                        $expectedPaise = (int) ($payment->amount_paise ?: round(((float) $payment->amount) * 100));
+                        if ($gwAmount !== null && abs((int) round(((float) $gwAmount) * 100) - $expectedPaise) > 1) {
+                            throw ValidationException::withMessages(['amount' => 'Cashfree webhook payment amount mismatch.']);
+                        }
+                        if ($gwCurrency !== strtoupper((string) ($payment->currency ?: 'INR'))) {
+                            throw ValidationException::withMessages(['currency' => 'Cashfree webhook currency mismatch.']);
+                        }
                         $this->markPaymentSuccessful($payment, $cfPaymentId, 'cashfree');
                     } elseif (in_array($eventType, ['PAYMENT_FAILED_WEBHOOK', 'PAYMENT_USER_DROPPED_WEBHOOK'], true)) {
                         $this->markPaymentFailed($payment);
@@ -368,6 +401,13 @@ class PaymentService
                 } else {
                     $subPayment = \App\Models\SubscriptionPayment::where('gateway_order_id', $orderId)->first();
                     if ($subPayment && $eventType === 'PAYMENT_SUCCESS_WEBHOOK' && $cfPaymentId !== '') {
+                        $expectedPaise = (int) ($subPayment->amount_paise ?: round(((float) $subPayment->amount) * 100));
+                        if ($gwAmount !== null && abs((int) round(((float) $gwAmount) * 100) - $expectedPaise) > 1) {
+                            throw ValidationException::withMessages(['amount' => 'Cashfree subscription webhook amount mismatch.']);
+                        }
+                        if ($gwCurrency !== strtoupper((string) ($subPayment->currency ?: 'INR'))) {
+                            throw ValidationException::withMessages(['currency' => 'Cashfree subscription webhook currency mismatch.']);
+                        }
                         app(SaasSubscriptionBillingService::class)->markSubscriptionPaid($subPayment, $cfPaymentId);
                     } elseif ($subPayment && $eventType === 'PAYMENT_FAILED_WEBHOOK' && $subPayment->status !== 'success') {
                         $subPayment->update(['status' => 'failed']);
@@ -438,9 +478,19 @@ class PaymentService
             $method = $entity['method'] ?? null;
 
             if ($gatewayOrderId) {
+                $gwAmountPaise = isset($entity['amount']) ? (int) $entity['amount'] : null;
+                $gwCurrency = strtoupper((string) ($entity['currency'] ?? 'INR'));
+
                 $payment = Payment::where('gateway_order_id', $gatewayOrderId)->first();
                 if ($payment) {
                     if (in_array($eventType, ['payment.captured', 'order.paid'], true) && $gatewayPaymentId) {
+                        $expectedPaise = (int) ($payment->amount_paise ?: round(((float) $payment->amount) * 100));
+                        if ($gwAmountPaise !== null && abs($gwAmountPaise - $expectedPaise) > 1) {
+                            throw ValidationException::withMessages(['amount' => 'Razorpay webhook amount mismatch.']);
+                        }
+                        if ($gwCurrency !== strtoupper((string) ($payment->currency ?: 'INR'))) {
+                            throw ValidationException::withMessages(['currency' => 'Razorpay webhook currency mismatch.']);
+                        }
                         $this->markPaymentSuccessful($payment, (string) $gatewayPaymentId, $method);
                     } elseif ($eventType === 'payment.failed') {
                         $this->markPaymentFailed($payment);
@@ -449,6 +499,13 @@ class PaymentService
                     // Check SaaS SubscriptionPayment (collected cleanly into platform revenue)
                     $subPayment = \App\Models\SubscriptionPayment::where('gateway_order_id', $gatewayOrderId)->first();
                     if ($subPayment && in_array($eventType, ['payment.captured', 'order.paid'], true) && $gatewayPaymentId) {
+                        $expectedPaise = (int) ($subPayment->amount_paise ?: round(((float) $subPayment->amount) * 100));
+                        if ($gwAmountPaise !== null && abs($gwAmountPaise - $expectedPaise) > 1) {
+                            throw ValidationException::withMessages(['amount' => 'Razorpay subscription webhook amount mismatch.']);
+                        }
+                        if ($gwCurrency !== strtoupper((string) ($subPayment->currency ?: 'INR'))) {
+                            throw ValidationException::withMessages(['currency' => 'Razorpay subscription webhook currency mismatch.']);
+                        }
                         app(SaasSubscriptionBillingService::class)->markSubscriptionPaid($subPayment, (string) $gatewayPaymentId);
                     } elseif ($subPayment && $eventType === 'payment.failed' && $subPayment->status !== 'success') {
                         $subPayment->update(['status' => 'failed']);
@@ -618,35 +675,82 @@ class PaymentService
 
     public function refundPayment(Payment $payment, ?float $amount = null, ?string $reason = null, ?User $actor = null): Refund
     {
-        if ($payment->status !== Payment::STATUS_SUCCESS || !$payment->gateway_payment_id) {
-            throw ValidationException::withMessages(['payment' => 'Only successful verified payments can be refunded.']);
-        }
-
         $refundAmount = $amount ?? (float) $payment->amount;
-        $keyId = (string) config('services.razorpay.key_id');
-        $keySecret = (string) config('services.razorpay.key_secret');
-        if ($keyId === '' || $keySecret === '') {
-            throw new RuntimeException('Razorpay credentials are not configured.');
+        if ($refundAmount <= 0 || $refundAmount > ((float) $payment->amount + 0.01)) {
+            throw ValidationException::withMessages(['amount' => 'Invalid refund amount requested.']);
         }
 
-        $response = Http::withBasicAuth($keyId, $keySecret)
-            ->timeout(15)
-            ->post("https://api.razorpay.com/v1/payments/{$payment->gateway_payment_id}/refund", [
-                'amount' => (int) round($refundAmount * 100),
-                'notes' => ['reason' => $reason ?? (SiteSettingsService::brandName() . ' refund')],
-            ]);
+        // Atomically claim refund lock on the DB row before invoking external gateway API
+        $lockedPayment = DB::transaction(function () use ($payment): ?Payment {
+            /** @var Payment|null $row */
+            $row = Payment::where('id', $payment->id)->lockForUpdate()->first();
+            if (!$row || $row->status !== Payment::STATUS_SUCCESS || !$row->gateway_payment_id) {
+                return null;
+            }
+            $row->update(['status' => 'refund_pending']);
+            return $row;
+        });
 
-        if (!$response->successful()) {
-            throw new RuntimeException('Razorpay refund failed: ' . ($response->json('error.description') ?? $response->body()));
+        if (!$lockedPayment) {
+            throw ValidationException::withMessages(['payment' => 'Payment is already being refunded or is not eligible for refund.']);
         }
 
-        $gatewayRefundId = (string) $response->json('id');
+        try {
+            if ($lockedPayment->gateway === 'cashfree') {
+                $cfAppId = trim((string) config('services.cashfree.app_id'));
+                $cfSecret = trim((string) config('services.cashfree.secret_key'));
+                if ($cfAppId === '' || $cfSecret === '') {
+                    throw new RuntimeException('Cashfree credentials are not configured.');
+                }
 
-        return DB::transaction(function () use ($payment, $refundAmount, $reason, $actor, $gatewayRefundId) {
+                $cfRefundId = 'rfnd_' . $lockedPayment->id . '_' . \Illuminate\Support\Str::random(8);
+                $response = Http::withHeaders([
+                    'x-client-id' => $cfAppId,
+                    'x-client-secret' => $cfSecret,
+                    'x-api-version' => '2023-08-01',
+                ])->timeout(15)->post(SiteSettingsService::getCashfreeBaseUrl() . '/orders/' . urlencode((string) $lockedPayment->gateway_order_id) . '/refunds', [
+                    'refund_amount' => round($refundAmount, 2),
+                    'refund_id' => $cfRefundId,
+                    'refund_note' => $reason ?? (SiteSettingsService::brandName() . ' refund'),
+                ]);
+
+                if (!$response->successful()) {
+                    throw new RuntimeException('Cashfree refund failed: ' . ($response->json('message') ?? $response->body()));
+                }
+
+                $gatewayRefundId = (string) ($response->json('cf_refund_id') ?: $cfRefundId);
+            } else {
+                $keyId = (string) config('services.razorpay.key_id');
+                $keySecret = (string) config('services.razorpay.key_secret');
+                if ($keyId === '' || $keySecret === '') {
+                    throw new RuntimeException('Razorpay credentials are not configured.');
+                }
+
+                $response = Http::withBasicAuth($keyId, $keySecret)
+                    ->timeout(15)
+                    ->post("https://api.razorpay.com/v1/payments/{$lockedPayment->gateway_payment_id}/refund", [
+                        'amount' => (int) round($refundAmount * 100),
+                        'notes' => ['reason' => $reason ?? (SiteSettingsService::brandName() . ' refund')],
+                    ]);
+
+                if (!$response->successful()) {
+                    throw new RuntimeException('Razorpay refund failed: ' . ($response->json('error.description') ?? $response->body()));
+                }
+
+                $gatewayRefundId = (string) $response->json('id');
+            }
+        } catch (\Throwable $e) {
+            Payment::where('id', $lockedPayment->id)
+                ->where('status', 'refund_pending')
+                ->update(['status' => Payment::STATUS_SUCCESS]);
+            throw $e;
+        }
+
+        return DB::transaction(function () use ($lockedPayment, $refundAmount, $reason, $actor, $gatewayRefundId) {
             $refund = Refund::create([
-                'payment_id' => $payment->id,
-                'order_id' => $payment->order_id,
-                'shop_id' => $payment->shop_id,
+                'payment_id' => $lockedPayment->id,
+                'order_id' => $lockedPayment->order_id,
+                'shop_id' => $lockedPayment->shop_id,
                 'gateway_refund_id' => $gatewayRefundId,
                 'amount' => $refundAmount,
                 'reason' => $reason,
@@ -655,21 +759,21 @@ class PaymentService
                 'processed_at' => now(),
             ]);
 
-            $payment->update(['status' => Payment::STATUS_REFUNDED]);
-            if ($payment->order) {
-                $payment->order->update(['payment_status' => 'refunded', 'status' => 'refunded', 'print_authorized' => false]);
-                app(PlanQuotaService::class)->releaseMonthlyOrderSlot($payment->order->shop);
-                app(RevenueLedgerService::class)->recordRefundReversal($payment->order, (float) $refundAmount, $gatewayRefundId);
+            $lockedPayment->update(['status' => Payment::STATUS_REFUNDED]);
+            if ($lockedPayment->order) {
+                $lockedPayment->order->update(['payment_status' => 'refunded', 'status' => 'refunded', 'print_authorized' => false]);
+                app(PlanQuotaService::class)->releaseMonthlyOrderSlot($lockedPayment->order->shop);
+                app(RevenueLedgerService::class)->recordRefundReversal($lockedPayment->order, (float) $refundAmount, $gatewayRefundId);
             }
 
-            PrintJob::where('order_id', $payment->order_id)
+            PrintJob::where('order_id', $lockedPayment->order_id)
                 ->whereIn('status', [PrintJob::STATUS_QUEUED, PrintJob::STATUS_ASSIGNED, PrintJob::STATUS_FAILED])
                 ->update(['status' => PrintJob::STATUS_CANCELLED]);
 
             Transaction::create([
-                'shop_id' => $payment->shop_id,
-                'order_id' => $payment->order_id,
-                'payment_id' => $payment->id,
+                'shop_id' => $lockedPayment->shop_id,
+                'order_id' => $lockedPayment->order_id,
+                'payment_id' => $lockedPayment->id,
                 'type' => 'refund',
                 'amount' => $refundAmount,
                 'description' => $reason ?? 'Order refunded',

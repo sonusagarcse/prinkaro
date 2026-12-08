@@ -308,7 +308,7 @@ document.querySelectorAll('.purchase-plan-btn').forEach(btn => {
                     <div class="small text-muted mb-1">{{ !empty($activatedPopup['activation_key']) ? 'Agent Activation Key' : 'License Code' }}</div>
                     <div class="p-2 px-3 rounded-3 d-inline-flex align-items-center gap-2 mb-2" style="background: #F8FAFF; border: 1px dashed #93b4eb;">
                         <code class="fw-bold fs-6 user-select-all" style="color: #0B3B8C;">{{ $popupKey }}</code>
-                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="navigator.clipboard?.writeText('{{ $popupKey }}')">Copy</button>
+                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" data-copy-key="{{ $popupKey }}" onclick="navigator.clipboard?.writeText(this.dataset.copyKey)">Copy</button>
                     </div>
                     @if(!empty($activatedPopup['license_code']))
                         <div class="small text-muted mb-3">License ID: <code>{{ $activatedPopup['license_code'] }}</code></div>

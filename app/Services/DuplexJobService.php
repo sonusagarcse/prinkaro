@@ -140,6 +140,13 @@ class DuplexJobService
             /** @var DuplexJob $locked */
             $locked = DuplexJob::lockForUpdate()->findOrFail($duplexJob->id);
 
+            if (in_array($locked->current_stage, [DuplexJob::STAGE_COMPLETED, DuplexJob::STAGE_CANCELLED], true)) {
+                throw new \RuntimeException('Duplex job is already closed.');
+            }
+            if (!in_array((string) $locked->first_pass_status, [DuplexJob::STAGE_FIRST_PASS_SUBMITTED, DuplexJob::STAGE_COMPLETED, 'submitted', 'completed'], true)) {
+                throw new \RuntimeException('First pass must complete before confirming paper reinsertion.');
+            }
+
             $locked->update([
                 'operator_confirmation' => true,
                 'confirmed_at' => now(),
@@ -164,6 +171,13 @@ class DuplexJobService
         return DB::transaction(function () use ($duplexJob) {
             /** @var DuplexJob $locked */
             $locked = DuplexJob::lockForUpdate()->findOrFail($duplexJob->id);
+
+            if (in_array($locked->current_stage, [DuplexJob::STAGE_COMPLETED, DuplexJob::STAGE_CANCELLED], true)) {
+                throw new \RuntimeException('Duplex job is already closed.');
+            }
+            if (!in_array((string) $locked->first_pass_status, [DuplexJob::STAGE_FIRST_PASS_SUBMITTED, DuplexJob::STAGE_COMPLETED, 'submitted', 'completed'], true)) {
+                throw new \RuntimeException('First pass must complete before confirming paper reinsertion.');
+            }
 
             $locked->update([
                 'operator_confirmation' => true,

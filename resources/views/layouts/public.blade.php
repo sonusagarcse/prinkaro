@@ -5,6 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title', ($brandName ?? 'EazyPrynt') . ' – QR Se Print Software')</title>
+    @include('partials.seo-head', [
+        'seoTitle' => trim(View::yieldContent('title', ($brandName ?? 'EazyPrynt') . ' – QR Se Print Software')),
+        'seoDescription' => trim(View::yieldContent('meta_description', $site['seo_home_description'] ?? '')),
+        'seoKeywords' => trim(View::yieldContent('meta_keywords', $site['seo_keywords'] ?? '')),
+        'seoRobots' => trim(View::yieldContent('robots', 'index, follow, max-image-preview:large')),
+        'seoCanonical' => trim(View::yieldContent('canonical', url()->current())),
+    ])
+    @hasSection('breadcrumb_name')
+        <script type="application/ld+json">
+        {!! json_encode([
+            '@context' => 'https://schema.org',
+            '@type' => 'BreadcrumbList',
+            'itemListElement' => [
+                ['@type' => 'ListItem', 'position' => 1, 'name' => 'Home', 'item' => route('home')],
+                ['@type' => 'ListItem', 'position' => 2, 'name' => trim(View::yieldContent('breadcrumb_name')), 'item' => url()->current()],
+            ],
+        ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) !!}
+        </script>
+    @endif
     @if(!empty($brandFaviconUrl))
         <link rel="icon" href="{{ $brandFaviconUrl }}">
     @endif
@@ -123,17 +142,9 @@
     @yield('content')
 </main>
 
-<footer class="py-4 border-top bg-white mt-5">
-    <div class="container d-flex flex-column flex-md-row justify-content-between align-items-center small text-muted">
-        <div>&copy; {{ date('Y') }} <strong>{{ $brandName ?? "EazyPrynt" }}</strong> &middot; Scan. Upload. Pay. Print.</div>
-        <div class="d-flex gap-3 mt-2 mt-md-0">
-            <a href="{{ route('about') }}" class="text-decoration-none text-muted">About</a>
-            <a href="{{ route('contact') }}" class="text-decoration-none text-muted">Contact</a>
-            <a href="{{ route('login') }}" class="text-decoration-none text-muted">Login</a>
-            <a href="{{ route('register') }}" class="text-decoration-none text-muted">Register</a>
-        </div>
-    </div>
-</footer>
+<div class="mt-5">
+    @include('partials.public-footer')
+</div>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 @stack('scripts')
 </body>

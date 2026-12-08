@@ -27,6 +27,7 @@ class OrderAndPaymentController extends Controller
         $validated = $request->validate([
             'shop_slug' => ['required', 'string', 'exists:shops,slug'],
             'document_id' => ['required', 'integer', 'exists:documents,id'],
+            'upload_token' => ['required', 'string', 'size:64'],
             'printer_id' => ['nullable', 'integer'],
             'print_category' => ['nullable', 'in:pdf,passport_photo,id_card'],
             'paper_size' => ['required', \App\Models\PricingRule::paperSizeValidationRule()],
@@ -87,6 +88,13 @@ class OrderAndPaymentController extends Controller
         $document = Document::where('id', $validated['document_id'])
             ->where('shop_id', $shop->id)
             ->firstOrFail();
+
+        if (!$document->verifyUploadToken($validated['upload_token'])) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid document upload token. Please re-upload your document.',
+            ], Response::HTTP_FORBIDDEN);
+        }
 
         if (($validated['print_category'] ?? 'pdf') === 'passport_photo' && !empty($validated['photo_count_per_sheet'])) {
             app(\App\Services\PassportPhotoService::class)->generateSheet(

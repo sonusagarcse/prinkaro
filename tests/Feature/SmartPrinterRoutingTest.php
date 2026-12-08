@@ -184,4 +184,122 @@ class SmartPrinterRoutingTest extends TestCase
 
         $this->assertDatabaseHas('printer_routing_settings', ['shop_id' => $shop->id, 'max_queue_length' => 15]);
     }
+
+    public function test_color_only_printer_mode_assignment_blocks_bw_and_routes_color(): void
+    {
+        $ownerRole = Role::where('slug', Role::SHOP_OWNER)->firstOrFail();
+        $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+        $shop = Shop::create([
+            'owner_id' => $owner->id,
+            'name' => 'Color Mode Shop',
+            'mobile' => '9876543288',
+            'address' => 'Main Road',
+            'city' => 'Patna',
+            'district' => 'Patna',
+            'state' => 'Bihar',
+            'pin_code' => '800001',
+            'status' => Shop::STATUS_ACTIVE,
+        ]);
+        \App\Models\ShopSetting::create(['shop_id' => $shop->id]);
+        $owner->update(['current_shop_id' => $shop->id]);
+
+        $agent = PrintAgent::create([
+            'shop_id' => $shop->id,
+            'name' => 'PC-Color',
+            'version' => '1.0.0',
+            'status' => PrintAgent::STATUS_ONLINE,
+            'last_heartbeat_at' => now(),
+        ]);
+
+        $colorPrinter = Printer::create([
+            'shop_id' => $shop->id,
+            'print_agent_id' => $agent->id,
+            'name' => 'Epson L3250 Photo',
+            'status' => Printer::STATUS_ONLINE,
+            'is_enabled' => true,
+        ]);
+        PrinterCapability::create([
+            'printer_id' => $colorPrinter->id,
+            'supports_color' => true,
+            'supports_bw' => true,
+            'supported_paper_sizes' => ['A4'],
+        ]);
+
+        // Set Epson printer to Color Only via Shop Printers UI endpoint
+        $this->actingAs($owner)
+            ->post(route('shop.printers.capabilities', $colorPrinter), [
+                'mode_assignment' => 'color_only',
+                'supports_duplex' => '0',
+            ])
+            ->assertRedirect();
+
+        $caps = $colorPrinter->fresh()->capabilities;
+        $this->assertTrue($caps->supports_color);
+        $this->assertFalse($caps->supports_bw);
+        $this->assertSame('color_only', $caps->modeAssignment());
+
+        $this->actingAs($owner)
+            ->get(route('shop.printers.index'))
+            ->assertOk()
+            ->assertSee('Color Only');
+
+        $doc = Document::create([
+            'shop_id' => $shop->id,
+            'original_name' => 'sample.pdf',
+            'stored_path' => 'private/sample.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size_bytes' => 100,
+            'file_hash' => hash('sha256', 'c'),
+            'page_count' => 1,
+        ]);
+
+        // Calculator rejects selecting Color Only printer for B&W print
+        $this->postJson('/api/v1/orders/calculate', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
+            'printer_id' => $colorPrinter->id,
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 1,
+        ])->assertStatus(422);
+
+        // Smart router MUST NOT route a B&W job to a Color Only printer
+        $order = Order::create([
+            'order_number' => 'PK-C-1',
+            'shop_id' => $shop->id,
+            'subtotal' => 10,
+            'total_amount' => 10,
+            'status' => 'paid',
+            'payment_status' => 'paid',
+        ]);
+        $bwJob = PrintJob::create([
+            'job_uid' => 'PJ-BW-ONLY-CHECK',
+            'shop_id' => $shop->id,
+            'order_id' => $order->id,
+            'document_id' => $doc->id,
+            'status' => PrintJob::STATUS_QUEUED,
+            'pages_count' => 1,
+            'copies' => 1,
+            'configuration' => ['paper_size' => 'A4', 'print_mode' => 'bw', 'print_side' => 'single'],
+        ]);
+
+        $routing = app(SmartPrinterRoutingService::class);
+        $this->assertNull($routing->routeJob($bwJob));
+
+        // Color job routes directly to the Color Only printer
+        $colorJob = PrintJob::create([
+            'job_uid' => 'PJ-COLOR-ONLY-CHECK',
+            'shop_id' => $shop->id,
+            'order_id' => $order->id,
+            'document_id' => $doc->id,
+            'status' => PrintJob::STATUS_QUEUED,
+            'pages_count' => 1,
+            'copies' => 1,
+            'configuration' => ['paper_size' => 'A4', 'print_mode' => 'color', 'print_side' => 'single'],
+        ]);
+        $routed = $routing->routeJob($colorJob);
+        $this->assertSame($colorPrinter->id, $routed?->id);
+    }
 }

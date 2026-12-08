@@ -63,6 +63,8 @@ class ShopPrintSettingsController extends Controller
             'passport_pricing_mode' => ['nullable', 'in:per_sheet,per_photo'],
             'price_per_photo' => ['nullable', 'numeric', 'min:0', 'max:1000'],
             'id_card_price' => ['nullable', 'numeric', 'min:0', 'max:2000'],
+            'passport_enabled_sizes' => ['nullable', 'array'],
+            'passport_enabled_sizes.*' => ['in:A4,A3'],
         ]);
 
         $printerId = $validated['default_printer_id'] ?? null;
@@ -82,8 +84,10 @@ class ShopPrintSettingsController extends Controller
             return !empty($nums) ? $nums : $fallback;
         };
 
+        $enabledSizes = array_values(array_intersect(['A4', 'A3'], $validated['passport_enabled_sizes'] ?? []));
+
         $passportConfig = [
-            'enabled_sizes' => $request->input('passport_enabled_sizes', ['A4', 'A3']),
+            'enabled_sizes' => !empty($enabledSizes) ? $enabledSizes : ['A4', 'A3'],
             'counts_by_size' => [
                 'A4' => $parseCounts($validated['passport_a4_counts'] ?? null, [2, 4, 6, 9]),
                 'A3' => $parseCounts($validated['passport_a3_counts'] ?? null, [8]),

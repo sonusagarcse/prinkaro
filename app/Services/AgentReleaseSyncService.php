@@ -4,11 +4,19 @@ namespace App\Services;
 
 use App\Models\AuditLog;
 use App\Models\SystemSetting;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 class AgentReleaseSyncService
 {
+    private const ALLOWED_DOWNLOAD_HOSTS = [
+        'github.com',
+        'objects.githubusercontent.com',
+        'release-assets.githubusercontent.com',
+    ];
+
     /**
      * Check GitHub Releases API for the latest PrintKaro-Agent.exe and sync it to local server storage.
      *
@@ -17,82 +25,92 @@ class AgentReleaseSyncService
     public function syncFromGitHub(bool $force = false, ?string $customDestPath = null): array
     {
         $repo = trim((string) SystemSetting::getValue('github_agent_repo', 'sonusagarcse/prinkaro'));
-        if ($repo === '' || !str_contains($repo, '/')) {
+        if (!preg_match('/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/', $repo)) {
             throw new RuntimeException('Invalid GitHub repository format. Expected owner/repo.');
         }
 
-        $resp = Http::timeout(15)
-            ->withHeaders([
-                'Accept' => 'application/vnd.github+json',
-                'User-Agent' => 'PrintKaro-Server-Updater',
-            ])
-            ->get("https://api.github.com/repos/{$repo}/releases/latest");
+        return Cache::lock('agent_release_sync_' . md5($customDestPath ?: 'default'), 60)->block(10, function () use ($repo, $force, $customDestPath): array {
+            $resp = Http::timeout(15)
+                ->withHeaders([
+                    'Accept' => 'application/vnd.github+json',
+                    'User-Agent' => 'PrintKaro-Server-Updater',
+                ])
+                ->get("https://api.github.com/repos/{$repo}/releases/latest");
 
-        if (!$resp->successful()) {
-            throw new RuntimeException("GitHub Releases API returned HTTP {$resp->status()}.");
-        }
-
-        $release = $resp->json();
-        $tag = ltrim((string) ($release['tag_name'] ?? ''), 'vV');
-        if ($tag === '') {
-            throw new RuntimeException('Latest GitHub release is missing tag_name.');
-        }
-
-        $current = (string) SystemSetting::getValue('agent_latest_version', '1.0.0');
-        $destPath = $customDestPath ?? base_path('python-agent/dist/PrintKaro-Agent.exe');
-
-        if (!$force && file_exists($destPath) && version_compare($tag, $current, '<=')) {
-            return [
-                'updated' => false,
-                'version' => $current,
-                'message' => "Server already has latest version v{$current}.",
-            ];
-        }
-
-        $assets = $release['assets'] ?? [];
-        $exeAsset = null;
-        foreach ($assets as $asset) {
-            $name = strtolower((string) ($asset['name'] ?? ''));
-            if (str_ends_with($name, '.exe')) {
-                $exeAsset = $asset;
-                break;
+            if (!$resp->successful()) {
+                throw new RuntimeException("GitHub Releases API returned HTTP {$resp->status()}.");
             }
-        }
 
-        if (!$exeAsset || empty($exeAsset['browser_download_url'])) {
-            throw new RuntimeException("No .exe asset found in GitHub release v{$tag}.");
-        }
+            $release = $resp->json();
+            $tag = ltrim((string) ($release['tag_name'] ?? ''), 'vV');
+            if ($tag === '') {
+                throw new RuntimeException('Latest GitHub release is missing tag_name.');
+            }
 
-        $dir = dirname($destPath);
-        if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
-            throw new RuntimeException("Unable to create directory: {$dir}");
-        }
+            $current = (string) SystemSetting::getValue('agent_latest_version', '1.0.0');
+            $destPath = $customDestPath ?? base_path('python-agent/dist/PrintKaro-Agent.exe');
 
-        $tmpPath = $destPath . '.tmp';
-        $dl = Http::timeout(180)
-            ->withOptions(['sink' => $tmpPath, 'allow_redirects' => true])
-            ->withHeaders(['User-Agent' => 'PrintKaro-Server-Updater'])
-            ->get($exeAsset['browser_download_url']);
+            if (!$force && file_exists($destPath) && version_compare($tag, $current, '<=')) {
+                return [
+                    'updated' => false,
+                    'version' => $current,
+                    'message' => "Server already has latest version v{$current}.",
+                ];
+            }
 
-        if (!$dl->successful() || !file_exists($tmpPath) || filesize($tmpPath) < 1024) {
-            @unlink($tmpPath);
-            throw new RuntimeException("Failed to download .exe asset from GitHub release v{$tag}.");
-        }
+            $assets = $release['assets'] ?? [];
+            $exeAsset = null;
+            foreach ($assets as $asset) {
+                $name = strtolower((string) ($asset['name'] ?? ''));
+                if (str_ends_with($name, '.exe')) {
+                    $exeAsset = $asset;
+                    break;
+                }
+            }
 
-        rename($tmpPath, $destPath);
-        SystemSetting::setValue('agent_latest_version', $tag, 'agent', false);
-        SystemSetting::setValue('agent_last_synced_at', now()->toIso8601String(), 'agent', false);
+            $downloadUrl = (string) ($exeAsset['browser_download_url'] ?? '');
+            $parsedUrl = parse_url($downloadUrl);
+            $host = strtolower((string) ($parsedUrl['host'] ?? ''));
+            if (
+                !$exeAsset
+                || $downloadUrl === ''
+                || strtolower((string) ($parsedUrl['scheme'] ?? '')) !== 'https'
+                || !in_array($host, self::ALLOWED_DOWNLOAD_HOSTS, true)
+            ) {
+                throw new RuntimeException("No valid GitHub HTTPS .exe asset found in release v{$tag}.");
+            }
 
-        AuditLog::record('admin.agent_release_synced', auth()->user(), null, ['version' => $current], [
-            'version' => $tag,
-            'repo' => $repo,
-            'size_bytes' => filesize($destPath),
-        ]);
+            $dir = dirname($destPath);
+            if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
+                throw new RuntimeException("Unable to create directory: {$dir}");
+            }
 
-        return [
-            'updated' => true,
-            'version' => $tag,
-            'message' => "Synced PrintKaro-Agent.exe v{$tag} to server.",
-        ];
+            $tmpPath = $destPath . '.' . Str::random(8) . '.tmp';
+            $dl = Http::timeout(180)
+                ->withOptions(['sink' => $tmpPath, 'allow_redirects' => ['max' => 3, 'protocols' => ['https']]])
+                ->withHeaders(['User-Agent' => 'PrintKaro-Server-Updater'])
+                ->get($downloadUrl);
+
+            if (!$dl->successful() || !file_exists($tmpPath) || filesize($tmpPath) < 1024) {
+                @unlink($tmpPath);
+                throw new RuntimeException("Failed to download .exe asset from GitHub release v{$tag}.");
+            }
+
+            rename($tmpPath, $destPath);
+            SystemSetting::setValue('agent_latest_version', $tag, 'agent', false);
+            SystemSetting::setValue('agent_last_synced_at', now()->toIso8601String(), 'agent', false);
+
+            AuditLog::record('admin.agent_release_synced', auth()->user(), null, ['version' => $current], [
+                'version' => $tag,
+                'repo' => $repo,
+                'size_bytes' => filesize($destPath),
+            ]);
+
+            return [
+                'updated' => true,
+                'version' => $tag,
+                'message' => "Synced PrintKaro-Agent.exe v{$tag} to server.",
+            ];
+        });
     }
 }

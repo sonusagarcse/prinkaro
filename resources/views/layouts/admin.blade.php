@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
+    <meta name="robots" content="noindex, nofollow">
     <title>@yield('title', 'Super Admin – ' . ($brandName ?? 'EazyPrynt'))</title>
     @if(!empty($brandFaviconUrl))
         <link rel="icon" href="{{ $brandFaviconUrl }}">
@@ -152,6 +153,9 @@
             <div class="admin-nav-label">Overview</div>
             <a href="{{ route('admin.dashboard') }}" class="admin-nav-link {{ request()->routeIs('admin.dashboard') ? 'active' : '' }}">
                 <i class="bi bi-grid-1x2-fill"></i><span>Dashboard</span>
+            </a>
+            <a href="{{ route('admin.analytics.index') }}" class="admin-nav-link {{ request()->routeIs('admin.analytics.*') ? 'active' : '' }}">
+                <i class="bi bi-bar-chart-line-fill"></i><span>Shop &amp; Order Analytics</span>
             </a>
 
             <div class="admin-nav-label">Tenants &amp; Licensing</div>

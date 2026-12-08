@@ -1,6 +1,8 @@
 @extends('layouts.public')
 
 @section('title', 'Contact ' . ($brandName ?? 'EazyPrynt') . ' – Shopkeeper Support & Setup Help')
+@section('breadcrumb_name', 'Contact')
+@section('meta_description', 'Contact ' . ($brandName ?? 'EazyPrynt') . ' support for Windows Print Agent setup, printer routing, merchant KYC, or shop onboarding help across India.')
 
 @section('content')
 <section class="py-5">

@@ -1,12 +1,13 @@
 import hashlib
 import os
+import secrets
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Optional
 
 from api_client import PrintKaroApiClient
-from config import APP_VERSION, get_app_data_dir, is_allowed_server_url
+from config import APP_VERSION, PINNED_PUBLIC_KEYS, get_app_data_dir, is_allowed_server_url
 from crypto_utils import verify_server_signature
 
 
@@ -35,7 +36,8 @@ def verify_update_manifest(
     if not isinstance(manifest, dict):
         raise UpdateVerificationError("Server did not return a signed update manifest.")
 
-    keys = ver_data.get("public_keys") or trusted_public_keys
+    # Never allow an unauthenticated /version payload to override pinned or stored trust keys
+    keys = PINNED_PUBLIC_KEYS or trusted_public_keys or ver_data.get("public_keys") or {}
     if not verify_server_signature(manifest, manifest.get("signature"), keys):
         raise UpdateVerificationError("Update manifest cryptographic signature invalid or unknown signing key.")
 
@@ -115,15 +117,17 @@ def apply_update_and_restart(new_exe: Path) -> bool:
         return False
 
     current_exe = Path(sys.executable)
-    if "%" in str(current_exe) or '"' in str(current_exe):
-        raise RuntimeError("Unsafe characters in current executable path.")
+    for label, p in (("current executable", current_exe), ("update executable", new_exe)):
+        s = str(p)
+        if any(ch in s for ch in ('%', '"', "\n", "\r", "&", "|", "^")):
+            raise RuntimeError(f"Unsafe characters in {label} path.")
 
     if not os.access(current_exe.parent, os.W_OK):
         raise PermissionError(
             f"Install directory '{current_exe.parent}' is not writable without administrator rights. Run the PrintKaro installer to upgrade."
         )
 
-    bat_path = new_exe.parent / "apply_update.bat"
+    bat_path = new_exe.parent / f"apply_update_{secrets.token_hex(6)}.bat"
     bat_content = (
         "@echo off\r\n"
         "set \"_MEIPASS=\"\r\n"

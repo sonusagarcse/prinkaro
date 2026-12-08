@@ -62,11 +62,19 @@ class AuditLog extends Model
     }
 
     /**
+     * Configured audit log retention window in days (admin-controlled, default 2 days).
+     */
+    public static function retentionDays(): int
+    {
+        return max(1, (int) SystemSetting::getValue('audit_log_retention_days', 2));
+    }
+
+    /**
      * Delete audit log entries older than the given retention window in days.
      */
-    public static function pruneOlderThanDays(int $days = 5): int
+    public static function pruneOlderThanDays(?int $days = null): int
     {
-        $retentionDays = max(1, $days);
+        $retentionDays = max(1, $days ?? self::retentionDays());
 
         return self::whereNotNull('created_at')
             ->where('created_at', '<', now()->subDays($retentionDays))

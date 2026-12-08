@@ -1,6 +1,7 @@
 @extends('layouts.app')
 
 @section('title', 'Order Tracking – ' . $order->order_number)
+@section('robots', 'noindex, nofollow')
 
 @section('content')
 @php

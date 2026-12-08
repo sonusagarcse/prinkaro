@@ -141,6 +141,8 @@ class CashOrderController extends Controller
 
         return Storage::disk('local')->response($path, basename((string) $document->original_name), [
             'Content-Type' => $mime,
+            'X-Content-Type-Options' => 'nosniff',
+            'Content-Security-Policy' => "default-src 'none'; object-src 'self'; script-src 'none'; frame-ancestors 'self'",
         ]);
     }
 

@@ -116,6 +116,7 @@ class DualPaymentCashAndRevenueTest extends TestCase
         $this->postJson('/api/v1/orders', [
             'shop_slug' => $ctx1['shop']->slug,
             'document_id' => $ctx1['doc']->id,
+            'upload_token' => $ctx1['doc']->uploadToken(),
             'paper_size' => 'A4',
             'print_mode' => 'bw',
             'print_side' => 'single',
@@ -133,6 +134,7 @@ class DualPaymentCashAndRevenueTest extends TestCase
         $this->postJson('/api/v1/orders', [
             'shop_slug' => $ctx2['shop']->slug,
             'document_id' => $ctx2['doc']->id,
+            'upload_token' => $ctx2['doc']->uploadToken(),
             'paper_size' => 'A4',
             'print_mode' => 'bw',
             'print_side' => 'single',
@@ -150,6 +152,7 @@ class DualPaymentCashAndRevenueTest extends TestCase
         $cashRes = $this->postJson('/api/v1/orders', [
             'shop_slug' => $ctx3['shop']->slug,
             'document_id' => $ctx3['doc']->id,
+            'upload_token' => $ctx3['doc']->uploadToken(),
             'paper_size' => 'A4',
             'print_mode' => 'bw',
             'print_side' => 'single',
@@ -178,6 +181,7 @@ class DualPaymentCashAndRevenueTest extends TestCase
         $res = $this->postJson('/api/v1/orders', [
             'shop_slug' => $ctxA['shop']->slug,
             'document_id' => $ctxA['doc']->id,
+            'upload_token' => $ctxA['doc']->uploadToken(),
             'paper_size' => 'A4',
             'print_mode' => 'bw',
             'print_side' => 'single',
@@ -263,6 +267,7 @@ class DualPaymentCashAndRevenueTest extends TestCase
         $resMissing = $this->postJson('/api/v1/orders', [
             'shop_slug' => $ctx['shop']->slug,
             'document_id' => $ctx['doc']->id,
+            'upload_token' => $ctx['doc']->uploadToken(),
             'paper_size' => 'A4',
             'print_mode' => 'bw',
             'print_side' => 'single',
@@ -292,6 +297,7 @@ class DualPaymentCashAndRevenueTest extends TestCase
         $res2 = $this->postJson('/api/v1/orders', [
             'shop_slug' => $ctx['shop']->slug,
             'document_id' => $ctx['doc']->id,
+            'upload_token' => $ctx['doc']->uploadToken(),
             'paper_size' => 'A4',
             'print_mode' => 'bw',
             'print_side' => 'single',

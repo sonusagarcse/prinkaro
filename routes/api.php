@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1')->group(function () {
     Route::prefix('auth')->group(function () {
         Route::post('/login', [AuthController::class, 'login']);
-        Route::post('/register', [AuthController::class, 'register']);
+        Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
 
         Route::middleware(['auth:sanctum', 'active'])->group(function () {
             Route::post('/logout', [AuthController::class, 'logout']);
@@ -43,9 +43,13 @@ Route::prefix('v1')->group(function () {
 
         Route::post('/agent/connect', [AgentController::class, 'connect']);
         Route::post('/agent/heartbeat', [AgentController::class, 'heartbeat']);
+        Route::get('/agent/cash-orders', [AgentController::class, 'cashOrders']);
+        Route::post('/agent/cash-orders/{order}/approve', [AgentController::class, 'approveCashOrder']);
+        Route::post('/agent/cash-orders/{order}/reject', [AgentController::class, 'rejectCashOrder']);
         Route::get('/agent/jobs', [AgentController::class, 'jobs']);
         Route::post('/agent/jobs/{job}/accept', [AgentController::class, 'acceptJob']);
         Route::post('/agent/jobs/{job}/status', [AgentController::class, 'updateJobStatus']);
+        Route::post('/agent/jobs/{job}/retry', [AgentController::class, 'retryJob']);
         Route::get('/agent/duplex-jobs', [AgentController::class, 'duplexJobs']);
         Route::post('/agent/duplex-jobs/{duplexJob}/status', [AgentController::class, 'updateDuplexJobStatus']);
         Route::post('/agent/duplex-jobs/{duplexJob}/confirm-reinsertion', [AgentController::class, 'confirmDuplexReinsertion']);
@@ -61,13 +65,13 @@ Route::prefix('v1')->group(function () {
     Route::post('/documents/upload-id-card', [CustomerPortalApiController::class, 'uploadIdCard'])->middleware('throttle:30,1');
     Route::get('/documents/{document}', [CustomerPortalApiController::class, 'showDocument']);
     Route::get('/documents/{document}/preview', [CustomerPortalApiController::class, 'previewDocument'])->name('api.v1.documents.preview');
-    Route::post('/orders/calculate', [CustomerPortalApiController::class, 'calculateOrder']);
+    Route::post('/orders/calculate', [CustomerPortalApiController::class, 'calculateOrder'])->middleware('throttle:60,1');
 
     // Orders & Razorpay Payments
     Route::post('/orders', [OrderAndPaymentController::class, 'createOrder'])->middleware('throttle:30,1');
-    Route::get('/orders/{orderNumber}', [OrderAndPaymentController::class, 'showOrder']);
-    Route::get('/orders/{orderNumber}/status', [OrderAndPaymentController::class, 'showOrder']);
-    Route::post('/payments/verify', [OrderAndPaymentController::class, 'verifyPayment']);
+    Route::get('/orders/{orderNumber}', [OrderAndPaymentController::class, 'showOrder'])->middleware('throttle:60,1');
+    Route::get('/orders/{orderNumber}/status', [OrderAndPaymentController::class, 'showOrder'])->middleware('throttle:60,1');
+    Route::post('/payments/verify', [OrderAndPaymentController::class, 'verifyPayment'])->middleware('throttle:60,1');
     Route::post('/payments/webhook', [OrderAndPaymentController::class, 'webhook']);
     Route::post('/payments/cashfree/webhook', [OrderAndPaymentController::class, 'cashfreeWebhook']);
 });

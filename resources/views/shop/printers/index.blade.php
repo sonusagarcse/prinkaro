@@ -35,12 +35,15 @@
                                     {{ $printer->name }}
                                     @if($printer->is_default)<span class="badge bg-primary ms-1">Default</span>@endif
                                     <div class="text-muted fw-normal" style="font-size: 0.75rem;">{{ $printer->driver_name ?? 'Windows Driver' }}</div>
+                                    @php
+                                        $modeAssign = $printer->capabilities?->modeAssignment() ?? 'bw_only';
+                                    @endphp
                                     <div class="d-flex flex-wrap gap-1 mt-1">
                                         <span class="badge {{ $printer->capabilities?->supports_duplex ? 'bg-success-subtle text-success' : 'bg-light text-muted border' }}" style="font-size: 0.68rem;">
                                             {{ $printer->capabilities?->supports_duplex ? 'Auto Duplex' : 'Simplex / Manual' }}
                                         </span>
-                                        <span class="badge {{ $printer->capabilities?->supports_color ? 'bg-info-subtle text-info-emphasis' : 'bg-light text-muted border' }}" style="font-size: 0.68rem;">
-                                            {{ $printer->capabilities?->supports_color ? 'Color' : 'Mono' }}
+                                        <span class="badge {{ $modeAssign === 'color_only' ? 'bg-warning-subtle text-warning-emphasis border border-warning-subtle' : ($modeAssign === 'color_and_bw' ? 'bg-info-subtle text-info-emphasis' : 'bg-light text-muted border') }}" style="font-size: 0.68rem;">
+                                            {{ $modeAssign === 'color_only' ? 'Color Only' : ($modeAssign === 'color_and_bw' ? 'Color + B&W' : 'Mono') }}
                                         </span>
                                         @if(!empty($printer->capabilities?->supported_paper_sizes))
                                             <span class="badge bg-light text-dark border" style="font-size: 0.68rem;">
@@ -63,8 +66,9 @@
                                     <form method="POST" action="{{ route('shop.printers.capabilities', $printer) }}" class="d-flex flex-wrap align-items-center gap-2">
                                         @csrf
                                         <select name="mode_assignment" class="form-select form-select-sm" style="width: auto;">
-                                            <option value="bw_only" @selected(!($printer->capabilities?->supports_color))>B&amp;W Only</option>
-                                            <option value="color_and_bw" @selected($printer->capabilities?->supports_color)>Color + B&amp;W</option>
+                                            <option value="bw_only" @selected($modeAssign === 'bw_only')>B&amp;W Only</option>
+                                            <option value="color_only" @selected($modeAssign === 'color_only')>Color Only</option>
+                                            <option value="color_and_bw" @selected($modeAssign === 'color_and_bw')>Color + B&amp;W</option>
                                         </select>
                                         <div class="form-check form-check-inline mb-0">
                                             <input class="form-check-input" type="checkbox" name="supports_duplex" value="1" id="dup{{ $printer->id }}" @checked($printer->capabilities?->supports_duplex)>
@@ -102,7 +106,7 @@
                                             {{ $printer->is_enabled ? 'Hide Printer' : 'Show / Enable' }}
                                         </button>
                                     </form>
-                                    <form method="POST" action="{{ route('shop.printers.destroy', $printer) }}" class="d-inline" onsubmit="return confirm('Delete printer {{ addslashes($printer->name) }}?');">
+                                    <form method="POST" action="{{ route('shop.printers.destroy', $printer) }}" class="d-inline" data-printer-name="{{ $printer->name }}" onsubmit="return confirm('Delete printer ' + this.dataset.printerName + '?');">
                                         @csrf
                                         @method('DELETE')
                                         <button type="submit" class="btn btn-outline-danger btn-sm" title="Delete Printer">

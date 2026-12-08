@@ -7,12 +7,16 @@ use Illuminate\Console\Command;
 
 class CleanupAuditLogsCommand extends Command
 {
-    protected $signature = 'printkaro:cleanup-audit-logs {--days=5 : Delete audit logs older than this many days}';
-    protected $description = 'Automatically delete system audit log entries older than 5 days';
+    protected $signature = 'printkaro:cleanup-audit-logs {--days= : Delete audit logs older than this many days (defaults to admin setting, 2)}';
+    protected $description = 'Automatically delete system audit log entries older than the configured retention window (default 2 days)';
 
     public function handle(): int
     {
-        $days = max(1, (int) $this->option('days'));
+        $optDays = $this->option('days');
+        $days = ($optDays !== null && $optDays !== '')
+            ? max(1, (int) $optDays)
+            : AuditLog::retentionDays();
+
         $deleted = AuditLog::pruneOlderThanDays($days);
 
         $this->info("Deleted {$deleted} audit log(s) older than {$days} day(s).");

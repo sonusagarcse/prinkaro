@@ -51,7 +51,9 @@ class AdminModuleController extends Controller
                     @mkdir($teamUploadDir, 0755, true);
                 }
                 $file = $request->file("team_photo_{$slot}");
-                $filename = "team_{$slot}_" . time() . '.' . $file->getClientOriginalExtension();
+                $ext = strtolower((string) $file->extension());
+                $safeExt = in_array($ext, ['png', 'jpg', 'jpeg', 'webp'], true) ? $ext : 'jpg';
+                $filename = "team_{$slot}_" . \Illuminate\Support\Str::uuid() . '.' . $safeExt;
                 $file->move($teamUploadDir, $filename);
                 SystemSetting::setValue("about_team_{$slot}_image", 'uploads/team/' . $filename, 'frontend', false);
             }

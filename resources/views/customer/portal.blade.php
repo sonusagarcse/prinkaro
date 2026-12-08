@@ -1,10 +1,40 @@
 <!DOCTYPE html>
 <html lang="en">
+@php
+    $shopLocation = collect([$shop->city, $shop->state])->filter()->implode(', ');
+    $shopTitle = $shop->name . ($shopLocation ? " ({$shopLocation})" : '') . ' – Online QR Print, Passport Photo & ID Sheet';
+    $shopDesc = "Upload PDFs, Passport Photos, or Aadhaar/PAN sheets at {$shop->name}" . ($shopLocation ? " in {$shopLocation}" : '') . ". Instant price calculator, UPI/Cash payment & quick pickup.";
+@endphp
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>{{ $shop->name }} – Scan. Upload. Pay. Print.</title>
+    <title>{{ $shopTitle }}</title>
+    @include('partials.seo-head', [
+        'seoTitle' => $shopTitle,
+        'seoDescription' => $shopDesc,
+        'seoKeywords' => "{$shop->name}, online print {$shop->city}, xerox {$shop->city}, passport photo print, QR printout",
+        'seoCanonical' => route('customer.portal', $shop->slug),
+    ])
+    <script type="application/ld+json">
+    {!! json_encode([
+        '@context' => 'https://schema.org',
+        '@type' => 'LocalBusiness',
+        'name' => $shop->name,
+        'description' => $shopDesc,
+        'url' => route('customer.portal', $shop->slug),
+        'telephone' => $shop->mobile ?: null,
+        'priceRange' => '₹',
+        'address' => [
+            '@type' => 'PostalAddress',
+            'streetAddress' => $shop->address,
+            'addressLocality' => $shop->city,
+            'addressRegion' => $shop->state,
+            'postalCode' => $shop->pin_code,
+            'addressCountry' => 'IN',
+        ],
+    ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) !!}
+    </script>
     @if(!empty($brandFaviconUrl))
         <link rel="icon" href="{{ $brandFaviconUrl }}">
     @endif
@@ -362,16 +392,11 @@
             <div class="col-8">
                 <label for="passportCount" class="form-label mb-1 fw-semibold text-muted" style="font-size: 0.74rem;">Photos Per Sheet</label>
                 <select id="passportCount" class="form-select form-select-sm" onchange="onPassportCountChange()">
-                    <option value="0">Single Photo (No Grid)</option>
-                    @php $firstSelected = false; @endphp
+                    <option value="0" selected>Single Photo (No Grid)</option>
                     @foreach(($passportCfg['counts_by_size'] ?? ['A4' => [2,4,6,9]]) as $pSize => $pCounts)
                         @if(in_array($pSize, $passportCfg['enabled_sizes'] ?? ['A4', 'A3'], true))
                             @foreach((array) $pCounts as $pCount)
-                                @php
-                                    $isDefaultTwo = !$firstSelected && (int) $pCount === 2;
-                                    if ($isDefaultTwo) $firstSelected = true;
-                                @endphp
-                                <option value="{{ (int) $pCount }}" data-paper="{{ $pSize }}" @selected($isDefaultTwo)>
+                                <option value="{{ (int) $pCount }}" data-paper="{{ $pSize }}">
                                     Passport Sheet: {{ (int) $pCount }} Photos ({{ $pSize }})
                                 </option>
                             @endforeach
@@ -435,10 +460,11 @@
                 </select>
                 @if($allowOverride)
                     <div id="advancedDuplexWrap" class="mt-2 d-none">
-                        <a class="small text-decoration-none fw-semibold" data-bs-toggle="collapse" href="#advancedDuplexBox" role="button">
+                        <button type="button" id="advancedDuplexToggleBtn" class="btn btn-link btn-sm p-0 text-decoration-none fw-semibold" onclick="toggleAdvancedDuplex()" aria-expanded="false" aria-controls="advancedDuplexBox">
                             <i class="bi bi-sliders me-1"></i>Advanced Flip Settings
-                        </a>
-                        <div class="collapse mt-1" id="advancedDuplexBox">
+                            <i id="advancedDuplexChevron" class="bi bi-chevron-down ms-1" style="font-size: 0.72rem;"></i>
+                        </button>
+                        <div class="d-none mt-1" id="advancedDuplexBox">
                             <select id="duplexEdgeSelect" class="form-select form-select-sm config-input">
                                 <option value="">Automatic (Recommended)</option>
                                 <option value="long_edge">Flip on Long Edge – Book Style</option>
@@ -597,7 +623,9 @@
 <script>
 const shopSlug = @json($shop->slug);
 const API_BASE = @json(url('/api/v1'));
+window.activeTopPrintMode = window.activeTopPrintMode || 'pdf';
 let uploadedDocId = null;
+let uploadedDocToken = null;
 let originalImage = null;
 let rotationDeg = 0;
 let flipH = false;
@@ -614,6 +642,22 @@ function onPrintSideChange() {
     const adv = document.getElementById('advancedDuplexWrap');
     if (adv) adv.classList.toggle('d-none', side !== 'double');
 }
+
+function toggleAdvancedDuplex() {
+    const box = document.getElementById('advancedDuplexBox');
+    const btn = document.getElementById('advancedDuplexToggleBtn');
+    const chev = document.getElementById('advancedDuplexChevron');
+    if (!box) return;
+    const willOpen = box.classList.contains('d-none');
+    box.classList.toggle('d-none', !willOpen);
+    if (btn) btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    if (chev) {
+        chev.classList.toggle('bi-chevron-down', !willOpen);
+        chev.classList.toggle('bi-chevron-up', willOpen);
+    }
+}
+
+document.addEventListener('DOMContentLoaded', onPrintSideChange);
 
 function selectMode(mode) {
     document.getElementById('printMode').value = mode;
@@ -1114,17 +1158,24 @@ async function saveEditedImage() {
             });
             const data = await res.json();
             if (!res.ok || !data.success) {
-                st.innerHTML = `<span class="text-danger">${data.message || 'Save failed'}</span>`;
+                const errSpan = document.createElement('span');
+                errSpan.className = 'text-danger';
+                errSpan.textContent = data.message || 'Save failed';
+                st.replaceChildren(errSpan);
                 btn.disabled = false;
                 return;
             }
             uploadedDocId = data.data.id;
+            uploadedDocToken = data.data.upload_token || null;
             document.getElementById('docName').textContent = data.data.original_name;
             document.getElementById('docPreviewLink').href = data.data.preview_url;
             st.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>Edited file ready for Pay &amp; Print!</span>';
             await calculatePrice();
         } catch (err) {
-            st.innerHTML = `<span class="text-danger">Error: ${err.message}</span>`;
+            const errSpan = document.createElement('span');
+            errSpan.className = 'text-danger';
+            errSpan.textContent = `Error: ${err.message || 'Network error'}`;
+            st.replaceChildren(errSpan);
         } finally {
             btn.disabled = false;
         }
@@ -1215,7 +1266,10 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
     try {
         file = await window.normalizeUploadImageFile(rawFile);
     } catch (convErr) {
-        status.innerHTML = `<span class="text-danger">${convErr.message || 'Could not convert this photo. Please choose JPG or PNG.'}</span>`;
+        const errSpan = document.createElement('span');
+        errSpan.className = 'text-danger';
+        errSpan.textContent = convErr.message || 'Could not convert this photo. Please choose JPG or PNG.';
+        status.replaceChildren(errSpan);
         return;
     }
 
@@ -1250,11 +1304,15 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
         const data = await res.json();
 
         if (!res.ok || !data.success) {
-            status.innerHTML = `<span class="text-danger">${data.message || 'Upload failed'}</span>`;
+            const errSpan = document.createElement('span');
+            errSpan.className = 'text-danger';
+            errSpan.textContent = data.message || 'Upload failed';
+            status.replaceChildren(errSpan);
             return;
         }
 
         uploadedDocId = data.data.id;
+        uploadedDocToken = data.data.upload_token || null;
         status.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>Document ready!</span>';
         document.getElementById('docName').textContent = data.data.original_name;
         document.getElementById('docPages').textContent = data.data.page_count;
@@ -1263,7 +1321,10 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
 
         await calculatePrice();
     } catch (err) {
-        status.innerHTML = `<span class="text-danger">Upload error: ${err.message}</span>`;
+        const errSpan = document.createElement('span');
+        errSpan.className = 'text-danger';
+        errSpan.textContent = `Upload error: ${err.message || 'Network error'}`;
+        status.replaceChildren(errSpan);
     }
 });
 
@@ -1279,12 +1340,13 @@ async function calculatePrice() {
     const payload = {
         shop_slug: shopSlug,
         document_id: uploadedDocId,
+        upload_token: uploadedDocToken,
         paper_size: document.getElementById('paperSize').value,
         print_mode: document.getElementById('printMode').value,
         print_side: document.getElementById('printSide').value,
         duplex_edge: document.getElementById('duplexEdgeSelect')?.value || null,
-        print_category: window.activeTopPrintMode === 'id_card' ? 'id_card' : ((window.activeTopPrintMode === 'passport_photo' || parseInt(document.getElementById('passportCount')?.value || '0', 10) > 0) ? 'passport_photo' : 'pdf'),
-        photo_count_per_sheet: parseInt(document.getElementById('passportCount')?.value || '0', 10) || null,
+        print_category: window.activeTopPrintMode === 'id_card' ? 'id_card' : (window.activeTopPrintMode === 'passport_photo' ? 'passport_photo' : 'pdf'),
+        photo_count_per_sheet: window.activeTopPrintMode === 'passport_photo' ? (parseInt(document.getElementById('passportCount')?.value || '0', 10) || null) : null,
         orientation: document.getElementById('orientation').value,
         copies: parseInt(document.getElementById('copies').value || '1', 10),
         page_range: document.getElementById('pageRange').value || 'all',
@@ -1360,12 +1422,13 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
     const payload = {
         shop_slug: shopSlug,
         document_id: uploadedDocId,
+        upload_token: uploadedDocToken,
         paper_size: document.getElementById('paperSize').value,
         print_mode: document.getElementById('printMode').value,
         print_side: document.getElementById('printSide').value,
         duplex_edge: document.getElementById('duplexEdgeSelect')?.value || null,
-        print_category: window.activeTopPrintMode === 'id_card' ? 'id_card' : ((window.activeTopPrintMode === 'passport_photo' || parseInt(document.getElementById('passportCount')?.value || '0', 10) > 0) ? 'passport_photo' : 'pdf'),
-        photo_count_per_sheet: parseInt(document.getElementById('passportCount')?.value || '0', 10) || null,
+        print_category: window.activeTopPrintMode === 'id_card' ? 'id_card' : (window.activeTopPrintMode === 'passport_photo' ? 'passport_photo' : 'pdf'),
+        photo_count_per_sheet: window.activeTopPrintMode === 'passport_photo' ? (parseInt(document.getElementById('passportCount')?.value || '0', 10) || null) : null,
         orientation: document.getElementById('orientation').value,
         copies: parseInt(document.getElementById('copies').value || '1', 10),
         page_range: document.getElementById('pageRange').value || 'all',
@@ -1539,6 +1602,7 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
             const data = await res.json();
             if (res.ok && data.success && data.data) {
                 uploadedDocId = data.data.id;
+                uploadedDocToken = data.data.upload_token || null;
                 idPreviewImg.src = data.data.preview_url;
                 idPreviewWrap.classList.remove('d-none');
                 idPreviewStatus.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>A4 sheet ready for Pay &amp; Print!</span>';

@@ -1,6 +1,8 @@
 @extends('layouts.public')
 
 @section('title', 'About ' . ($brandName ?? 'EazyPrynt') . ' – Built for Cyber Cafes & Xerox Shops in India')
+@section('breadcrumb_name', 'About')
+@section('meta_description', 'Learn about ' . ($brandName ?? 'EazyPrynt') . ' — India\'s zero-commission QR-to-Print automation platform built for cyber cafes, CSCs, and photocopy centers.')
 
 @push('styles')
 <style>

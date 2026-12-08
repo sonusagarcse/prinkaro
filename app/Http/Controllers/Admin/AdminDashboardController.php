@@ -82,6 +82,7 @@ class AdminDashboardController extends Controller
         $shop->owner->update([
             'password' => Hash::make($validated['new_password']),
         ]);
+        $shop->owner->tokens()->delete();
 
         AuditLog::record('admin.shop.owner_password_reset', $request->user(), $shop->owner, null, [
             'shop_id' => $shop->id,
@@ -211,7 +212,7 @@ class AdminDashboardController extends Controller
 
     public function auditLogs(Request $request): View
     {
-        $retentionDays = 5;
+        $retentionDays = AuditLog::retentionDays();
         $autoPrunedCount = AuditLog::pruneOlderThanDays($retentionDays);
 
         $search = trim((string) $request->query('q', ''));
@@ -265,9 +266,10 @@ class AdminDashboardController extends Controller
     private function platformSettingKeys(): array
     {
         return [
+            'file_retention_hours',
+            'audit_log_retention_days',
             'default_currency',
             'default_tax_percent',
-            'file_retention_hours',
             'maintenance_mode',
             'support_email',
         ];
@@ -275,6 +277,15 @@ class AdminDashboardController extends Controller
 
     public function settings(): View
     {
+        SystemSetting::firstOrCreate(
+            ['key' => 'file_retention_hours'],
+            ['value' => '1', 'group' => 'storage']
+        );
+        SystemSetting::firstOrCreate(
+            ['key' => 'audit_log_retention_days'],
+            ['value' => '2', 'group' => 'storage']
+        );
+
         $settings = SystemSetting::whereIn('key', $this->platformSettingKeys())
             ->orderBy('group')
             ->orderBy('key')
@@ -293,10 +304,16 @@ class AdminDashboardController extends Controller
     {
         $request->validate([
             'site_brand_name' => ['nullable', 'string', 'max:80'],
-            'brand_logo' => ['nullable', 'file', 'mimes:png,jpg,jpeg,webp,svg', 'max:2048'],
-            'dashboard_brand_logo' => ['nullable', 'file', 'mimes:png,jpg,jpeg,webp,svg', 'max:2048'],
-            'brand_favicon' => ['nullable', 'file', 'mimes:png,ico,svg,jpg,jpeg', 'max:1024'],
+            'brand_logo' => ['nullable', 'file', 'mimes:png,jpg,jpeg,webp', 'max:2048'],
+            'dashboard_brand_logo' => ['nullable', 'file', 'mimes:png,jpg,jpeg,webp', 'max:2048'],
+            'brand_favicon' => ['nullable', 'file', 'mimes:png,ico,jpg,jpeg', 'max:1024'],
             'remove_dashboard_logo' => ['nullable', 'boolean'],
+            'settings.file_retention_hours' => ['nullable', 'integer', 'min:1', 'max:720'],
+            'settings.audit_log_retention_days' => ['nullable', 'integer', 'min:1', 'max:90'],
+            'settings.default_currency' => ['nullable', 'string', 'max:10'],
+            'settings.default_tax_percent' => ['nullable', 'numeric', 'min:0', 'max:50'],
+            'settings.maintenance_mode' => ['nullable', 'in:0,1'],
+            'settings.support_email' => ['nullable', 'email', 'max:180'],
         ]);
 
         if ($request->filled('site_brand_name')) {
@@ -308,9 +325,15 @@ class AdminDashboardController extends Controller
             @mkdir($uploadDir, 0755, true);
         }
 
+        $resolveSafeExt = static function (\Illuminate\Http\UploadedFile $file, array $allowed): string {
+            $ext = strtolower((string) $file->extension());
+            return in_array($ext, $allowed, true) ? $ext : $allowed[0];
+        };
+
         if ($request->hasFile('brand_logo')) {
             $file = $request->file('brand_logo');
-            $filename = 'logo_' . time() . '.' . $file->getClientOriginalExtension();
+            $ext = $resolveSafeExt($file, ['png', 'jpg', 'jpeg', 'webp']);
+            $filename = 'logo_' . \Illuminate\Support\Str::uuid() . '.' . $ext;
             $file->move($uploadDir, $filename);
             SystemSetting::setValue('brand_logo_path', 'uploads/branding/' . $filename, 'frontend');
         }
@@ -321,14 +344,16 @@ class AdminDashboardController extends Controller
 
         if ($request->hasFile('dashboard_brand_logo')) {
             $file = $request->file('dashboard_brand_logo');
-            $filename = 'dashboard_logo_' . time() . '.' . $file->getClientOriginalExtension();
+            $ext = $resolveSafeExt($file, ['png', 'jpg', 'jpeg', 'webp']);
+            $filename = 'dashboard_logo_' . \Illuminate\Support\Str::uuid() . '.' . $ext;
             $file->move($uploadDir, $filename);
             SystemSetting::setValue('dashboard_brand_logo_path', 'uploads/branding/' . $filename, 'frontend');
         }
 
         if ($request->hasFile('brand_favicon')) {
             $file = $request->file('brand_favicon');
-            $filename = 'favicon_' . time() . '.' . $file->getClientOriginalExtension();
+            $ext = $resolveSafeExt($file, ['png', 'ico', 'jpg', 'jpeg']);
+            $filename = 'favicon_' . \Illuminate\Support\Str::uuid() . '.' . $ext;
             $file->move($uploadDir, $filename);
             SystemSetting::setValue('brand_favicon_path', 'uploads/branding/' . $filename, 'frontend');
         }
@@ -342,7 +367,13 @@ class AdminDashboardController extends Controller
                 continue;
             }
             $existing = SystemSetting::where('key', $keyStr)->first();
-            $group = $existing?->group ?: 'general';
+            $defaultGroup = in_array($keyStr, ['file_retention_hours', 'audit_log_retention_days'], true)
+                ? 'storage'
+                : 'general';
+            $group = $existing?->group ?: $defaultGroup;
+            if (in_array($keyStr, ['file_retention_hours', 'audit_log_retention_days'], true)) {
+                $value = (string) max(1, (int) $value);
+            }
             SystemSetting::setValue($keyStr, $value, $group);
             $savedKeys[] = $keyStr;
         }
@@ -354,6 +385,9 @@ class AdminDashboardController extends Controller
     public function syncAgentRelease(Request $request, \App\Services\AgentReleaseSyncService $syncService): RedirectResponse
     {
         if ($request->filled('github_agent_repo')) {
+            $request->validate([
+                'github_agent_repo' => ['required', 'string', 'max:120', 'regex:/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/'],
+            ]);
             SystemSetting::setValue('github_agent_repo', trim((string) $request->input('github_agent_repo')), 'agent', false);
         }
 

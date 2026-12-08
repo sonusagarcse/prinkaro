@@ -45,19 +45,29 @@ def compute_odd_even_for_page_range(
 def extract_pass_pdf(
     source_pdf: Path,
     output_pdf: Path,
-    pages_1based: list[int],
+    pages_1based: list[Optional[int]],
     orientation: str = "portrait",
 ) -> Path:
-    """Create a temporary PDF containing only `pages_1based` in the specified order and orientation."""
-    if not pages_1based:
-        raise ValueError("Cannot create pass PDF with zero pages.")
+    """Create a temporary PDF containing only `pages_1based` (None = blank alignment page) in exact orientation."""
+    if not pages_1based or all(p is None for p in pages_1based):
+        raise ValueError("Cannot create pass PDF with zero printable pages.")
 
     output_pdf.parent.mkdir(parents=True, exist_ok=True)
     src = pymupdf.open(str(source_pdf))
     out = pymupdf.open()
     try:
         total = len(src)
+        first_rect = src[0].rect if total > 0 else pymupdf.Rect(0, 0, 595, 842)
         for p_num in pages_1based:
+            if p_num is None:
+                w, h = first_rect.width, first_rect.height
+                if orientation == "landscape" and w < h:
+                    w, h = h, w
+                elif orientation == "portrait" and w > h:
+                    w, h = h, w
+                out.new_page(width=w, height=h)
+                continue
+
             idx = p_num - 1
             if idx < 0 or idx >= total:
                 raise IndexError(f"Page {p_num} out of bounds for {total}-page PDF.")
@@ -127,8 +137,14 @@ class ManualDuplexEngine:
                 profile.get("even_page_order", "normal"),
             )
 
-        pass1_pdf = work_dir / f"duplex_{job_data['id']}_pass1_odd.pdf"
-        extract_pass_pdf(source_pdf, pass1_pdf, odd_pages, orientation=orientation)
+        copies = max(1, int(config.get("copies") or job_data.get("copies") or 1))
+        collated_odd_pages = list(odd_pages) * copies
+
+        safe_duplex_id = int(job_data["id"])
+        pass1_pdf = (work_dir / f"duplex_{safe_duplex_id}_pass1_odd.pdf").resolve()
+        if not pass1_pdf.is_relative_to(work_dir.resolve()):
+            raise RuntimeError("Unsafe duplex Pass 1 output path.")
+        extract_pass_pdf(source_pdf, pass1_pdf, collated_odd_pages, orientation=orientation)
 
         config["print_side"] = "single"
         config["orientation"] = orientation
@@ -139,7 +155,7 @@ class ManualDuplexEngine:
             mime_type="application/pdf",
             printer_name=job_data.get("printer_name"),
             configuration=config,
-            copies=int(config.get("copies", 1)),
+            copies=1,
         )
         return pass1_pdf, spooler_id
 
@@ -155,11 +171,12 @@ class ManualDuplexEngine:
         orientation = profile.get("paper_orientation") or profile.get("page_orientation") or "portrait"
         even_order = profile.get("even_page_order", "normal")
         config = dict(job_data.get("configuration") or {})
+        copies = max(1, int(config.get("copies") or job_data.get("copies") or 1))
 
         doc = pymupdf.open(str(source_pdf))
         total_pages = len(doc)
         doc.close()
-        _, even_pages, _ = compute_odd_even_for_page_range(
+        odd_pages, even_pages, _ = compute_odd_even_for_page_range(
             total_pages,
             config.get("page_range", "all"),
             even_order,
@@ -168,8 +185,24 @@ class ManualDuplexEngine:
         if not even_pages:
             return None, "NO_EVEN_PAGES"
 
-        pass2_pdf = work_dir / f"duplex_{job_data['id']}_pass2_even.pdf"
-        extract_pass_pdf(source_pdf, pass2_pdf, even_pages, orientation=orientation)
+        # Align Pass 2 backs to Pass 1 sheets when selected page count is odd
+        padded_even: list[Optional[int]] = list(even_pages)
+        has_trailing_blank_sheet = len(odd_pages) > len(even_pages)
+        if even_order == "reverse":
+            if has_trailing_blank_sheet:
+                padded_even = [None] + padded_even
+            collated_even_pages = padded_even * copies
+        else:
+            if has_trailing_blank_sheet and copies > 1:
+                collated_even_pages = (padded_even + [None]) * (copies - 1) + padded_even
+            else:
+                collated_even_pages = padded_even * copies
+
+        safe_duplex_id = int(job_data["id"])
+        pass2_pdf = (work_dir / f"duplex_{safe_duplex_id}_pass2_even.pdf").resolve()
+        if not pass2_pdf.is_relative_to(work_dir.resolve()):
+            raise RuntimeError("Unsafe duplex Pass 2 output path.")
+        extract_pass_pdf(source_pdf, pass2_pdf, collated_even_pages, orientation=orientation)
 
         config["print_side"] = "single"
         config["orientation"] = orientation
@@ -180,6 +213,6 @@ class ManualDuplexEngine:
             mime_type="application/pdf",
             printer_name=job_data.get("printer_name"),
             configuration=config,
-            copies=int(config.get("copies", 1)),
+            copies=1,
         )
         return pass2_pdf, spooler_id

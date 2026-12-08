@@ -17,7 +17,9 @@ except ImportError:
 
 
 APP_NAME = "EazyPrynt Agent"
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.1.0"
+# Optional build-time pinned root ECDSA public keys {key_id: pem}
+PINNED_PUBLIC_KEYS: dict[str, str] = {}
 
 
 def get_resource_path(relative_path: str) -> Path:
@@ -45,11 +47,16 @@ def set_windows_autostart(enabled: bool) -> None:
     if winreg is None:
         return
     key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
-    exe = sys.executable if getattr(sys, "frozen", False) else f'"{sys.executable}" "{Path(__file__).resolve().parent / "main.py"}"'
+    if getattr(sys, "frozen", False):
+        val = f'"{sys.executable}" --tray'
+    else:
+        pyw = Path(sys.executable).with_name("pythonw.exe")
+        py_bin = str(pyw if pyw.exists() else sys.executable)
+        script = str(Path(__file__).resolve().parent / "main.py")
+        val = f'"{py_bin}" "{script}" --tray'
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
             if enabled:
-                val = f'"{exe}"' if getattr(sys, "frozen", False) else exe
                 winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, val)
             else:
                 try:
@@ -65,11 +72,19 @@ def create_desktop_shortcut() -> bool:
         return False
     desktop = Path.home() / "Desktop"
     shortcut = str(desktop / "EazyPrynt Agent.lnk").replace("'", "''")
-    target = (sys.executable if getattr(sys, "frozen", False) else str(Path(__file__).resolve().parent / "main.py")).replace("'", "''")
     icon = str(get_resource_path("assets/printkaro.ico")).replace("'", "''")
+    if getattr(sys, "frozen", False):
+        target = str(sys.executable).replace("'", "''")
+        args_line = ""
+    else:
+        pyw = Path(sys.executable).with_name("pythonw.exe")
+        target = str(pyw if pyw.exists() else sys.executable).replace("'", "''")
+        script = str(Path(__file__).resolve().parent / "main.py").replace("'", "''")
+        args_line = f"$s.Arguments='\"{script}\"';"
     ps_cmd = (
         f"$s=(New-Object -COM WScript.Shell).CreateShortcut('{shortcut}');"
         f"$s.TargetPath='{target}';"
+        f"{args_line}"
         f"$s.IconLocation='{icon}';"
         "$s.Save()"
     )
@@ -118,6 +133,9 @@ class AgentConfig:
     poll_interval_sec: int = 5
     heartbeat_interval_sec: int = 30
     auto_start: bool = False
+    start_minimized: bool = True
+    cash_sound_enabled: bool = True
+    paused_until: str = ""
     default_printer: str = ""
 
     @classmethod
@@ -132,6 +150,8 @@ class AgentConfig:
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
             valid_fields = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}
+            if "server_url" in valid_fields and not is_allowed_server_url(str(valid_fields["server_url"])):
+                valid_fields["server_url"] = cls.server_url
             if "device_token" in valid_fields:
                 try:
                     valid_fields["device_token"] = _unprotect_token(str(valid_fields["device_token"]))

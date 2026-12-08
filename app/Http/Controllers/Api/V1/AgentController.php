@@ -9,6 +9,7 @@ use App\Models\DuplexProfile;
 use App\Models\License;
 use App\Models\LicenseDevice;
 use App\Models\Notification;
+use App\Models\Order;
 use App\Models\PrintAgent;
 use App\Models\Printer;
 use App\Models\PrinterCapability;
@@ -84,12 +85,21 @@ class AgentController extends Controller
                 $port = isset($pData['port_name']) ? mb_substr((string) $pData['port_name'], 0, 100) : null;
                 $hwKey = hash('sha256', strtolower($name) . '|' . strtolower((string) $port));
 
-                $existing = Printer::where('shop_id', $shop->id)
+                $existing = Printer::with('printAgent.device')->where('shop_id', $shop->id)
                     ->where(function ($q) use ($name, $hwKey): void {
                         $q->where('name', $name)->orWhere('device_hardware_key', $hwKey);
                     })
                     ->lockForUpdate()
                     ->first();
+
+                if ($existing
+                    && $existing->print_agent_id
+                    && (int) $existing->print_agent_id !== (int) $agent->id
+                    && $existing->printAgent?->device?->status === LicenseDevice::STATUS_ACTIVE
+                    && $existing->printAgent?->last_heartbeat_at?->gt(now()->subMinutes(2))
+                ) {
+                    continue;
+                }
 
                 $shouldEnable = $existing ? $existing->is_enabled : ($enabledCount < $maxPrinters);
                 if (!$existing && $shouldEnable) {
@@ -155,6 +165,8 @@ class AgentController extends Controller
             'memory_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'active_jobs_count' => ['nullable', 'integer', 'min:0'],
             'printers_snapshot' => ['nullable', 'array'],
+            'printers_snapshot.*.name' => ['required_with:printers_snapshot', 'string', 'max:180'],
+            'printers_snapshot.*.status' => ['required_with:printers_snapshot', 'string', 'max:32'],
         ]);
 
         $agent = PrintAgent::where('shop_id', $shop->id)
@@ -180,7 +192,12 @@ class AgentController extends Controller
 
         foreach ($validated['printers_snapshot'] ?? [] as $snap) {
             if (!empty($snap['name']) && !empty($snap['status'])) {
-                $printer = Printer::where('shop_id', $shop->id)->where('name', $snap['name'])->first();
+                $printer = Printer::where('shop_id', $shop->id)
+                    ->where(function ($q) use ($agent): void {
+                        $q->where('print_agent_id', $agent->id)->orWhereNull('print_agent_id');
+                    })
+                    ->where('name', $snap['name'])
+                    ->first();
                 if ($printer) {
                     $prev = $printer->status;
                     $printer->update(['status' => $snap['status']]);
@@ -199,10 +216,255 @@ class AgentController extends Controller
 
         $this->metricService->recalculateForShop($shop);
 
+        $pendingCashQuery = Order::with(['items.document', 'customer'])
+            ->where('shop_id', $shop->id)
+            ->where('payment_mode', Order::MODE_CASH)
+            ->where('approval_status', Order::APPROVAL_PENDING)
+            ->whereNotIn('status', ['cancelled', 'rejected', 'refunded']);
+
+        $pendingCashCount = (clone $pendingCashQuery)->count();
+        $pendingCashOrders = (clone $pendingCashQuery)
+            ->latest('id')
+            ->limit(15)
+            ->get()
+            ->map(fn (Order $o) => $this->formatCashOrderForAgent($o))
+            ->values();
+
         return response()->json([
             'success' => true,
-            'data' => ['server_time' => now()->toIso8601String()],
+            'data' => [
+                'server_time' => now()->toIso8601String(),
+                'pending_cash_count' => $pendingCashCount,
+                'pending_cash_orders' => $pendingCashOrders,
+            ],
         ]);
+    }
+
+    public function cashOrders(Request $request): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+
+        $orders = Order::with(['items.document', 'customer'])
+            ->where('shop_id', $shop->id)
+            ->where('payment_mode', Order::MODE_CASH)
+            ->where('approval_status', Order::APPROVAL_PENDING)
+            ->whereNotIn('status', ['cancelled', 'rejected', 'refunded'])
+            ->latest('id')
+            ->limit(25)
+            ->get()
+            ->map(fn (Order $o) => $this->formatCashOrderForAgent($o))
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'data' => $orders,
+        ]);
+    }
+
+    public function approveCashOrder(
+        Request $request,
+        Order $order,
+        \App\Services\CashOrderService $cashOrderService
+    ): JsonResponse {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        /** @var LicenseDevice $device */
+        $device = $request->attributes->get('current_device');
+
+        if ((int) $order->shop_id !== (int) $shop->id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Cross-tenant cash order access denied.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
+        $shop->loadMissing('owner');
+        if (!$shop->owner) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Shop owner account not found for cash approval.',
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        try {
+            $result = $cashOrderService->approveCashOrder($shop, $order, $shop->owner, $request);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first() ?: $e->getMessage(),
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        \App\Models\AuditLog::record('agent.cash_order_approved', $shop->owner, $order, null, [
+            'device_id' => $device->id,
+            'device_uid' => $device->device_uid,
+            'print_code' => $order->print_code,
+        ], $request);
+
+        return response()->json([
+            'success' => true,
+            'message' => "Cash order {$order->print_code} approved and queued for printing.",
+            'data' => [
+                'order_number' => $order->order_number,
+                'print_code' => $order->print_code,
+                'already_approved' => (bool) ($result['already_approved'] ?? false),
+                'pending_cash_orders' => $this->pendingCashOrdersPayload($shop),
+            ],
+        ]);
+    }
+
+    public function rejectCashOrder(
+        Request $request,
+        Order $order,
+        \App\Services\CashOrderService $cashOrderService
+    ): JsonResponse {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        /** @var LicenseDevice $device */
+        $device = $request->attributes->get('current_device');
+
+        if ((int) $order->shop_id !== (int) $shop->id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Cross-tenant cash order access denied.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $shop->loadMissing('owner');
+        if (!$shop->owner) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Shop owner account not found for cash rejection.',
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        try {
+            $rejected = $cashOrderService->rejectCashOrder(
+                $shop,
+                $order,
+                $shop->owner,
+                $validated['reason'] ?? 'Rejected at counter via Windows Agent',
+                $request
+            );
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first() ?: $e->getMessage(),
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        \App\Models\AuditLog::record('agent.cash_order_rejected', $shop->owner, $rejected, null, [
+            'device_id' => $device->id,
+            'device_uid' => $device->device_uid,
+            'print_code' => $rejected->print_code,
+        ], $request);
+
+        return response()->json([
+            'success' => true,
+            'message' => "Cash order {$rejected->print_code} rejected.",
+            'data' => [
+                'order_number' => $rejected->order_number,
+                'print_code' => $rejected->print_code,
+                'pending_cash_orders' => $this->pendingCashOrdersPayload($shop),
+            ],
+        ]);
+    }
+
+    public function retryJob(Request $request, PrintJob $job): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        /** @var LicenseDevice $device */
+        $device = $request->attributes->get('current_device');
+
+        if ((int) $job->shop_id !== (int) $shop->id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Cross-tenant print job access denied.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
+        if (!in_array($job->status, [PrintJob::STATUS_FAILED, PrintJob::STATUS_CANCELLED], true)) {
+            return response()->json([
+                'success' => false,
+                'message' => "Only FAILED or CANCELLED jobs can be retried (current: {$job->status}).",
+            ], Response::HTTP_CONFLICT);
+        }
+
+        $job->loadMissing('order');
+        if (!$job->order || $job->order->payment_status !== 'paid' || $job->order->approval_status === Order::APPROVAL_REJECTED) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Order is not authorized for reprinting.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
+        $job->update([
+            'status' => PrintJob::STATUS_QUEUED,
+            'device_id' => null,
+            'failure_reason' => null,
+            'queued_at' => now(),
+        ]);
+
+        PrintJobLog::create([
+            'print_job_id' => $job->id,
+            'status' => PrintJob::STATUS_QUEUED,
+            'message' => "Re-queued from Windows Agent ({$device->device_name}).",
+            'created_at' => now(),
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => "Print job {$job->job_uid} re-queued for printing.",
+            'data' => [
+                'id' => $job->id,
+                'job_uid' => $job->job_uid,
+                'status' => $job->status,
+            ],
+        ]);
+    }
+
+    /**
+     * @return \Illuminate\Support\Collection<int, array<string, mixed>>
+     */
+    private function pendingCashOrdersPayload(Shop $shop)
+    {
+        return Order::with(['items.document', 'customer'])
+            ->where('shop_id', $shop->id)
+            ->where('payment_mode', Order::MODE_CASH)
+            ->where('approval_status', Order::APPROVAL_PENDING)
+            ->whereNotIn('status', ['cancelled', 'rejected', 'refunded'])
+            ->latest('id')
+            ->limit(25)
+            ->get()
+            ->map(fn (Order $o) => $this->formatCashOrderForAgent($o))
+            ->values();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatCashOrderForAgent(Order $order): array
+    {
+        $firstItem = $order->items->first();
+        $docName = $firstItem?->document?->original_name ?? 'Print Document';
+
+        return [
+            'id' => $order->id,
+            'order_number' => $order->order_number,
+            'print_code' => $order->print_code,
+            'total_amount' => (float) $order->total_amount,
+            'currency' => $order->currency ?: 'INR',
+            'customer_name' => $order->customer?->name ?: 'Walk-in Customer',
+            'document_name' => $docName,
+            'approval_status' => $order->approval_status,
+            'created_at' => $order->created_at?->timezone('Asia/Kolkata')->format('h:i A, d M'),
+        ];
     }
 
     public function jobs(Request $request): JsonResponse
@@ -219,6 +481,7 @@ class AgentController extends Controller
         $jobs = PrintJob::with(['document', 'printer', 'order.items.document', 'shop'])
             ->where('shop_id', $shop->id)
             ->where('status', PrintJob::STATUS_QUEUED)
+            ->whereDoesntHave('duplexJob', fn ($dq) => $dq->where('duplex_mode', DuplexProfile::MODE_MANUAL))
             ->whereHas('order', function ($q) use ($autoPrint) {
                 $q->where('payment_status', 'paid')
                   ->where('approval_status', '!=', \App\Models\Order::APPROVAL_REJECTED);
@@ -339,6 +602,17 @@ class AgentController extends Controller
             return response()->json(['success' => false, 'message' => 'Invalid or expired download URL.'], Response::HTTP_FORBIDDEN);
         }
 
+        $job->loadMissing(['order', 'device', 'document']);
+        if ($job->status === PrintJob::STATUS_CANCELLED) {
+            return response()->json(['success' => false, 'message' => 'Print job was cancelled.'], Response::HTTP_FORBIDDEN);
+        }
+        if ($job->device_id && $job->device && $job->device->status !== LicenseDevice::STATUS_ACTIVE) {
+            return response()->json(['success' => false, 'message' => 'Assigned device is no longer active.'], Response::HTTP_FORBIDDEN);
+        }
+        if (!$job->order || $job->order->payment_status !== 'paid' || $job->order->approval_status === \App\Models\Order::APPROVAL_REJECTED) {
+            return response()->json(['success' => false, 'message' => 'Order is not authorized for download.'], Response::HTTP_FORBIDDEN);
+        }
+
         $doc = $job->document;
         $docMeta = $this->resolvePrintableDocumentMeta($doc);
         if (!$doc || empty($docMeta['path']) || !Storage::disk('local')->exists($docMeta['path'])) {
@@ -382,9 +656,19 @@ class AgentController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
+        /** @var LicenseDevice $device */
+        $device = $request->attributes->get('current_device');
 
         if ((int) $job->shop_id !== (int) $shop->id) {
             return response()->json(['success' => false, 'message' => 'Cross-tenant job access denied.'], Response::HTTP_FORBIDDEN);
+        }
+
+        if ($job->device_id !== null && (int) $job->device_id !== (int) $device->id) {
+            return response()->json(['success' => false, 'message' => 'Job is assigned to a different device.'], Response::HTTP_FORBIDDEN);
+        }
+
+        if (in_array($job->status, [PrintJob::STATUS_COMPLETED, PrintJob::STATUS_CANCELLED], true)) {
+            return response()->json(['success' => false, 'message' => "Cannot transition terminal job in {$job->status} state."], Response::HTTP_CONFLICT);
         }
 
         $validated = $request->validate([
@@ -415,6 +699,22 @@ class AgentController extends Controller
 
         $job->update($updates);
 
+        // Sync auto-duplex lifecycle stage alongside hardware PrintJob updates
+        $autoStage = match ($validated['status']) {
+            PrintJob::STATUS_DOWNLOADING, PrintJob::STATUS_PRINTING => DuplexJob::STAGE_FIRST_PASS_PRINTING,
+            PrintJob::STATUS_SUBMITTED_TO_SPOOLER, PrintJob::STATUS_COMPLETED => DuplexJob::STAGE_COMPLETED,
+            PrintJob::STATUS_FAILED => DuplexJob::STAGE_FAILED,
+            default => null,
+        };
+        if ($autoStage !== null) {
+            DuplexJob::where('print_job_id', $job->id)
+                ->where('duplex_mode', DuplexProfile::MODE_AUTO)
+                ->update([
+                    'first_pass_status' => $autoStage,
+                    'current_stage' => $autoStage,
+                ]);
+        }
+
         PrintJobLog::create([
             'print_job_id' => $job->id,
             'status' => $validated['status'],
@@ -440,16 +740,34 @@ class AgentController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
+        /** @var License $license */
+        $license = $request->attributes->get('current_license');
+        $authService = app(\App\Services\PrintAuthorizationService::class);
 
-        $jobs = DuplexJob::with(['printJob.order', 'printJob.document', 'printer.duplexProfile'])
+        $jobs = DuplexJob::with(['printJob.order.items.document', 'printJob.document', 'printJob.shop', 'printer.duplexProfile'])
             ->where('shop_id', $shop->id)
             ->where('duplex_mode', DuplexProfile::MODE_MANUAL)
             ->whereNotIn('current_stage', [DuplexJob::STAGE_COMPLETED, DuplexJob::STAGE_CANCELLED])
             ->orderBy('id')
             ->limit(25)
             ->get()
+            ->filter(function (DuplexJob $dj) use ($authService, $license): bool {
+                $pj = $dj->printJob;
+                $order = $pj?->order;
+                if (!$pj || !$order || !$pj->document) {
+                    return false;
+                }
+                if ($order->payment_mode === \App\Models\Order::MODE_CASH) {
+                    return $authService->canDispatchPrintJob($pj, $license);
+                }
+                return $order->payment_status === 'paid'
+                    && $order->approval_status !== \App\Models\Order::APPROVAL_REJECTED
+                    && !in_array($order->status, ['cancelled', 'refunded', 'failed'], true);
+            })
+            ->values()
             ->map(function (DuplexJob $dj) {
                 $profile = $dj->printer?->duplexProfile;
+                $docMeta = $this->resolvePrintableDocumentMeta($dj->printJob?->document);
                 $downloadUrl = $dj->printJob ? URL::temporarySignedRoute(
                     'api.v1.agent.jobs.download',
                     now()->addMinutes(15),
@@ -475,13 +793,14 @@ class AgentController extends Controller
                     'job_uid' => $dj->printJob?->job_uid,
                     'order_number' => $dj->printJob?->order?->order_number,
                     'document_name' => $dj->printJob?->document?->original_name,
-                    'file_hash' => $dj->printJob?->document?->file_hash,
-                    'mime_type' => $dj->printJob?->document?->mime_type,
+                    'file_hash' => $docMeta['hash'],
+                    'mime_type' => $docMeta['mime'],
                     'download_url' => $downloadUrl,
                     'printer_id' => $dj->printer_id,
                     'printer_name' => $dj->printer?->name,
                     'total_pages' => $dj->total_pages,
                     'total_sheets' => $dj->total_sheets,
+                    'copies' => max(1, (int) ($dj->printJob?->copies ?? 1)),
                     'odd_pages' => $oddPages,
                     'even_pages' => $evenPages,
                     'stage' => $dj->current_stage,
@@ -513,9 +832,16 @@ class AgentController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
+        /** @var LicenseDevice $device */
+        $device = $request->attributes->get('current_device');
 
         if ((int) $duplexJob->shop_id !== (int) $shop->id) {
             return response()->json(['success' => false, 'message' => 'Cross-tenant duplex job access denied.'], Response::HTTP_FORBIDDEN);
+        }
+
+        $duplexJob->loadMissing('printJob');
+        if ($duplexJob->printJob?->device_id !== null && (int) $duplexJob->printJob->device_id !== (int) $device->id) {
+            return response()->json(['success' => false, 'message' => 'Duplex job is assigned to a different device.'], Response::HTTP_FORBIDDEN);
         }
 
         $validated = $request->validate([
@@ -554,9 +880,16 @@ class AgentController extends Controller
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
+        /** @var LicenseDevice $device */
+        $device = $request->attributes->get('current_device');
 
         if ((int) $duplexJob->shop_id !== (int) $shop->id) {
             return response()->json(['success' => false, 'message' => 'Cross-tenant duplex job access denied.'], Response::HTTP_FORBIDDEN);
+        }
+
+        $duplexJob->loadMissing('printJob');
+        if ($duplexJob->printJob?->device_id !== null && (int) $duplexJob->printJob->device_id !== (int) $device->id) {
+            return response()->json(['success' => false, 'message' => 'Duplex job is assigned to a different device.'], Response::HTTP_FORBIDDEN);
         }
 
         try {

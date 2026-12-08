@@ -1,3 +1,4 @@
+import ctypes
 import sys
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -19,15 +20,32 @@ from updater import (
 )
 
 
+def _acquire_single_instance_mutex():
+    """Prevent launching duplicate EazyPrynt Agent processes on the same Windows session."""
+    if sys.platform != "win32":
+        return None, True
+    try:
+        kernel32 = ctypes.windll.kernel32
+        mutex = kernel32.CreateMutexW(None, False, "Local\\EazyPryntAgentSingleInstanceMutex")
+        err = kernel32.GetLastError()
+        if err == 183:  # ERROR_ALREADY_EXISTS
+            return mutex, False
+        return mutex, True
+    except Exception:
+        return None, True
+
+
 def check_startup_update(api: PrintKaroApiClient, config: AgentConfig, logger) -> bool:
     """Check for a newer signed release before starting the agent. Returns True if restarting for update."""
     try:
         ver_data = api.check_version().get("data", {})
-        if ver_data.get("public_keys"):
-            config.trusted_public_keys = ver_data["public_keys"]
-            config.save()
         latest = ver_data.get("latest_version", "")
         if not latest or not is_newer_version(latest, APP_VERSION):
+            return False
+
+        # Never accept unpinned bootstrap update keys if this device already holds a trust store
+        if not config.trusted_public_keys:
+            logger.info("Skipping unauthenticated startup update check before device activation establishes trust keys.")
             return False
 
         verify_update_manifest(ver_data, config.trusted_public_keys, APP_VERSION)
@@ -65,6 +83,7 @@ def main() -> int:
         base_url=config.server_url,
         device_uid=config.device_uid,
         device_token=config.device_token,
+        enforce_https=True,
     )
     license_mgr = LicenseManager(config, api, device_mgr)
     printer_mgr = PrinterManager()
@@ -74,6 +93,15 @@ def main() -> int:
     qt_app = QApplication(sys.argv)
     qt_app.setStyle("Fusion")
 
+    _instance_mutex, is_primary = _acquire_single_instance_mutex()
+    if not is_primary:
+        QMessageBox.information(
+            None,
+            "EazyPrynt Agent",
+            "EazyPrynt Agent is already running in the system tray.",
+        )
+        return 0
+
     if check_startup_update(api, config, logger):
         return 0
 
@@ -81,7 +109,17 @@ def main() -> int:
     window = MainWindow(config, api, license_mgr, printer_mgr, job_store, worker)
 
     worker.start()
-    window.show()
+    start_in_tray = ("--tray" in sys.argv) or ("--minimized" in sys.argv)
+    if start_in_tray and config.start_minimized:
+        window.hide()
+        window.tray.showMessage(
+            "EazyPrynt Agent",
+            "Started automatically in background system tray.",
+            window.tray.MessageIcon.Information,
+            2500,
+        )
+    else:
+        window.show()
 
     exit_code = qt_app.exec()
     worker.stop()

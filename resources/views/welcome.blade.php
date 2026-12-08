@@ -1,12 +1,99 @@
 <!DOCTYPE html>
 <html lang="en">
+@php
+    $resolvedBrand = $brandName ?? 'EazyPrynt';
+    $defaultHomeTitle = 'EazyPrynt – QR Se Print Software for Cyber Cafe, CSC & Xerox Shops in India';
+    $rawHomeTitle = trim((string) ($site['seo_home_title'] ?? $defaultHomeTitle));
+    $homeTitle = ($rawHomeTitle === $defaultHomeTitle && $resolvedBrand !== 'EazyPrynt')
+        ? str_replace('EazyPrynt', $resolvedBrand, $rawHomeTitle)
+        : $rawHomeTitle;
+    $homeDesc = trim((string) ($site['seo_home_description'] ?? 'Stop WhatsApp & USB pendrive chaos at your print counter. Customers scan your shop QR code, upload PDF/Passport Photo/Aadhaar, pay via UPI, and print automatically via Windows Print Agent with 0% commission.'));
+    $lowestPlanPrice = isset($plans) && $plans->isNotEmpty() ? (int) round((float) $plans->min('price_monthly')) : 299;
+@endphp
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ $brandName ?? "EazyPrynt" }} – QR Se Print Software for Cyber Cafe, CSC &amp; Xerox Shops</title>
+    <title>{{ $homeTitle }}</title>
+    @include('partials.seo-head', [
+        'seoTitle' => $homeTitle,
+        'seoDescription' => $homeDesc,
+        'seoKeywords' => $site['seo_keywords'] ?? '',
+        'seoCanonical' => route('home'),
+    ])
     @if(!empty($brandFaviconUrl))
         <link rel="icon" href="{{ $brandFaviconUrl }}">
     @endif
+    <script type="application/ld+json">
+    {!! json_encode([
+        '@context' => 'https://schema.org',
+        '@graph' => [
+            [
+                '@type' => 'Organization',
+                '@id' => route('home') . '#organization',
+                'name' => $resolvedBrand,
+                'url' => route('home'),
+                'logo' => $brandLogoUrl ?: asset('images/hero-printkaro.jpg'),
+                'contactPoint' => [
+                    '@type' => 'ContactPoint',
+                    'telephone' => $site['contact_phone'] ?? '+91 98765 43210',
+                    'email' => $site['contact_email'] ?? 'support@eazyprynt.in',
+                    'contactType' => 'customer support',
+                    'areaServed' => 'IN',
+                    'availableLanguage' => ['English', 'Hindi'],
+                ],
+            ],
+            [
+                '@type' => 'WebSite',
+                '@id' => route('home') . '#website',
+                'name' => $resolvedBrand,
+                'url' => route('home'),
+            ],
+            [
+                '@type' => 'SoftwareApplication',
+                'name' => $resolvedBrand . ' QR Se Print Software',
+                'applicationCategory' => 'BusinessApplication',
+                'operatingSystem' => 'Windows 10, Windows 11',
+                'description' => $homeDesc,
+                'url' => route('home'),
+                'offers' => [
+                    '@type' => 'Offer',
+                    'priceCurrency' => 'INR',
+                    'price' => (string) $lowestPlanPrice,
+                    'availability' => 'https://schema.org/InStock',
+                ],
+            ],
+            [
+                '@type' => 'FAQPage',
+                'mainEntity' => [
+                    [
+                        '@type' => 'Question',
+                        'name' => 'Do customers need to install any mobile app?',
+                        'acceptedAnswer' => [
+                            '@type' => 'Answer',
+                            'text' => 'No app required. Customers scan your shop QR code and everything opens directly in Chrome or Safari on their phone.',
+                        ],
+                    ],
+                    [
+                        '@type' => 'Question',
+                        'name' => 'Does it work with my existing USB laser or inkjet printer?',
+                        'acceptedAnswer' => [
+                            '@type' => 'Answer',
+                            'text' => 'Yes, 100% compatible. ' . $resolvedBrand . ' Agent uses the native Windows Print Spooler, so any printer installed on your Windows 10 or Windows 11 PC works automatically.',
+                        ],
+                    ],
+                    [
+                        '@type' => 'Question',
+                        'name' => 'What happens to sensitive customer documents like PAN or Aadhaar?',
+                        'acceptedAnswer' => [
+                            '@type' => 'Answer',
+                            'text' => 'Private and auto-deleted. Documents are stored in private non-public storage, downloaded only by your authorized Print Agent via short-lived signed URLs, and automatically deleted after your retention period.',
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) !!}
+    </script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
@@ -519,6 +606,7 @@
     </nav>
 </header>
 
+<main>
 <section class="hero-mint py-5">
     <div class="container py-lg-4">
         <div class="row align-items-center g-4 g-lg-5">
@@ -922,18 +1010,9 @@
         </div>
     </div>
 </section>
+</main>
 
-<footer class="py-4 border-top bg-white">
-    <div class="container d-flex flex-column flex-md-row justify-content-between align-items-center small text-muted">
-        <div>&copy; {{ date('Y') }} <strong>{{ $site['site_brand_name'] }}</strong> &middot; {{ $site['footer_tagline'] }} &middot; {{ $site['contact_phone'] }}</div>
-        <div class="d-flex gap-3 mt-2 mt-md-0">
-            <a href="{{ route('about') }}" class="text-decoration-none text-muted">About</a>
-            <a href="{{ route('contact') }}" class="text-decoration-none text-muted">Contact</a>
-            <a href="{{ route('login') }}" class="text-decoration-none text-muted">Shop Login</a>
-            <a href="{{ route('register') }}" class="text-decoration-none text-muted">Register Shop</a>
-        </div>
-    </div>
-</footer>
+@include('partials.public-footer')
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script>

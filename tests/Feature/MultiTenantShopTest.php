@@ -72,6 +72,10 @@ class MultiTenantShopTest extends TestCase
         ]);
         $owner->update(['current_shop_id' => $shop->id]);
 
+        $this->actingAs($owner)->get(route('shop.profile.edit'))
+            ->assertOk()
+            ->assertDontSee('name="retention_hours"', false);
+
         $this->actingAs($owner)->put(route('shop.profile.update'), [
             'name' => 'Bharat Print Hub Pro',
             'mobile' => '9998887776',
@@ -82,7 +86,6 @@ class MultiTenantShopTest extends TestCase
             'state' => 'Bihar',
             'pin_code' => '800001',
             'max_file_size_mb' => 50,
-            'retention_hours' => 48,
             'minimum_order_amount' => 10,
             'tax_percentage' => 18,
             'auto_approve_jobs' => 1,

@@ -39,8 +39,11 @@ class PrintEngine:
         "Letter": 1,      # DMPAPER_LETTER
         "Legal": 5,       # DMPAPER_LEGAL
         "Executive": 7,   # DMPAPER_EXECUTIVE
+        "Statement": 6,   # DMPAPER_STATEMENT
         "B4": 12,         # DMPAPER_B4
         "B5": 13,         # DMPAPER_B5
+        "4x6": 266,       # Common photo 4x6 fallback; driver DC_PAPERS takes precedence
+        "5x7": 267,       # Common photo 5x7 fallback; driver DC_PAPERS takes precedence
     }
 
     def __init__(
@@ -73,6 +76,7 @@ class PrintEngine:
         printer_name: Optional[str],
         configuration: dict,
         copies: int = 1,
+        job_uid: str = "",
     ) -> str:
         # Enforce centralized authorization guard before any spooler execution path
         if self.auth_guard is not None:
@@ -107,11 +111,12 @@ class PrintEngine:
         if not HAS_WIN32_UI:
             raise PrintEngineError("pywin32 print spooler module is not available.")
 
+        doc_title = f"EazyPrynt-{job_uid}" if job_uid else file_path.name
         if mime_type == "application/pdf" or file_path.suffix.lower() == ".pdf":
-            return self._print_pdf_gdi(file_path, target.name, configuration, safe_copies)
-        return self._print_image_gdi(file_path, target.name, configuration, safe_copies)
+            return self._print_pdf_gdi(file_path, target.name, target.port_name, configuration, safe_copies, doc_title)
+        return self._print_image_gdi(file_path, target.name, target.port_name, configuration, safe_copies, doc_title)
 
-    def _create_printer_dc(self, printer_name: str, configuration: dict):
+    def _create_printer_dc(self, printer_name: str, port_name: str, configuration: dict):
         """Create a Windows GDI Printer DC with per-job DEVMODE (Orientation, PaperSize, Color, Duplex)."""
         try:
             handle = win32print.OpenPrinter(printer_name)
@@ -119,9 +124,11 @@ class PrintEngine:
                 info = win32print.GetPrinter(handle, 2)
                 devmode = info.get("pDevMode")
                 if devmode is not None:
-                    paper_size = configuration.get("paper_size", "A4")
-                    if paper_size in self.PAPER_MAP:
-                        devmode.PaperSize = self.PAPER_MAP[paper_size]
+                    paper_size = str(configuration.get("paper_size", "A4") or "A4")
+                    driver_paper_id = self.printer_manager.resolve_paper_size_id(printer_name, port_name, paper_size)
+                    resolved_paper_id = driver_paper_id or self.PAPER_MAP.get(paper_size)
+                    if resolved_paper_id:
+                        devmode.PaperSize = resolved_paper_id
                         devmode.Fields |= getattr(win32con, "DM_PAPERSIZE", 0x2)
 
                     orientation = configuration.get("orientation", "auto")
@@ -185,19 +192,62 @@ class PrintEngine:
                 return img.rotate(90, expand=True)
         return img
 
-    def _print_pdf_gdi(self, pdf_path: Path, printer_name: str, configuration: dict, copies: int) -> str:
+    @staticmethod
+    def _compute_draw_rect(
+        img_w: int,
+        img_h: int,
+        printable_w: int,
+        printable_h: int,
+        scaling: str,
+        source_dpi: float,
+        dc_dpi_x: float,
+        dc_dpi_y: float,
+    ) -> tuple[int, int, int, int]:
+        scale_fit = min(printable_w / max(1, img_w), printable_h / max(1, img_h))
+        if scaling == "actual_size" and source_dpi > 0 and dc_dpi_x > 0 and dc_dpi_y > 0:
+            w_actual = int(round((img_w / source_dpi) * dc_dpi_x))
+            h_actual = int(round((img_h / source_dpi) * dc_dpi_y))
+            if w_actual <= printable_w and h_actual <= printable_h:
+                w, h = max(1, w_actual), max(1, h_actual)
+            else:
+                w, h = max(1, int(img_w * scale_fit)), max(1, int(img_h * scale_fit))
+        else:
+            w, h = max(1, int(img_w * scale_fit)), max(1, int(img_h * scale_fit))
+        x = (printable_w - w) // 2
+        y = (printable_h - h) // 2
+        return x, y, w, h
+
+    def _print_pdf_gdi(
+        self,
+        pdf_path: Path,
+        printer_name: str,
+        port_name: str,
+        configuration: dict,
+        copies: int,
+        doc_title: str = "",
+    ) -> str:
         total_pages = PdfProcessor.validate_pdf(pdf_path)
         page_indices = PdfProcessor.parse_page_range(configuration.get("page_range", "all"), total_pages)
         orientation = configuration.get("orientation", "auto")
+        scaling = str(configuration.get("scaling", "fit_to_page") or "fit_to_page")
 
         doc = pymupdf.open(str(pdf_path))
-        hdc = self._create_printer_dc(printer_name, configuration)
+        hdc = self._create_printer_dc(printer_name, port_name, configuration)
 
         printable_w = hdc.GetDeviceCaps(8)   # HORZRES
         printable_h = hdc.GetDeviceCaps(10)  # VERTRES
+        dc_dpi_x = float(hdc.GetDeviceCaps(88) or 300)  # LOGPIXELSX
+        dc_dpi_y = float(hdc.GetDeviceCaps(90) or 300)  # LOGPIXELSY
 
-        render_dpi = 150 if len(page_indices) > 5 else 200
-        hdc.StartDoc(pdf_path.name)
+        total_pages_to_print = len(page_indices) * max(1, copies)
+        if total_pages_to_print > 40:
+            render_dpi = 120
+        elif total_pages_to_print > 15:
+            render_dpi = 150
+        else:
+            render_dpi = 200
+        hdc.StartDoc(doc_title or pdf_path.name)
+        pages_drawn = 0
         try:
             for _ in range(max(1, copies)):
                 for idx in page_indices:
@@ -211,43 +261,55 @@ class PrintEngine:
 
                     hdc.StartPage()
                     dib = ImageWin.Dib(img)
-                    scale = min(printable_w / img.width, printable_h / img.height)
-                    w = int(img.width * scale)
-                    h = int(img.height * scale)
-                    x = (printable_w - w) // 2
-                    y = (printable_h - h) // 2
+                    x, y, w, h = self._compute_draw_rect(
+                        img.width, img.height, printable_w, printable_h, scaling, float(render_dpi), dc_dpi_x, dc_dpi_y
+                    )
                     dib.draw(hdc.GetHandleOutput(), (x, y, x + w, y + h))
                     hdc.EndPage()
                     del dib, img
+                    pages_drawn += 1
+                    if pages_drawn % 10 == 0:
+                        gc.collect()
             hdc.EndDoc()
         finally:
             hdc.DeleteDC()
             doc.close()
             gc.collect()
 
-        return self._verify_spooler_submission(printer_name)
+        return self._verify_spooler_submission(printer_name, doc_title or pdf_path.name)
 
-    def _print_image_gdi(self, image_path: Path, printer_name: str, configuration: dict, copies: int) -> str:
+    def _print_image_gdi(
+        self,
+        image_path: Path,
+        printer_name: str,
+        port_name: str,
+        configuration: dict,
+        copies: int,
+        doc_title: str = "",
+    ) -> str:
         orientation = configuration.get("orientation", "auto")
+        scaling = str(configuration.get("scaling", "fit_to_page") or "fit_to_page")
         with Image.open(image_path) as src_img:
+            dpi_info = src_img.info.get("dpi")
+            src_dpi = float(dpi_info[0]) if isinstance(dpi_info, (tuple, list)) and dpi_info and dpi_info[0] else 300.0
             img = src_img.convert("RGB")
         if configuration.get("print_mode") in ("bw", "grayscale"):
             img = img.convert("L").convert("RGB")
 
-        hdc = self._create_printer_dc(printer_name, configuration)
+        hdc = self._create_printer_dc(printer_name, port_name, configuration)
 
         printable_w = hdc.GetDeviceCaps(8)
         printable_h = hdc.GetDeviceCaps(10)
+        dc_dpi_x = float(hdc.GetDeviceCaps(88) or 300)
+        dc_dpi_y = float(hdc.GetDeviceCaps(90) or 300)
         img = self._orient_image_for_dc(img, printable_w, printable_h, orientation)
 
-        hdc.StartDoc(image_path.name)
+        hdc.StartDoc(doc_title or image_path.name)
         try:
             dib = ImageWin.Dib(img)
-            scale = min(printable_w / img.width, printable_h / img.height)
-            w = int(img.width * scale)
-            h = int(img.height * scale)
-            x = (printable_w - w) // 2
-            y = (printable_h - h) // 2
+            x, y, w, h = self._compute_draw_rect(
+                img.width, img.height, printable_w, printable_h, scaling, src_dpi, dc_dpi_x, dc_dpi_y
+            )
             for _ in range(max(1, copies)):
                 hdc.StartPage()
                 dib.draw(hdc.GetHandleOutput(), (x, y, x + w, y + h))
@@ -259,17 +321,59 @@ class PrintEngine:
             del img
             gc.collect()
 
-        return self._verify_spooler_submission(printer_name)
+        return self._verify_spooler_submission(printer_name, doc_title or image_path.name)
+
+    def print_diagnostic_test_page(self, printer_name: str) -> str:
+        """Render and submit a clean local diagnostic test page to verify printer GDI driver connectivity."""
+        from datetime import datetime
+        from PIL import ImageDraw
+        from config import APP_VERSION, get_app_data_dir
+
+        temp_dir = (get_app_data_dir() / "temp").resolve()
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        test_png = temp_dir / "eazyprynt_test_page.png"
+
+        img = Image.new("RGB", (1240, 1754), (255, 255, 255))
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([(40, 40), (1200, 1714)], outline=(11, 59, 140), width=6)
+        draw.rectangle([(40, 40), (1200, 170)], fill=(11, 59, 140))
+        draw.text((80, 90), f"EazyPrynt Agent v{APP_VERSION} - Diagnostic Print Test", fill=(255, 255, 255))
+        draw.text((80, 230), f"Printer: {printer_name}", fill=(15, 23, 42))
+        draw.text((80, 280), f"Timestamp: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}", fill=(71, 85, 105))
+        draw.rectangle([(80, 360), (300, 440)], fill=(0, 174, 239))
+        draw.rectangle([(320, 360), (540, 440)], fill=(236, 0, 140))
+        draw.rectangle([(560, 360), (780, 440)], fill=(255, 242, 0))
+        draw.rectangle([(800, 360), (1020, 440)], fill=(15, 23, 42))
+        draw.text((80, 480), "CMYK / Color & Border Alignment Verification OK.", fill=(15, 23, 42))
+        img.save(test_png, format="PNG")
+        try:
+            return self.print_document(
+                file_path=test_png,
+                mime_type="image/png",
+                printer_name=printer_name,
+                configuration={"paper_size": "A4", "print_mode": "color", "print_side": "single", "orientation": "portrait"},
+                copies=1,
+                job_uid="TESTPAGE",
+            )
+        finally:
+            test_png.unlink(missing_ok=True)
 
     @staticmethod
-    def _verify_spooler_submission(printer_name: str) -> str:
+    def _verify_spooler_submission(printer_name: str, doc_title: str = "") -> str:
         try:
             handle = win32print.OpenPrinter(printer_name)
             try:
-                jobs = win32print.EnumJobs(handle, 0, 10, 1)
+                jobs = win32print.EnumJobs(handle, 0, 25, 1)
                 if jobs:
-                    latest = jobs[-1]
-                    status = latest.get("Status", 0)
+                    target_job = None
+                    if doc_title:
+                        for j in reversed(jobs):
+                            if str(j.get("pDocument", "")) == doc_title:
+                                target_job = j
+                                break
+                    if target_job is None:
+                        target_job = jobs[-1]
+                    status = target_job.get("Status", 0)
                     err_mask = (
                         getattr(win32print, "JOB_STATUS_ERROR", 0x02)
                         | getattr(win32print, "JOB_STATUS_OFFLINE", 0x20)
@@ -277,7 +381,7 @@ class PrintEngine:
                     )
                     if status & err_mask:
                         raise PrintEngineError(f"Spooler flagged printer error (status={status}).")
-                    return str(latest.get("JobId", "SPOOL-SUBMITTED"))
+                    return str(target_job.get("JobId", "SPOOL-SUBMITTED"))
             finally:
                 win32print.ClosePrinter(handle)
         except PrintEngineError:

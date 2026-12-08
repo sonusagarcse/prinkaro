@@ -76,6 +76,32 @@
                     </div>
                 </div>
             </div>
+
+            <div class="glass-card p-4 mt-4">
+                <h6 class="fw-bold mb-3"><i class="bi bi-graph-up-arrow text-success me-2"></i>SEO &amp; Search Ranking (Google / Bing)</h6>
+                <div class="row g-3">
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Homepage SEO Title (60&ndash;70 chars ideal)</label>
+                        <input type="text" name="frontend[seo_home_title]" class="form-control form-control-sm" value="{{ $site['seo_home_title'] ?? '' }}">
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Homepage Meta Description (140&ndash;160 chars ideal)</label>
+                        <textarea name="frontend[seo_home_description]" rows="2" class="form-control form-control-sm">{{ $site['seo_home_description'] ?? '' }}</textarea>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Target Niche Keywords (comma separated)</label>
+                        <textarea name="frontend[seo_keywords]" rows="2" class="form-control form-control-sm">{{ $site['seo_keywords'] ?? '' }}</textarea>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Google Site Verification Code</label>
+                        <input type="text" name="frontend[google_site_verification]" class="form-control form-control-sm" value="{{ $site['google_site_verification'] ?? '' }}" placeholder="Optional Search Console token">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Bing Webmaster Verification Code</label>
+                        <input type="text" name="frontend[bing_site_verification]" class="form-control form-control-sm" value="{{ $site['bing_site_verification'] ?? '' }}" placeholder="Optional Bing token">
+                    </div>
+                </div>
+            </div>
         </div>
 
         <div class="col-lg-6">

@@ -39,7 +39,7 @@
             <div class="row g-3 mb-3">
                 <div class="col-sm-6">
                     <label class="form-label small fw-semibold">Website Logo (Light Navbar)</label>
-                    <input type="file" name="brand_logo" class="form-control form-control-sm" accept=".png,.jpg,.jpeg,.webp,.svg">
+                    <input type="file" name="brand_logo" class="form-control form-control-sm" accept=".png,.jpg,.jpeg,.webp">
                     <div class="form-text">Used on homepage &amp; public navbar.</div>
                     @if(!empty($brandLogoUrl))
                         <div class="mt-2 p-2 border rounded bg-light text-center">
@@ -50,8 +50,8 @@
 
                 <div class="col-sm-6">
                     <label class="form-label small fw-semibold">Dashboard Logo (Dark Sidebar)</label>
-                    <input type="file" name="dashboard_brand_logo" class="form-control form-control-sm" accept=".png,.jpg,.jpeg,.webp,.svg">
-                    <div class="form-text">Recommended: white/light PNG or SVG for dark sidebars.</div>
+                    <input type="file" name="dashboard_brand_logo" class="form-control form-control-sm" accept=".png,.jpg,.jpeg,.webp">
+                    <div class="form-text">Recommended: white/light PNG or WEBP for dark sidebars.</div>
                     @if(!empty($dashboardBrandLogoUrl))
                         <div class="mt-2 p-2 border rounded text-center" style="background: #0f172a;">
                             <img src="{{ $dashboardBrandLogoUrl }}" alt="Dashboard Sidebar Logo" style="max-height: 44px; max-width: 100%; object-fit: contain;">
@@ -64,8 +64,8 @@
                 </div>
 
                 <div class="col-12">
-                    <label class="form-label small fw-semibold">Favicon Icon (PNG/ICO/SVG)</label>
-                    <input type="file" name="brand_favicon" class="form-control form-control-sm" accept=".png,.ico,.svg,.jpg,.jpeg">
+                    <label class="form-label small fw-semibold">Favicon Icon (PNG/ICO/JPG)</label>
+                    <input type="file" name="brand_favicon" class="form-control form-control-sm" accept=".png,.ico,.jpg,.jpeg">
                     @if(!empty($brandFaviconUrl))
                         <div class="mt-2 p-2 border rounded bg-light text-center d-inline-block">
                             <img src="{{ $brandFaviconUrl }}" alt="Current Favicon" style="height: 32px; width: 32px; object-fit: contain;">
@@ -75,15 +75,38 @@
             </div>
 
             @if($settings->isNotEmpty())
+                @php
+                    $retentionKeys = ['file_retention_hours', 'audit_log_retention_days'];
+                    $retentionMap = $settings->keyBy('key');
+                    $otherSettings = $settings->reject(fn ($s) => in_array($s->key, $retentionKeys, true));
+                @endphp
                 <hr class="my-3">
-                <h6 class="fw-bold mb-1"><i class="bi bi-sliders text-secondary me-2"></i>General System Settings</h6>
-                <p class="text-muted small mb-3">Payment gateway &amp; website CMS settings are managed on their dedicated pages.</p>
-                @foreach($settings as $setting)
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold text-uppercase">{{ str_replace('_', ' ', $setting->key) }}</label>
-                        <input type="text" name="settings[{{ $setting->key }}]" class="form-control form-control-sm" value="{{ $setting->value }}">
+                <h6 class="fw-bold mb-1"><i class="bi bi-clock-history text-danger me-2"></i>Data &amp; Log Auto-Cleanup Policy (Admin Only)</h6>
+                <p class="text-muted small mb-3">Controlled globally by Super Admin. Partner shops cannot extend document storage limits.</p>
+                <div class="row g-3 mb-3">
+                    <div class="col-sm-6">
+                        <label class="form-label small fw-semibold">Document Retention (Hours)</label>
+                        <input type="number" min="1" max="720" name="settings[file_retention_hours]" class="form-control form-control-sm" value="{{ $retentionMap->get('file_retention_hours')?->value ?? 1 }}" required>
+                        <div class="form-text">Default: 1 hour. Uploaded files are deleted after expiry.</div>
                     </div>
-                @endforeach
+                    <div class="col-sm-6">
+                        <label class="form-label small fw-semibold">Audit Log Pruning (Days)</label>
+                        <input type="number" min="1" max="90" name="settings[audit_log_retention_days]" class="form-control form-control-sm" value="{{ $retentionMap->get('audit_log_retention_days')?->value ?? 2 }}" required>
+                        <div class="form-text">Default: 2 days. Older audit logs are auto-deleted.</div>
+                    </div>
+                </div>
+
+                @if($otherSettings->isNotEmpty())
+                    <hr class="my-3">
+                    <h6 class="fw-bold mb-1"><i class="bi bi-sliders text-secondary me-2"></i>General System Settings</h6>
+                    <p class="text-muted small mb-3">Payment gateway &amp; website CMS settings are managed on their dedicated pages.</p>
+                    @foreach($otherSettings as $setting)
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold text-uppercase">{{ str_replace('_', ' ', $setting->key) }}</label>
+                            <input type="text" name="settings[{{ $setting->key }}]" class="form-control form-control-sm" value="{{ $setting->value }}">
+                        </div>
+                    @endforeach
+                @endif
             @endif
 
             <button type="submit" class="btn btn-pk-primary btn-sm w-100 py-2 fw-semibold">

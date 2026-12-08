@@ -135,6 +135,7 @@ class CustomerPortalApiController extends Controller
             'message' => 'Document uploaded successfully.',
             'data' => [
                 'id' => $document->id,
+                'upload_token' => $document->uploadToken(),
                 'original_name' => $document->original_name,
                 'mime_type' => $document->mime_type,
                 'file_size_bytes' => $document->file_size_bytes,
@@ -173,23 +174,37 @@ class CustomerPortalApiController extends Controller
         $backBytes = (string) file_get_contents($validated['back_image']->getRealPath());
         $pngBytes = $passportService->generateIdCardSheetBytes($frontBytes, $backBytes, 300);
 
+        $quota = app(\App\Services\PlanQuotaService::class);
+        $reservation = $quota->reserveStorageBytes($shop, strlen($pngBytes));
+
         $storedName = 'id_card_' . \Illuminate\Support\Str::uuid() . '.png';
         $storedPath = "documents/{$shop->id}/{$storedName}";
-        Storage::disk('local')->put($storedPath, $pngBytes);
+        try {
+            Storage::disk('local')->put($storedPath, $pngBytes);
 
-        $document = Document::create([
-            'shop_id' => $shop->id,
-            'user_id' => $request->user()?->id,
-            'original_name' => 'aadhar-pan-a4-sheet.png',
-            'stored_name' => $storedName,
-            'stored_path' => $storedPath,
-            'mime_type' => 'image/png',
-            'file_size_bytes' => strlen($pngBytes),
-            'page_count' => 1,
-            'file_hash' => hash('sha256', $pngBytes),
-            'status' => 'processed',
-            'expires_at' => now()->addHours((int) ($shop->settings?->auto_delete_hours ?? 24)),
-        ]);
+            $retentionHours = max(1, (int) \App\Models\SystemSetting::getValue('file_retention_hours', 1));
+            $document = Document::create([
+                'shop_id' => $shop->id,
+                'user_id' => $request->user()?->id,
+                'original_name' => 'aadhar-pan-a4-sheet.png',
+                'stored_name' => $storedName,
+                'stored_path' => $storedPath,
+                'mime_type' => 'image/png',
+                'file_size_bytes' => strlen($pngBytes),
+                'page_count' => 1,
+                'file_hash' => hash('sha256', $pngBytes),
+                'status' => 'processed',
+                'expires_at' => now()->addHours($retentionHours),
+            ]);
+
+            $quota->commitStorageReservation($reservation, strlen($pngBytes));
+        } catch (\Throwable $e) {
+            $quota->releaseStorageReservation($reservation);
+            if (Storage::disk('local')->exists($storedPath)) {
+                Storage::disk('local')->delete($storedPath);
+            }
+            throw $e;
+        }
 
         $previewUrl = URL::temporarySignedRoute(
             'api.v1.documents.preview',
@@ -202,6 +217,7 @@ class CustomerPortalApiController extends Controller
             'message' => 'ID Card A4 sheet generated successfully.',
             'data' => [
                 'id' => $document->id,
+                'upload_token' => $document->uploadToken(),
                 'original_name' => $document->original_name,
                 'mime_type' => $document->mime_type,
                 'file_size_bytes' => $document->file_size_bytes,
@@ -240,8 +256,10 @@ class CustomerPortalApiController extends Controller
             return response()->json(['success' => false, 'message' => 'Document file not found.'], Response::HTTP_NOT_FOUND);
         }
 
-        return Storage::disk('local')->response($document->stored_path, $document->original_name, [
+        return Storage::disk('local')->response($document->stored_path, basename((string) $document->original_name), [
             'Content-Type' => $document->mime_type,
+            'X-Content-Type-Options' => 'nosniff',
+            'Content-Security-Policy' => "default-src 'none'; object-src 'self'; script-src 'none'; frame-ancestors 'self'",
         ]);
     }
 
@@ -250,6 +268,7 @@ class CustomerPortalApiController extends Controller
         $validated = $request->validate([
             'shop_slug' => ['required', 'string', 'exists:shops,slug'],
             'document_id' => ['required', 'integer', 'exists:documents,id'],
+            'upload_token' => ['required', 'string', 'size:64'],
             'printer_id' => ['nullable', 'integer'],
             'print_category' => ['nullable', 'in:pdf,passport_photo,id_card'],
             'paper_size' => ['required', \App\Models\PricingRule::paperSizeValidationRule()],
@@ -280,6 +299,13 @@ class CustomerPortalApiController extends Controller
         $document = Document::where('id', $validated['document_id'])
             ->where('shop_id', $shop->id)
             ->firstOrFail();
+
+        if (!$document->verifyUploadToken($validated['upload_token'])) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid document upload token. Please re-upload your document.',
+            ], Response::HTTP_FORBIDDEN);
+        }
 
         $calculation = $this->pricingService->calculate($shop, $document, $validated);
 

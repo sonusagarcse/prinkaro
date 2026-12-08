@@ -1,13 +1,20 @@
+import json
+import sys
+import zipfile
+from pathlib import Path
+
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QAction, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -23,12 +30,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from config import APP_VERSION, create_desktop_shortcut, get_resource_path, is_allowed_server_url, set_windows_autostart
-from updater import apply_update_and_restart, download_and_verify_update, is_newer_version
+from config import APP_VERSION, create_desktop_shortcut, get_app_data_dir, get_resource_path, is_allowed_server_url, set_windows_autostart
+from updater import apply_update_and_restart, download_and_verify_update, is_newer_version, verify_update_manifest
+from voice_alert import HindiVoiceNotifier
 
 
 class DuplexActionThread(QThread):
-    succeeded = Signal(str)
+    succeeded = Signal(str, list)
     failed = Signal(str)
 
     def __init__(self, worker, api, action: str, job_data: dict):
@@ -43,16 +51,24 @@ class DuplexActionThread(QThread):
             duplex_id = int(self.job_data["id"])
             if self.action == "first_pass":
                 sid = self.worker.execute_manual_duplex_pass(self.job_data, 1)
-                self.succeeded.emit(f"First Pass sent to printer (Spooler {sid}). Remove printed pages and reinsert as instructed.")
+                msg = f"First Pass sent to printer (Spooler {sid}). Remove printed pages and reinsert as instructed."
             elif self.action == "confirm_reinsertion":
                 self.api.confirm_duplex_reinsertion(duplex_id)
-                self.succeeded.emit("Paper reinsertion confirmed. Click 'Continue Second Pass' to print back sides.")
+                msg = "Paper reinsertion confirmed. Click 'Continue Second Pass' to print back sides."
             elif self.action == "second_pass":
                 sid = self.worker.execute_manual_duplex_pass(self.job_data, 2)
-                self.succeeded.emit(f"Second Pass sent to printer (Spooler {sid}). Manual Duplex job completed!")
+                msg = f"Second Pass sent to printer (Spooler {sid}). Manual Duplex job completed!"
             elif self.action == "cancel":
                 self.api.update_duplex_job_status(duplex_id, 2, "cancelled", "Cancelled from agent UI.")
-                self.succeeded.emit(f"Duplex job #{duplex_id} cancelled.")
+                msg = f"Duplex job #{duplex_id} cancelled."
+            else:
+                msg = "Action completed."
+
+            try:
+                refreshed = self.api.fetch_duplex_jobs()
+            except Exception:
+                refreshed = []
+            self.succeeded.emit(msg, refreshed)
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -70,6 +86,122 @@ class ActivationThread(QThread):
         try:
             data = self.license_mgr.activate(self.key)
             self.succeeded.emit(data)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class UpdateCheckThread(QThread):
+    up_to_date = Signal(str)
+    update_ready = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, api, config):
+        super().__init__()
+        self.api = api
+        self.config = config
+
+    def run(self) -> None:
+        try:
+            ver_data = self.api.check_version().get("data", {})
+            latest = str(ver_data.get("latest_version") or APP_VERSION)
+            if not is_newer_version(latest, APP_VERSION):
+                self.up_to_date.emit(APP_VERSION)
+                return
+            verify_update_manifest(ver_data, self.config.trusted_public_keys, APP_VERSION)
+            self.update_ready.emit(ver_data)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class UpdateDownloadThread(QThread):
+    downloaded = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, api, ver_data: dict, trusted_public_keys: dict):
+        super().__init__()
+        self.api = api
+        self.ver_data = ver_data
+        self.trusted_public_keys = trusted_public_keys
+
+    def run(self) -> None:
+        try:
+            new_exe = download_and_verify_update(
+                self.api,
+                self.ver_data,
+                trusted_public_keys=self.trusted_public_keys,
+            )
+            self.downloaded.emit(str(new_exe))
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class CashApproveThread(QThread):
+    succeeded = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, api, order_id: int):
+        super().__init__()
+        self.api = api
+        self.order_id = order_id
+
+    def run(self) -> None:
+        try:
+            res = self.api.approve_cash_order(self.order_id)
+            self.succeeded.emit(res)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class TestPrintThread(QThread):
+    succeeded = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, print_engine, printer_name: str):
+        super().__init__()
+        self.print_engine = print_engine
+        self.printer_name = printer_name
+
+    def run(self) -> None:
+        try:
+            sid = self.print_engine.print_diagnostic_test_page(self.printer_name)
+            self.succeeded.emit(str(sid))
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class CashRejectThread(QThread):
+    succeeded = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, api, order_id: int, reason: str):
+        super().__init__()
+        self.api = api
+        self.order_id = order_id
+        self.reason = reason
+
+    def run(self) -> None:
+        try:
+            res = self.api.reject_cash_order(self.order_id, self.reason)
+            self.succeeded.emit(res)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class RetryJobThread(QThread):
+    succeeded = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, api, job_store, job_id: int):
+        super().__init__()
+        self.api = api
+        self.job_store = job_store
+        self.job_id = job_id
+
+    def run(self) -> None:
+        try:
+            res = self.api.retry_job(self.job_id)
+            self.job_store.mark_queued(self.job_id)
+            self.succeeded.emit(res)
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -151,8 +283,21 @@ class MainWindow(QMainWindow):
         self.worker = worker
         self._act_thread = None
         self._duplex_thread = None
+        self._update_check_thread = None
+        self._update_dl_thread = None
+        self._cash_thread = None
+        self._cash_reject_thread = None
+        self._retry_job_thread = None
+        self._test_print_thread = None
         self._duplex_jobs = []
+        self._cash_orders = []
+        self._filtered_cash_orders = []
+        self._recent_jobs = []
         self._selected_duplex_id = None
+        self._selected_cash_id = None
+        self._selected_job_id = None
+        self._pending_tray_tab = None
+        self._voice_notifier = HindiVoiceNotifier()
 
         self.setWindowTitle(f"EazyPrynt Agent v{APP_VERSION}")
         self.resize(920, 620)
@@ -194,6 +339,11 @@ class MainWindow(QMainWindow):
         header.addLayout(title_box)
         header.addStretch()
 
+        self.pause_btn = QPushButton("Pause Prints")
+        self.pause_btn.setObjectName("SecondaryBtn")
+        self.pause_btn.clicked.connect(self._toggle_pause_clicked)
+        header.addWidget(self.pause_btn)
+
         self.status_label = QLabel("● Initializing...")
         self.status_label.setObjectName("StatusPill")
         header.addWidget(self.status_label)
@@ -203,6 +353,7 @@ class MainWindow(QMainWindow):
         root.addWidget(self.tabs)
 
         self._build_queue_tab()
+        self._build_cash_tab()
         self._build_duplex_tab()
         self._build_printers_tab()
         self._build_license_tab()
@@ -214,6 +365,10 @@ class MainWindow(QMainWindow):
         self.worker.printers_updated.connect(self._on_printers)
         self.worker.jobs_updated.connect(self._on_jobs)
         self.worker.duplex_jobs_updated.connect(self._on_duplex_jobs)
+        self.worker.new_duplex_alert.connect(self._on_new_duplex_alert)
+        self.worker.cash_orders_updated.connect(self._on_cash_orders)
+        self.worker.pause_state_changed.connect(self._on_pause_state_changed)
+        self.worker.spooler_alert.connect(self._on_spooler_alert)
         self.worker.log_message.connect(self._on_log)
         self.worker.update_available.connect(self._on_update_available)
 
@@ -223,10 +378,69 @@ class MainWindow(QMainWindow):
         self.jobs_table = QTableWidget(0, 5)
         self.jobs_table.setAlternatingRowColors(True)
         self.jobs_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.jobs_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.jobs_table.setSelectionMode(QTableWidget.SingleSelection)
         self.jobs_table.setHorizontalHeaderLabels(["Job UID", "Document", "Printer", "Status", "Spooler ID"])
         self.jobs_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.jobs_table.itemSelectionChanged.connect(self._on_job_selected)
         layout.addWidget(self.jobs_table)
+
+        row = QHBoxLayout()
+        self.btn_retry_job = QPushButton("Retry / Reprint Selected Failed Job")
+        self.btn_retry_job.setEnabled(False)
+        self.btn_retry_job.clicked.connect(self._retry_selected_failed_job)
+        row.addWidget(self.btn_retry_job)
+        row.addStretch()
+        layout.addLayout(row)
         self.tabs.addTab(tab, "Print Queue & History")
+
+    def _build_cash_tab(self) -> None:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+
+        top_bar = QHBoxLayout()
+        info = QLabel("Pending Cash Orders appear here even when Chrome is closed. Collect cash and approve or reject cleanly.")
+        info.setWordWrap(True)
+        info.setStyleSheet("color: #334155; font-size: 12px;")
+        self.cash_search_input = QLineEdit()
+        self.cash_search_input.setPlaceholderText("Search Print Code (PK-...) or Order #")
+        self.cash_search_input.setMaximumWidth(260)
+        self.cash_search_input.textChanged.connect(self._render_cash_table)
+        top_bar.addWidget(info, 1)
+        top_bar.addWidget(self.cash_search_input)
+        layout.addLayout(top_bar)
+
+        self.cash_table = QTableWidget(0, 6)
+        self.cash_table.setAlternatingRowColors(True)
+        self.cash_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.cash_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.cash_table.setSelectionMode(QTableWidget.SingleSelection)
+        self.cash_table.setHorizontalHeaderLabels(["Order #", "Print Code", "Amount", "Document", "Customer", "Time"])
+        self.cash_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.cash_table.itemSelectionChanged.connect(self._on_cash_selected)
+        layout.addWidget(self.cash_table)
+
+        row = QHBoxLayout()
+        self.btn_approve_cash = QPushButton("Collect Cash & Approve Print")
+        self.btn_approve_cash.setEnabled(False)
+        self.btn_approve_cash.clicked.connect(self._approve_selected_cash_order)
+
+        self.btn_reject_cash = QPushButton("Reject Order")
+        self.btn_reject_cash.setObjectName("DangerBtn")
+        self.btn_reject_cash.setEnabled(False)
+        self.btn_reject_cash.clicked.connect(self._reject_selected_cash_order)
+
+        self.cash_sound_cb = QCheckBox("Play Hindi Voice & sound alert for new Cash Orders")
+        self.cash_sound_cb.setChecked(bool(getattr(self.config, "cash_sound_enabled", True)))
+        self.cash_sound_cb.toggled.connect(self._toggle_cash_sound)
+
+        row.addWidget(self.btn_approve_cash)
+        row.addWidget(self.btn_reject_cash)
+        row.addStretch()
+        row.addWidget(self.cash_sound_cb)
+        layout.addLayout(row)
+
+        self.cash_tab_index = self.tabs.addTab(tab, "Cash Orders")
 
     def _build_duplex_tab(self) -> None:
         tab = QWidget()
@@ -274,7 +488,7 @@ class MainWindow(QMainWindow):
             btn_row.addWidget(b)
         layout.addLayout(btn_row)
 
-        self.tabs.addTab(tab, "Manual Duplex")
+        self.duplex_tab_index = self.tabs.addTab(tab, "Manual Duplex")
 
     def _build_printers_tab(self) -> None:
         tab = QWidget()
@@ -290,9 +504,13 @@ class MainWindow(QMainWindow):
         self.default_printer_combo = QComboBox()
         save_btn = QPushButton("Set Fallback Printer")
         save_btn.clicked.connect(self._save_default_printer)
+        self.test_print_btn = QPushButton("Print Test Page")
+        self.test_print_btn.setObjectName("SecondaryBtn")
+        self.test_print_btn.clicked.connect(self._print_test_page)
         row.addWidget(QLabel("Fallback Printer:"))
         row.addWidget(self.default_printer_combo, 1)
         row.addWidget(save_btn)
+        row.addWidget(self.test_print_btn)
         layout.addLayout(row)
         self.tabs.addTab(tab, "Printers")
 
@@ -309,6 +527,10 @@ class MainWindow(QMainWindow):
         self.autostart_cb.setChecked(self.config.auto_start)
         self.autostart_cb.toggled.connect(self._toggle_autostart)
 
+        self.start_min_cb = QCheckBox("Start minimized in system tray on Windows boot")
+        self.start_min_cb.setChecked(bool(getattr(self.config, "start_minimized", True)))
+        self.start_min_cb.toggled.connect(self._toggle_start_minimized)
+
         self.act_btn = QPushButton("Activate License")
         self.act_btn.clicked.connect(self._activate_license)
 
@@ -320,20 +542,21 @@ class MainWindow(QMainWindow):
         shortcut_btn.setObjectName("SecondaryBtn")
         shortcut_btn.clicked.connect(self._make_shortcut)
 
-        update_btn = QPushButton("Check for Updates")
-        update_btn.setObjectName("SecondaryBtn")
-        update_btn.clicked.connect(self._manual_check_update)
+        self.update_btn = QPushButton("Check for Updates")
+        self.update_btn.setObjectName("SecondaryBtn")
+        self.update_btn.clicked.connect(self._manual_check_update)
 
         form.addRow("Server URL:", self.server_input)
         form.addRow("Device Name:", self.device_name_input)
         form.addRow("License Key:", self.key_input)
         form.addRow("", self.autostart_cb)
+        form.addRow("", self.start_min_cb)
 
         btns = QHBoxLayout()
         btns.addWidget(self.act_btn)
         btns.addWidget(deact_btn)
         btns.addWidget(shortcut_btn)
-        btns.addWidget(update_btn)
+        btns.addWidget(self.update_btn)
         form.addRow("", btns)
         self.tabs.addTab(tab, "License & Settings")
 
@@ -343,6 +566,13 @@ class MainWindow(QMainWindow):
         self.log_box = QTextEdit()
         self.log_box.setReadOnly(True)
         layout.addWidget(self.log_box)
+        row = QHBoxLayout()
+        row.addStretch()
+        export_btn = QPushButton("Export Support Bundle (.zip)")
+        export_btn.setObjectName("SecondaryBtn")
+        export_btn.clicked.connect(self._export_support_bundle)
+        row.addWidget(export_btn)
+        layout.addLayout(row)
         self.tabs.addTab(tab, "Activity Logs")
 
     def _setup_tray(self) -> None:
@@ -350,27 +580,58 @@ class MainWindow(QMainWindow):
         self.tray.setToolTip("EazyPrynt Agent")
         menu = QMenu()
         show_act = QAction("Open EazyPrynt Agent", self)
-        show_act.triggered.connect(self._restore_window)
+        show_act.triggered.connect(lambda: self._restore_window())
+        self.tray_cash_act = QAction("Cash Orders", self)
+        self.tray_cash_act.triggered.connect(self._open_cash_orders_tab)
+        self.tray_pause_act = QAction("Pause Incoming Prints (10 min)", self)
+        self.tray_pause_act.triggered.connect(self._toggle_pause_clicked)
         quit_act = QAction("Exit Agent", self)
         quit_act.triggered.connect(QApplication.quit)
         menu.addAction(show_act)
+        menu.addAction(self.tray_cash_act)
+        menu.addAction(self.tray_pause_act)
+        menu.addSeparator()
         menu.addAction(quit_act)
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(self._on_tray_activated)
+        self.tray.messageClicked.connect(self._on_tray_message_clicked)
         self.tray.show()
 
-    def _restore_window(self) -> None:
+    def _restore_window(self, tab_index: int | None = None) -> None:
+        self.show()
+        self.setWindowState((self.windowState() & ~Qt.WindowMinimized) | Qt.WindowActive)
         self.showNormal()
+        self.raise_()
         self.activateWindow()
+        if tab_index is not None and 0 <= tab_index < self.tabs.count():
+            self.tabs.setCurrentIndex(tab_index)
+
+    def _open_cash_orders_tab(self) -> None:
+        self._restore_window(self.cash_tab_index)
+        if self.cash_table.rowCount() > 0 and self.cash_table.currentRow() < 0:
+            self.cash_table.selectRow(0)
 
     def _on_tray_activated(self, reason) -> None:
-        if reason == QSystemTrayIcon.DoubleClick:
-            self._restore_window()
+        if reason in (QSystemTrayIcon.DoubleClick, QSystemTrayIcon.Trigger):
+            if self._cash_orders:
+                self._open_cash_orders_tab()
+            else:
+                self._restore_window()
+
+    def _on_tray_message_clicked(self) -> None:
+        target_tab = self._pending_tray_tab
+        self._pending_tray_tab = None
+        if target_tab is None and self._cash_orders:
+            target_tab = self.cash_tab_index
+        self._restore_window(target_tab)
+        if target_tab == self.cash_tab_index and self.cash_table.rowCount() > 0:
+            self.cash_table.selectRow(0)
 
     def closeEvent(self, event) -> None:
         if self.tray.isVisible():
             event.ignore()
             self.hide()
+            self._pending_tray_tab = None
             self.tray.showMessage("EazyPrynt Agent", "Running in background system tray.", QSystemTrayIcon.Information, 2000)
         else:
             super().closeEvent(event)
@@ -421,15 +682,30 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "Activated", f"Connected to {shop_name}! Syncing printers now...")
 
     def _manual_check_update(self) -> None:
-        try:
-            ver_data = self.api.check_version().get("data", {})
-            latest = ver_data.get("latest_version", APP_VERSION)
-            if is_newer_version(latest, APP_VERSION):
-                self._on_update_available(ver_data)
-            else:
-                QMessageBox.information(self, "Up to Date", f"You are running the latest version (v{APP_VERSION}).")
-        except Exception as exc:
-            QMessageBox.warning(self, "Update Check Failed", str(exc))
+        if self._update_check_thread and self._update_check_thread.isRunning():
+            return
+        self.update_btn.setEnabled(False)
+        self.update_btn.setText("Checking...")
+        self._update_check_thread = UpdateCheckThread(self.api, self.config)
+        self._update_check_thread.up_to_date.connect(self._on_update_up_to_date)
+        self._update_check_thread.update_ready.connect(self._on_update_check_ready)
+        self._update_check_thread.failed.connect(self._on_update_check_failed)
+        self._update_check_thread.start()
+
+    def _on_update_up_to_date(self, version: str) -> None:
+        self.update_btn.setEnabled(True)
+        self.update_btn.setText("Check for Updates")
+        QMessageBox.information(self, "Up to Date", f"You are running the latest version (v{version}).")
+
+    def _on_update_check_ready(self, ver_data: dict) -> None:
+        self.update_btn.setEnabled(True)
+        self.update_btn.setText("Check for Updates")
+        self._on_update_available(ver_data)
+
+    def _on_update_check_failed(self, err: str) -> None:
+        self.update_btn.setEnabled(True)
+        self.update_btn.setText("Check for Updates")
+        QMessageBox.warning(self, "Update Check Failed", err)
 
     def _on_update_available(self, ver_data: dict) -> None:
         latest = ver_data.get("latest_version", "")
@@ -442,18 +718,263 @@ class MainWindow(QMainWindow):
         )
         if reply != QMessageBox.Yes:
             return
+        if self._update_dl_thread and self._update_dl_thread.isRunning():
+            return
+        self.update_btn.setEnabled(False)
+        self.update_btn.setText("Downloading...")
+        self._on_log(f"Downloading EazyPrynt Agent v{latest} in background...")
+        self._update_dl_thread = UpdateDownloadThread(self.api, ver_data, self.config.trusted_public_keys)
+        self._update_dl_thread.downloaded.connect(self._on_update_downloaded)
+        self._update_dl_thread.failed.connect(self._on_update_download_failed)
+        self._update_dl_thread.start()
+
+    def _on_update_downloaded(self, exe_path_str: str) -> None:
+        self.update_btn.setEnabled(True)
+        self.update_btn.setText("Check for Updates")
         try:
-            new_exe = download_and_verify_update(
-                self.api,
-                ver_data,
-                trusted_public_keys=self.config.trusted_public_keys,
-            )
+            new_exe = Path(exe_path_str)
             if apply_update_and_restart(new_exe):
                 QApplication.quit()
             else:
                 QMessageBox.information(self, "Downloaded", f"Update verified and saved to:\n{new_exe}")
         except Exception as exc:
             QMessageBox.critical(self, "Update Failed", str(exc))
+
+    def _on_update_download_failed(self, err: str) -> None:
+        self.update_btn.setEnabled(True)
+        self.update_btn.setText("Check for Updates")
+        QMessageBox.critical(self, "Update Failed", err)
+
+    def _toggle_start_minimized(self, checked: bool) -> None:
+        self.config.start_minimized = bool(checked)
+        self.config.save()
+
+    def _toggle_cash_sound(self, checked: bool) -> None:
+        self.config.cash_sound_enabled = bool(checked)
+        self.config.save()
+
+    def _toggle_pause_clicked(self) -> None:
+        paused, _ = self.worker.is_paused()
+        if paused:
+            self.worker.resume_printing()
+        else:
+            self.worker.set_paused(10)
+
+    def _on_pause_state_changed(self, paused: bool, label: str) -> None:
+        if paused:
+            self.pause_btn.setText("Resume Prints")
+            self.tray_pause_act.setText("Resume Incoming Prints")
+        else:
+            self.pause_btn.setText("Pause Prints")
+            self.tray_pause_act.setText("Pause Incoming Prints (10 min)")
+
+    def _play_cash_alert_sound(self, amount: float = 0.0, print_code: str = "", extra_count: int = 0) -> None:
+        if not getattr(self.config, "cash_sound_enabled", True):
+            return
+        self._voice_notifier.speak_cash_order(amount, print_code, extra_count)
+
+    def _on_cash_orders(self, all_orders: list, new_orders: list) -> None:
+        self._cash_orders = all_orders or []
+        cnt = len(self._cash_orders)
+        self.tabs.setTabText(self.cash_tab_index, f"Cash Orders ({cnt})" if cnt > 0 else "Cash Orders")
+        self.tray_cash_act.setText(f"Pending Cash Orders ({cnt})" if cnt > 0 else "Cash Orders")
+        self.tray.setToolTip(f"EazyPrynt Agent • {cnt} Pending Cash Order(s)" if cnt > 0 else "EazyPrynt Agent")
+        self._render_cash_table()
+
+        if new_orders:
+            first = new_orders[0]
+            amt = float(first.get("total_amount") or 0)
+            code = str(first.get("print_code") or "")
+            self._play_cash_alert_sound(amt, code, max(0, len(new_orders) - 1))
+            msg = f"₹{amt:.2f} • Print Code: {code or '-'}"
+            if len(new_orders) > 1:
+                msg += f" (+{len(new_orders) - 1} more)"
+            if self.tray.isVisible():
+                self._pending_tray_tab = self.cash_tab_index
+                self.tray.showMessage("New Cash Order Received", msg, QSystemTrayIcon.Information, 6000)
+            self._on_log(f"CASH ORDER ALERT: {msg}")
+
+    def _render_cash_table(self) -> None:
+        q = (self.cash_search_input.text() if hasattr(self, "cash_search_input") else "").strip().lower()
+        if q:
+            filtered = [
+                o for o in self._cash_orders
+                if q in str(o.get("print_code") or "").lower()
+                or q in str(o.get("order_number") or "").lower()
+                or q in str(o.get("customer_name") or "").lower()
+                or q in str(o.get("document_name") or "").lower()
+            ]
+        else:
+            filtered = list(self._cash_orders)
+
+        self._filtered_cash_orders = filtered
+        prev_selected = self._selected_cash_id
+        self.cash_table.blockSignals(True)
+        self.cash_table.setRowCount(len(filtered))
+        restore_row = -1
+        for r, o in enumerate(filtered):
+            if prev_selected is not None and int(o.get("id", 0)) == int(prev_selected):
+                restore_row = r
+            self.cash_table.setItem(r, 0, QTableWidgetItem(str(o.get("order_number") or "")))
+            self.cash_table.setItem(r, 1, QTableWidgetItem(str(o.get("print_code") or "")))
+            self.cash_table.setItem(r, 2, QTableWidgetItem(f"₹{float(o.get('total_amount') or 0):.2f}"))
+            self.cash_table.setItem(r, 3, QTableWidgetItem(str(o.get("document_name") or "")))
+            self.cash_table.setItem(r, 4, QTableWidgetItem(str(o.get("customer_name") or "Walk-in")))
+            self.cash_table.setItem(r, 5, QTableWidgetItem(str(o.get("created_at") or "")))
+        if restore_row >= 0:
+            self.cash_table.selectRow(restore_row)
+        else:
+            self._selected_cash_id = None
+        self.cash_table.blockSignals(False)
+        self._refresh_cash_controls()
+
+    def _selected_cash_order(self):
+        row = self.cash_table.currentRow()
+        if row < 0 or row >= len(self._filtered_cash_orders):
+            return None
+        return self._filtered_cash_orders[row]
+
+    def _on_cash_selected(self) -> None:
+        order = self._selected_cash_order()
+        self._selected_cash_id = int(order["id"]) if order else None
+        self._refresh_cash_controls()
+
+    def _refresh_cash_controls(self) -> None:
+        valid = self._selected_cash_order() is not None
+        self.btn_approve_cash.setEnabled(valid)
+        self.btn_reject_cash.setEnabled(valid)
+
+    def _approve_selected_cash_order(self) -> None:
+        order = self._selected_cash_order()
+        if not order:
+            return
+        amt = float(order.get("total_amount") or 0)
+        code = order.get("print_code", "-")
+        reply = QMessageBox.question(
+            self,
+            "Confirm Cash Payment",
+            f"Confirm ₹{amt:.2f} cash collected for Print Code {code}?\n\nApproved order will start printing immediately.",
+            QMessageBox.Yes | QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        self.btn_approve_cash.setEnabled(False)
+        self.btn_reject_cash.setEnabled(False)
+        self.btn_approve_cash.setText("Approving...")
+        self._cash_thread = CashApproveThread(self.api, int(order["id"]))
+        self._cash_thread.succeeded.connect(self._on_cash_approved)
+        self._cash_thread.failed.connect(self._on_cash_approve_failed)
+        self._cash_thread.start()
+
+    def _on_cash_approved(self, res: dict) -> None:
+        self.btn_approve_cash.setText("Collect Cash & Approve Print")
+        self._on_log(res.get("message") or "Cash order approved for printing.")
+        data = res.get("data") or {}
+        if "pending_cash_orders" in data:
+            self._on_cash_orders(data["pending_cash_orders"], [])
+        QMessageBox.information(self, "Cash Approved", res.get("message") or "Order queued for printing!")
+
+    def _on_cash_approve_failed(self, err: str) -> None:
+        self.btn_approve_cash.setText("Collect Cash & Approve Print")
+        self._refresh_cash_controls()
+        QMessageBox.critical(self, "Cash Approval Failed", err)
+
+    def _reject_selected_cash_order(self) -> None:
+        order = self._selected_cash_order()
+        if not order:
+            return
+        code = order.get("print_code", "-")
+        reason, ok = QInputDialog.getText(
+            self,
+            "Reject Cash Order",
+            f"Enter reason for rejecting Print Code {code}:",
+            text="Customer cancelled / did not pay",
+        )
+        if not ok:
+            return
+        self.btn_approve_cash.setEnabled(False)
+        self.btn_reject_cash.setEnabled(False)
+        self.btn_reject_cash.setText("Rejecting...")
+        self._cash_reject_thread = CashRejectThread(self.api, int(order["id"]), reason.strip())
+        self._cash_reject_thread.succeeded.connect(self._on_cash_rejected)
+        self._cash_reject_thread.failed.connect(self._on_cash_reject_failed)
+        self._cash_reject_thread.start()
+
+    def _on_cash_rejected(self, res: dict) -> None:
+        self.btn_reject_cash.setText("Reject Order")
+        self._on_log(res.get("message") or "Cash order rejected.")
+        data = res.get("data") or {}
+        if "pending_cash_orders" in data:
+            self._on_cash_orders(data["pending_cash_orders"], [])
+        QMessageBox.information(self, "Order Rejected", res.get("message") or "Cash order rejected.")
+
+    def _on_cash_reject_failed(self, err: str) -> None:
+        self.btn_reject_cash.setText("Reject Order")
+        self._refresh_cash_controls()
+        QMessageBox.critical(self, "Reject Failed", err)
+
+    def _print_test_page(self) -> None:
+        printer_name = str(self.default_printer_combo.currentData() or self.default_printer_combo.currentText() or "").strip()
+        if not printer_name:
+            QMessageBox.warning(self, "No Printer Selected", "Select a printer from the dropdown first.")
+            return
+        if self._test_print_thread and self._test_print_thread.isRunning():
+            return
+        self.test_print_btn.setEnabled(False)
+        self.test_print_btn.setText("Printing Test...")
+        self._test_print_thread = TestPrintThread(self.worker.print_engine, printer_name)
+        self._test_print_thread.succeeded.connect(self._on_test_print_done)
+        self._test_print_thread.failed.connect(self._on_test_print_failed)
+        self._test_print_thread.start()
+
+    def _on_test_print_done(self, sid: str) -> None:
+        self.test_print_btn.setEnabled(True)
+        self.test_print_btn.setText("Print Test Page")
+        self._on_log(f"Diagnostic test page sent to spooler ({sid}).")
+        QMessageBox.information(self, "Test Page Sent", f"Diagnostic test page submitted cleanly (Spooler {sid}).")
+
+    def _on_test_print_failed(self, err: str) -> None:
+        self.test_print_btn.setEnabled(True)
+        self.test_print_btn.setText("Print Test Page")
+        QMessageBox.critical(self, "Test Print Failed", err)
+
+    def _on_spooler_alert(self, title: str, msg: str) -> None:
+        if self.tray.isVisible():
+            self._pending_tray_tab = 0
+            self.tray.showMessage(title, msg, QSystemTrayIcon.Warning, 5000)
+
+    def _export_support_bundle(self) -> None:
+        default_name = str(Path.home() / "Desktop" / f"eazyprynt-support-{APP_VERSION}.zip")
+        out_path, _ = QFileDialog.getSaveFileName(self, "Save Support Bundle", default_name, "Zip Files (*.zip)")
+        if not out_path:
+            return
+        try:
+            app_dir = get_app_data_dir()
+            redacted_cfg = {
+                "server_url": self.config.server_url,
+                "device_uid": self.config.device_uid,
+                "device_name": self.config.device_name,
+                "shop_name": self.config.shop_name,
+                "license_code": self.config.license_code,
+                "key_protection_mode": self.config.key_protection_mode,
+                "app_version": APP_VERSION,
+                "default_printer": self.config.default_printer,
+                "paused_until": self.config.paused_until,
+            }
+            printers_dump = [p.to_api_dict() for p in self.printer_mgr.list_printers()]
+            recent_jobs = self.job_store.list_recent(100)
+
+            with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("config_redacted.json", json.dumps(redacted_cfg, indent=2))
+                zf.writestr("printers.json", json.dumps(printers_dump, indent=2))
+                zf.writestr("recent_jobs.json", json.dumps(recent_jobs, indent=2))
+                log_dir = app_dir / "logs"
+                if log_dir.exists():
+                    for lf in sorted(log_dir.glob("*.log*"))[:5]:
+                        zf.write(lf, arcname=f"logs/{lf.name}")
+            QMessageBox.information(self, "Support Bundle Saved", f"Redacted diagnostic zip saved to:\n{out_path}")
+        except Exception as exc:
+            QMessageBox.critical(self, "Export Failed", f"Could not create support bundle: {exc}")
 
     def _on_activate_failed(self, err: str) -> None:
         self.act_btn.setEnabled(True)
@@ -466,7 +987,10 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "Deactivated", "Device deactivated from license.")
 
     def _save_default_printer(self) -> None:
-        self.config.default_printer = self.default_printer_combo.currentText()
+        selected = str(self.default_printer_combo.currentData() or self.default_printer_combo.currentText() or "").strip()
+        if not selected:
+            return
+        self.config.default_printer = selected
         self.config.save()
         QMessageBox.information(self, "Saved", f"Fallback printer set to {self.config.default_printer}")
 
@@ -474,42 +998,113 @@ class MainWindow(QMainWindow):
         self.status_label.setText(f"● {text}")
         if "Online" in text:
             self.status_label.setStyleSheet("background:#064e3b;color:#34d399;border:1px solid #059669;border-radius:12px;padding:5px 12px;font-weight:600;font-size:12px;")
+        elif "Paused" in text:
+            self.status_label.setStyleSheet("background:#78350f;color:#fde68a;border:1px solid #d97706;border-radius:12px;padding:5px 12px;font-weight:600;font-size:12px;")
         elif "Blocked" in text or "Offline" in text:
             self.status_label.setStyleSheet("background:#4c0519;color:#fda4af;border:1px solid #e11d48;border-radius:12px;padding:5px 12px;font-weight:600;font-size:12px;")
 
     def _on_printers(self, printers: list) -> None:
         self.printers_table.setRowCount(len(printers))
-        current_items = [self.default_printer_combo.itemText(i) for i in range(self.default_printer_combo.count())]
-        names = [p["name"] for p in printers]
-        if names != current_items:
+        desired_items = [(p["name"], bool(p.get("is_virtual", False))) for p in printers]
+        current_items = [
+            (self.default_printer_combo.itemData(i) or self.default_printer_combo.itemText(i), "[Virtual]" in self.default_printer_combo.itemText(i))
+            for i in range(self.default_printer_combo.count())
+        ]
+        if desired_items != current_items:
             self.default_printer_combo.clear()
-            self.default_printer_combo.addItems(names)
+            for name, is_virt in desired_items:
+                label = f"{name} [Virtual]" if is_virt else name
+                self.default_printer_combo.addItem(label, userData=name)
+
+            # Pre-select saved Fallback Printer, otherwise select first physical printer
+            saved = str(self.config.default_printer or "").strip()
+            idx = self.default_printer_combo.findData(saved) if saved else -1
+            if idx < 0:
+                idx = next((i for i, (_, is_virt) in enumerate(desired_items) if not is_virt), 0)
+            if idx >= 0 and self.default_printer_combo.count() > 0:
+                self.default_printer_combo.setCurrentIndex(idx)
 
         for r, p in enumerate(printers):
-            self.printers_table.setItem(r, 0, QTableWidgetItem(p["name"]))
+            disp_name = f"{p['name']} [Virtual]" if p.get("is_virtual") else p["name"]
+            status_text = str(p.get("status", "unknown"))
+            if p.get("low_toner"):
+                status_text += " (Low Ink/Toner)"
+            self.printers_table.setItem(r, 0, QTableWidgetItem(disp_name))
             self.printers_table.setItem(r, 1, QTableWidgetItem(p.get("driver_name", "")))
-            self.printers_table.setItem(r, 2, QTableWidgetItem(p.get("status", "unknown")))
+            self.printers_table.setItem(r, 2, QTableWidgetItem(status_text))
             self.printers_table.setItem(r, 3, QTableWidgetItem("Yes" if p.get("supports_color") else "No"))
             self.printers_table.setItem(r, 4, QTableWidgetItem("Yes" if p.get("supports_duplex") else "No"))
 
     def _on_jobs(self, jobs: list) -> None:
-        self.jobs_table.setRowCount(len(jobs))
-        for r, j in enumerate(jobs):
+        self._recent_jobs = jobs or []
+        prev_job_id = self._selected_job_id
+        self.jobs_table.blockSignals(True)
+        self.jobs_table.setRowCount(len(self._recent_jobs))
+        restore_row = -1
+        for r, j in enumerate(self._recent_jobs):
+            if prev_job_id is not None and int(j.get("job_id", 0)) == int(prev_job_id):
+                restore_row = r
             self.jobs_table.setItem(r, 0, QTableWidgetItem(j.get("job_uid", "")))
             self.jobs_table.setItem(r, 1, QTableWidgetItem(j.get("document_name", "")))
             self.jobs_table.setItem(r, 2, QTableWidgetItem(j.get("printer_name", "")))
             self.jobs_table.setItem(r, 3, QTableWidgetItem(j.get("status", "")))
             self.jobs_table.setItem(r, 4, QTableWidgetItem(j.get("spooler_job_id", "")))
+        if restore_row >= 0:
+            self.jobs_table.selectRow(restore_row)
+        else:
+            self._selected_job_id = None
+        self.jobs_table.blockSignals(False)
+        self._refresh_job_controls()
+
+    def _selected_recent_job(self):
+        row = self.jobs_table.currentRow()
+        if row < 0 or row >= len(self._recent_jobs):
+            return None
+        return self._recent_jobs[row]
+
+    def _on_job_selected(self) -> None:
+        job = self._selected_recent_job()
+        self._selected_job_id = int(job["job_id"]) if job and job.get("job_id") is not None else None
+        self._refresh_job_controls()
+
+    def _refresh_job_controls(self) -> None:
+        job = self._selected_recent_job()
+        can_retry = bool(job and str(job.get("status") or "").upper() in ("FAILED", "CANCELLED"))
+        self.btn_retry_job.setEnabled(can_retry)
+
+    def _retry_selected_failed_job(self) -> None:
+        job = self._selected_recent_job()
+        if not job or job.get("job_id") is None:
+            return
+        self.btn_retry_job.setEnabled(False)
+        self.btn_retry_job.setText("Re-queuing...")
+        self._retry_job_thread = RetryJobThread(self.api, self.job_store, int(job["job_id"]))
+        self._retry_job_thread.succeeded.connect(self._on_job_retried)
+        self._retry_job_thread.failed.connect(self._on_job_retry_failed)
+        self._retry_job_thread.start()
+
+    def _on_job_retried(self, res: dict) -> None:
+        self.btn_retry_job.setText("Retry / Reprint Selected Failed Job")
+        self._on_log(res.get("message") or "Job re-queued cleanly.")
+        self._on_jobs(self.job_store.list_recent())
+        QMessageBox.information(self, "Reprint Queued", res.get("message") or "Print job re-queued cleanly!")
+
+    def _on_job_retry_failed(self, err: str) -> None:
+        self.btn_retry_job.setText("Retry / Reprint Selected Failed Job")
+        self._refresh_job_controls()
+        QMessageBox.critical(self, "Retry Failed", err)
 
     def _on_log(self, msg: str) -> None:
         import html
         self.log_box.append(html.escape(str(msg)))
 
     def _on_duplex_jobs(self, jobs: list) -> None:
-        self._duplex_jobs = jobs
-        self.duplex_table.setRowCount(len(jobs))
+        self._duplex_jobs = jobs or []
+        cnt = len(self._duplex_jobs)
+        self.tabs.setTabText(self.duplex_tab_index, f"Manual Duplex ({cnt})" if cnt > 0 else "Manual Duplex")
+        self.duplex_table.setRowCount(cnt)
         selected_row = -1
-        for r, dj in enumerate(jobs):
+        for r, dj in enumerate(self._duplex_jobs):
             if self._selected_duplex_id and int(dj["id"]) == int(self._selected_duplex_id):
                 selected_row = r
             self.duplex_table.setItem(r, 0, QTableWidgetItem(str(dj.get("order_number") or dj.get("job_uid") or dj["id"])))
@@ -522,6 +1117,18 @@ class MainWindow(QMainWindow):
         if selected_row >= 0:
             self.duplex_table.selectRow(selected_row)
         self._refresh_duplex_controls()
+
+    def _on_new_duplex_alert(self, new_jobs: list) -> None:
+        if not new_jobs:
+            return
+        first = new_jobs[0]
+        label = str(first.get("order_number") or first.get("job_uid") or f"#{first.get('id')}")
+        printer = str(first.get("printer_name") or "Printer")
+        msg = f"Order {label} ready for Pass 1 on {printer} ({first.get('total_sheets', 1)} sheet(s))."
+        self._on_log(f"MANUAL DUPLEX READY: {msg}")
+        if self.tray.isVisible():
+            self._pending_tray_tab = self.duplex_tab_index
+            self.tray.showMessage("Manual Duplex Job Ready", msg, QSystemTrayIcon.Information, 5000)
 
     def _selected_duplex_job(self):
         row = self.duplex_table.currentRow()
@@ -570,6 +1177,14 @@ class MainWindow(QMainWindow):
         for b in (self.btn_pass1, self.btn_confirm, self.btn_pass2, self.btn_retry2, self.btn_cancel_duplex):
             b.setEnabled(False)
         self._duplex_thread = DuplexActionThread(self.worker, self.api, action, dj)
-        self._duplex_thread.succeeded.connect(lambda msg: (self._on_log(msg), QMessageBox.information(self, "Manual Duplex", msg)))
+        self._duplex_thread.succeeded.connect(self._on_duplex_action_done)
         self._duplex_thread.failed.connect(lambda err: (self._on_log(f"Duplex Error: {err}"), QMessageBox.critical(self, "Manual Duplex Error", err), self._refresh_duplex_controls()))
         self._duplex_thread.start()
+
+    def _on_duplex_action_done(self, msg: str, refreshed_jobs: list) -> None:
+        self._on_log(msg)
+        if isinstance(refreshed_jobs, list):
+            self._on_duplex_jobs(refreshed_jobs)
+        else:
+            self._refresh_duplex_controls()
+        QMessageBox.information(self, "Manual Duplex", msg)

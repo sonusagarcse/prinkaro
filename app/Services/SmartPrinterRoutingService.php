@@ -195,6 +195,9 @@ class SmartPrinterRoutingService
                 if ($printMode === 'color' && !$caps->supports_color) {
                     return false;
                 }
+                if (in_array($printMode, ['bw', 'grayscale'], true) && !($caps->supports_bw ?? true)) {
+                    return false;
+                }
                 if ($printSide === 'double') {
                     $hasAuto = (bool) $caps->supports_duplex;
                     $hasManual = (bool) ($duplexProfile?->isManualDuplexReady());

@@ -76,6 +76,7 @@ class PassportPhotoService
             throw ValidationException::withMessages(['document' => 'Original uploaded image could not be read.']);
         }
 
+        $this->assertSafeImageDimensions($rawBytes, 'document');
         $srcImg = @imagecreatefromstring($rawBytes);
         if (!$srcImg) {
             throw ValidationException::withMessages(['document' => 'Invalid or corrupted image file.']);
@@ -159,6 +160,7 @@ class PassportPhotoService
             throw ValidationException::withMessages(['photo_count' => "{$count} photos per {$paperSize} sheet is not enabled."]);
         }
 
+        $this->assertSafeImageDimensions($imageBytes, 'image');
         $src = @imagecreatefromstring($imageBytes);
         if (!$src) {
             throw ValidationException::withMessages(['image' => 'Invalid image file.']);
@@ -240,6 +242,8 @@ class PassportPhotoService
             throw ValidationException::withMessages(['id_card' => 'PHP GD extension is required for ID card sheet generation.']);
         }
 
+        $this->assertSafeImageDimensions($frontBytes, 'id_card');
+        $this->assertSafeImageDimensions($backBytes, 'id_card');
         $front = @imagecreatefromstring($frontBytes);
         $back = @imagecreatefromstring($backBytes);
         if (!$front || !$back) {
@@ -284,5 +288,21 @@ class PassportPhotoService
         imagedestroy($sheet);
 
         return $png;
+    }
+
+    private function assertSafeImageDimensions(string $bytes, string $errorKey): void
+    {
+        $info = @getimagesizefromstring($bytes);
+        if (!is_array($info) || ($info[0] ?? 0) <= 0 || ($info[1] ?? 0) <= 0) {
+            throw ValidationException::withMessages([$errorKey => 'Invalid or corrupted image file.']);
+        }
+
+        $w = (int) $info[0];
+        $h = (int) $info[1];
+        if ($w > 10000 || $h > 10000 || ($w * $h) > 45_000_000) {
+            throw ValidationException::withMessages([
+                $errorKey => 'Image resolution exceeds maximum allowed 45 megapixels.',
+            ]);
+        }
     }
 }

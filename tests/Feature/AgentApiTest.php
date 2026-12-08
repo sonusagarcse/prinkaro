@@ -137,7 +137,7 @@ class AgentApiTest extends TestCase
         // Download via signed URL
         $this->get($accept->json('data.download_url'))->assertStatus(200);
 
-        // Update status to SUBMITTED_TO_SPOOLER
+        // Update status to SUBMITTED_TO_SPOOLER, then COMPLETED after spooler finishes
         $this->withHeaders($headers)->postJson("/api/v1/agent/jobs/{$job->id}/status", [
             'status' => 'SUBMITTED_TO_SPOOLER',
             'spooler_job_id' => '42',
@@ -145,6 +145,94 @@ class AgentApiTest extends TestCase
 
         $this->assertEquals(PrintJob::STATUS_SUBMITTED_TO_SPOOLER, $job->fresh()->status);
         $this->assertEquals('42', $job->fresh()->spooler_job_id);
+
+        $this->withHeaders($headers)->postJson("/api/v1/agent/jobs/{$job->id}/status", [
+            'status' => 'COMPLETED',
+            'spooler_job_id' => '42',
+        ])->assertStatus(200);
+        $this->assertEquals(PrintJob::STATUS_COMPLETED, $job->fresh()->status);
+
+        // Cash order notifications & approval via Windows Print Agent (even with browser closed)
+        $shop->settings()->updateOrCreate(['shop_id' => $shop->id], ['cash_payment_enabled' => true, 'online_payment_enabled' => true]);
+        $cashOrder = \App\Models\Order::create([
+            'order_number' => 'PKO-AGENT-CASH-1',
+            'shop_id' => $shop->id,
+            'subtotal' => 15,
+            'total_amount' => 15,
+            'payment_mode' => \App\Models\Order::MODE_CASH,
+            'payment_status' => 'pending',
+            'approval_status' => \App\Models\Order::APPROVAL_PENDING,
+            'print_code' => 'PK-998877',
+            'status' => 'awaiting_approval',
+        ]);
+        \App\Models\OrderItem::create([
+            'order_id' => $cashOrder->id,
+            'document_id' => $doc->id,
+            'pages_count' => 1,
+            'copies' => 1,
+            'unit_price' => 15,
+            'total_price' => 15,
+        ]);
+
+        $this->withHeaders($headers)->postJson('/api/v1/agent/heartbeat', [
+            'cpu_percent' => 10,
+            'memory_percent' => 20,
+            'active_jobs_count' => 0,
+        ])->assertOk()
+            ->assertJsonPath('data.pending_cash_count', 1)
+            ->assertJsonPath('data.pending_cash_orders.0.print_code', 'PK-998877');
+
+        $this->withHeaders($headers)->getJson('/api/v1/agent/cash-orders')
+            ->assertOk()
+            ->assertJsonCount(1, 'data');
+
+        $this->withHeaders($headers)->postJson("/api/v1/agent/cash-orders/{$cashOrder->id}/approve")
+            ->assertOk()
+            ->assertJsonPath('data.print_code', 'PK-998877')
+            ->assertJsonCount(0, 'data.pending_cash_orders');
+
+        $this->assertEquals(\App\Models\Order::APPROVAL_APPROVED, $cashOrder->fresh()->approval_status);
+        $this->assertTrue($cashOrder->fresh()->print_authorized);
+        $this->assertEquals(2, PrintJob::where('shop_id', $shop->id)->count());
+
+        // Cash reject from agent + Failed print job retry from agent
+        $cashRejectOrder = \App\Models\Order::create([
+            'order_number' => 'PKO-AGENT-CASH-2',
+            'shop_id' => $shop->id,
+            'subtotal' => 10,
+            'total_amount' => 10,
+            'payment_mode' => \App\Models\Order::MODE_CASH,
+            'payment_status' => 'pending',
+            'approval_status' => \App\Models\Order::APPROVAL_PENDING,
+            'print_code' => 'PK-445566',
+            'status' => 'awaiting_approval',
+        ]);
+
+        $this->withHeaders($headers)->postJson("/api/v1/agent/cash-orders/{$cashRejectOrder->id}/reject", [
+            'reason' => 'Wrong file uploaded',
+        ])->assertOk()->assertJsonPath('data.print_code', 'PK-445566');
+        $this->assertEquals(\App\Models\Order::APPROVAL_REJECTED, $cashRejectOrder->fresh()->approval_status);
+
+        $failedJob = PrintJob::create([
+            'job_uid' => 'PJ-RETRY-001',
+            'shop_id' => $shop->id,
+            'order_id' => $order->id,
+            'document_id' => $doc->id,
+            'status' => PrintJob::STATUS_FAILED,
+            'failure_reason' => 'Paper out',
+            'pages_count' => 1,
+            'copies' => 1,
+            'queued_at' => now(),
+        ]);
+
+        $this->withHeaders($headers)->postJson("/api/v1/agent/jobs/{$failedJob->id}/retry")
+            ->assertOk()
+            ->assertJsonPath('data.status', PrintJob::STATUS_QUEUED);
+        $this->assertEquals(PrintJob::STATUS_QUEUED, $failedJob->fresh()->status);
+
+        $this->withHeaders($headers)->postJson('/api/v1/license/verify')
+            ->assertOk()
+            ->assertJsonStructure(['data' => ['token_expires_at']]);
 
         // Agent EXE download route & version endpoint work
         $this->getJson('/api/v1/agent/version')

@@ -253,7 +253,17 @@ class LicenseService
                 ]);
             }
 
-            // Protect against silent public-key swap on an active device
+            // Protect against silent public-key swap or downgrade on an active device
+            if ($isAlreadyActiveSameDevice
+                && !empty($existing->public_key)
+                && str_contains((string) $existing->public_key, 'BEGIN PUBLIC KEY')
+                && !$keyInspection['is_asymmetric']
+            ) {
+                throw ValidationException::withMessages([
+                    'device_public_key' => 'Asymmetric public key cannot be downgraded on an active device.',
+                ]);
+            }
+
             if ($isAlreadyActiveSameDevice
                 && !empty($existing->public_key_fingerprint)
                 && !empty($keyInspection['fingerprint'])
@@ -379,6 +389,7 @@ class LicenseService
             'license_code' => $license->license_code,
             'status' => $license->status,
             'server_time' => now()->utc()->toIso8601String(),
+            'token_expires_at' => $device->token_expires_at?->toIso8601String(),
             'expires_at' => $license->expires_at?->toIso8601String(),
             'offline_grace_until' => $lease['expires_at'],
             'offline_lease' => $lease,

@@ -87,9 +87,9 @@ class DeviceManager:
     def get_protection_mode(self) -> str:
         if self._last_mode:
             return self._last_mode
-        if self.key_bin_path().exists():
-            return "dpapi" if dpapi_available() else "software"
-        return "tpm_cng" if self.is_tpm_available() else ("dpapi" if dpapi_available() else "software")
+        if dpapi_available():
+            return "dpapi"
+        return "software"
 
     def key_bin_path(self) -> Path:
         return get_app_data_dir() / "device_key.bin"
@@ -108,7 +108,8 @@ class DeviceManager:
                 pem_bytes = dpapi_unprotect(raw[7:])
                 self._last_mode = "dpapi"
             elif raw.startswith(b"SW1:"):
-                # Non-Windows fallback ONLY (never written as plaintext on Windows)
+                if sys.platform == "win32" and dpapi_available():
+                    raise DeviceKeyCorruptedError("Unencrypted SW1 key container is not permitted on Windows.")
                 pem_bytes = base64.b64decode(raw[4:])
                 self._last_mode = "software"
             else:

@@ -1,7 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 import gc
 import re
+import threading
 import time
 from pathlib import Path
+from typing import Optional
 from PySide6.QtCore import QThread, Signal
 
 from api_client import ApiError, PrintKaroApiClient
@@ -20,6 +24,10 @@ class AgentWorker(QThread):
     printers_updated = Signal(list)
     jobs_updated = Signal(list)
     duplex_jobs_updated = Signal(list)
+    new_duplex_alert = Signal(list)
+    cash_orders_updated = Signal(list, list)
+    pause_state_changed = Signal(bool, str)
+    spooler_alert = Signal(str, str)
     log_message = Signal(str)
     update_available = Signal(dict)
 
@@ -48,8 +56,186 @@ class AgentWorker(QThread):
         self._force_connect = False
         self._update_checked = False
         self._active_jobs_count = 0
+        self._state_lock = threading.Lock()
+        self._in_flight_jobs: set[int] = set()
+        self._printer_locks: dict[str, threading.Lock] = {}
+        self._pending_spooler_checks: dict[int, dict] = {}
+        self._seen_cash_ids: Optional[set[int]] = None
+        self._seen_duplex_ids: Optional[set[int]] = None
+        self._printer_health_state: dict[str, dict] = {}
+        self._auto_paused_printers: set[str] = set()
         self.temp_dir = (get_app_data_dir() / "temp").resolve()
         self.temp_dir.mkdir(parents=True, exist_ok=True)
+
+    def _get_printer_lock(self, printer_name: str) -> threading.Lock:
+        key = printer_name or "__default__"
+        with self._state_lock:
+            lock = self._printer_locks.get(key)
+            if lock is None:
+                lock = threading.Lock()
+                self._printer_locks[key] = lock
+            return lock
+
+    def _cleanup_stale_temp_files(self, max_age_sec: int = 7200) -> None:
+        cutoff = time.time() - max_age_sec
+        try:
+            for item in self.temp_dir.iterdir():
+                if item.is_file() and item.stat().st_mtime < cutoff:
+                    item.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def is_paused(self) -> tuple[bool, str]:
+        raw = str(self.config.paused_until or "").strip()
+        if not raw:
+            return False, ""
+        if raw.lower() == "indefinite":
+            return True, "Paused manually"
+        try:
+            until = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            if until.tzinfo is None:
+                until = until.replace(tzinfo=timezone.utc)
+            now_utc = datetime.now(timezone.utc)
+            if now_utc < until:
+                mins = max(1, int((until - now_utc).total_seconds() // 60) + 1)
+                return True, f"Paused (~{mins}m left)"
+            self.config.paused_until = ""
+            self.config.save()
+        except ValueError:
+            self.config.paused_until = ""
+        return False, ""
+
+    def set_paused(self, minutes: Optional[int] = None) -> None:
+        if minutes is None:
+            self.config.paused_until = "indefinite"
+            label = "Paused manually"
+        else:
+            until = datetime.now(timezone.utc) + timedelta(minutes=max(1, int(minutes)))
+            self.config.paused_until = until.isoformat()
+            label = f"Paused ({int(minutes)}m)"
+        self.config.save()
+        self.pause_state_changed.emit(True, label)
+        self.status_changed.emit(label)
+        self.log_message.emit(f"Incoming auto-printing {label}.")
+
+    def resume_printing(self) -> None:
+        self.config.paused_until = ""
+        self.config.save()
+        self.pause_state_changed.emit(False, "")
+        self.status_changed.emit("Online")
+        self.log_message.emit("Incoming auto-printing resumed.")
+
+    def _emit_cash_orders(self, cash_orders: list[dict]) -> None:
+        if not isinstance(cash_orders, list):
+            return
+        ids = {int(o["id"]) for o in cash_orders if o.get("id") is not None}
+        if self._seen_cash_ids is None:
+            # First poll after startup: treat all currently awaiting cash orders as newly surfaced alerts once
+            self._seen_cash_ids = set(ids)
+            new_orders = list(cash_orders)
+        else:
+            new_orders = [o for o in cash_orders if int(o.get("id", 0)) not in self._seen_cash_ids]
+            self._seen_cash_ids.update(ids)
+        self.cash_orders_updated.emit(cash_orders, new_orders)
+
+    def _emit_duplex_jobs(self, duplex_jobs: list[dict]) -> None:
+        if not isinstance(duplex_jobs, list):
+            return
+        ids = {int(dj["id"]) for dj in duplex_jobs if dj.get("id") is not None}
+        if self._seen_duplex_ids is None:
+            self._seen_duplex_ids = set(ids)
+            new_jobs = list(duplex_jobs)
+        else:
+            new_jobs = [dj for dj in duplex_jobs if int(dj.get("id", 0)) not in self._seen_duplex_ids]
+            self._seen_duplex_ids.update(ids)
+        self.duplex_jobs_updated.emit(duplex_jobs)
+        if new_jobs:
+            self.new_duplex_alert.emit(new_jobs)
+
+    def _poll_spooler_completions(self) -> None:
+        with self._state_lock:
+            items = list(self._pending_spooler_checks.items())
+        if not items:
+            return
+        now = time.time()
+        for job_id, meta in items:
+            if now - meta["submitted_at"] < 3.0:
+                continue
+            state, reason = self.printer_mgr.inspect_spooler_job(
+                meta["printer_name"], meta["spooler_id"], meta["doc_title"]
+            )
+            if state == "active":
+                if now - meta["submitted_at"] < 600:
+                    continue
+                # Stop polling very old spooler entries silently
+                with self._state_lock:
+                    self._pending_spooler_checks.pop(job_id, None)
+                continue
+
+            with self._state_lock:
+                self._pending_spooler_checks.pop(job_id, None)
+
+            job_uid = meta["job_uid"]
+            try:
+                if state == "error":
+                    self.api.update_job_status(job_id, "FAILED", failure_reason=reason, message=reason)
+                    self.job_store.upsert_job(job_id, job_uid, meta["doc_name"], meta["printer_name"], "FAILED", spooler_job_id=meta["spooler_id"], error_message=reason)
+                    self.log_message.emit(f"Spooler Error on {job_uid}: {reason}")
+                    self.spooler_alert.emit(f"Print Error ({meta['printer_name']})", f"{job_uid}: {reason}")
+                    # Auto-pause briefly if error indicates Paper Out / Offline and no other physical printers are online
+                    self._handle_auto_pause_on_printer_error(meta["printer_name"], reason)
+                else:
+                    self.api.update_job_status(job_id, "COMPLETED", spooler_job_id=meta["spooler_id"], message="Printed cleanly by Windows Spooler.")
+                    self.job_store.upsert_job(job_id, job_uid, meta["doc_name"], meta["printer_name"], "COMPLETED", spooler_job_id=meta["spooler_id"])
+                    self.log_message.emit(f"Job {job_uid} COMPLETED on {meta['printer_name']}.")
+                self.jobs_updated.emit(self.job_store.list_recent())
+            except ApiError as exc:
+                self.logger.warning(f"Spooler completion update failed for {job_uid}: {exc}")
+
+    def _handle_auto_pause_on_printer_error(self, printer_name: str, reason: str) -> None:
+        if not printer_name:
+            return
+        low_reason = (reason or "").lower()
+        if any(k in low_reason for k in ("error", "offline", "paper", "toner")):
+            self._auto_paused_printers.add(printer_name)
+            physical_online = [
+                p for p in self.printer_mgr.list_printers()
+                if not getattr(p, "is_virtual", False) and p.status == "online" and p.name != printer_name
+            ]
+            if not physical_online:
+                self.set_paused(3)
+
+    def _check_printer_health(self, printers: list) -> None:
+        current_by_name = {p.name: p for p in printers if not getattr(p, "is_virtual", False)}
+        # Detect USB disconnects (previously seen physical printer disappeared)
+        for prev_name, prev_info in list(self._printer_health_state.items()):
+            if prev_name not in current_by_name and not prev_info.get("missing"):
+                prev_info["missing"] = True
+                self.spooler_alert.emit("Printer Disconnected", f"{prev_name} USB/connection lost.")
+                self.log_message.emit(f"ALERT: Physical printer '{prev_name}' disconnected.")
+
+        for name, p in current_by_name.items():
+            prev = self._printer_health_state.setdefault(name, {"status": p.status, "low_toner": False, "missing": False})
+            if prev.get("missing"):
+                prev["missing"] = False
+                self.log_message.emit(f"Physical printer '{name}' reconnected.")
+            if p.status != prev.get("status"):
+                if p.status in ("offline", "error"):
+                    self.spooler_alert.emit(f"Printer {p.status.title()}", f"{name} is {p.status}. Check power/paper.")
+                    self.log_message.emit(f"ALERT: Printer '{name}' is now {p.status}.")
+                elif p.status == "online" and name in self._auto_paused_printers:
+                    self._auto_paused_printers.discard(name)
+                    paused, _ = self.is_paused()
+                    if paused:
+                        self.resume_printing()
+                        self.spooler_alert.emit("Printer Ready", f"{name} is back online. Printing resumed!")
+                prev["status"] = p.status
+
+            low_toner = bool(getattr(p, "low_toner", False))
+            if low_toner and not prev.get("low_toner"):
+                self.spooler_alert.emit("Low Ink / Toner Warning", f"{name} reported low toner/ink.")
+                self.log_message.emit(f"WARNING: Printer '{name}' reported Low Ink / Toner.")
+            prev["low_toner"] = low_toner
 
     @staticmethod
     def safe_filename(raw_name: str, fallback: str = "document.pdf") -> str:
@@ -71,104 +257,139 @@ class AgentWorker(QThread):
         self._running = False
 
     def run(self) -> None:
+        self._cleanup_stale_temp_files()
         last_heartbeat = 0.0
         last_printer_refresh = 0.0
         last_duplex_poll = 0.0
+        last_cash_poll = 0.0
         cached_printers = []
         last_printer_payload = None
         connected = False
 
-        while self._running:
-            if not self.license_mgr.is_activated():
-                self.status_changed.emit("Not Activated")
-                time.sleep(2)
-                continue
-
-            valid, reason = self.license_mgr.verify_or_offline_grace()
-            if not valid:
-                self.status_changed.emit(f"License Blocked: {reason}")
-                connected = False
-                time.sleep(10)
-                continue
-
-            now = time.time()
-            if not cached_printers or self._force_connect or (now - last_printer_refresh >= max(30, self.config.heartbeat_interval_sec)):
-                cached_printers = self.printer_mgr.list_printers()
-                last_printer_refresh = now
-                printer_payload = [p.to_api_dict() for p in cached_printers]
-                if printer_payload != last_printer_payload:
-                    last_printer_payload = printer_payload
-                    self.printers_updated.emit(printer_payload)
-            printers = cached_printers
-
-            if not connected or self._force_connect:
-                self._force_connect = False
-                try:
-                    res = self.api.connect_agent(
-                        agent_name=self.config.device_name or self.config.device_uid,
-                        version=APP_VERSION,
-                        system_info=self.device_mgr.get_system_metrics(),
-                        printers=[p.to_api_dict() for p in printers],
-                    )
-                    connected = True
-                    synced_cnt = res.get("data", {}).get("printers_synced", len(printers))
-                    self.status_changed.emit("Online")
-                    self.log_message.emit(f"Connected to EazyPrynt server. Synced {synced_cnt} printer(s).")
-                    if not self._update_checked:
-                        self._update_checked = True
-                        try:
-                            from updater import is_newer_version, verify_update_manifest
-                            ver_data = self.api.check_version().get("data", {})
-                            if ver_data.get("public_keys"):
-                                self.config.trusted_public_keys = ver_data["public_keys"]
-                                self.config.save()
-                            latest = ver_data.get("latest_version", "")
-                            if latest and is_newer_version(latest, APP_VERSION):
-                                verify_update_manifest(ver_data, self.config.trusted_public_keys, APP_VERSION)
-                                self.update_available.emit(ver_data)
-                        except Exception as exc:
-                            self.logger.warning(f"Update check skipped/rejected: {exc}")
-                except ApiError as exc:
-                    self.status_changed.emit(f"Offline ({reason})")
-                    self.log_message.emit(f"Sync/Connect failed: {exc}")
-                    self.logger.warning(f"Connect failed: {exc}")
-                    time.sleep(self.config.poll_interval_sec)
+        executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pk-printer")
+        try:
+            while self._running:
+                if not self.license_mgr.is_activated():
+                    self.status_changed.emit("Not Activated")
+                    time.sleep(2)
                     continue
 
-            now = time.time()
-            if now - last_heartbeat >= self.config.heartbeat_interval_sec:
-                try:
-                    metrics = self.device_mgr.get_system_metrics()
-                    self.api.send_heartbeat(
-                        cpu_percent=metrics["cpu_percent"],
-                        memory_percent=metrics["memory_percent"],
-                        active_jobs_count=self._active_jobs_count,
-                        printers_snapshot=[p.to_api_dict() for p in printers],
-                    )
-                    last_heartbeat = now
-                except ApiError as exc:
-                    self.logger.warning(f"Heartbeat failed: {exc}")
+                valid, reason = self.license_mgr.verify_or_offline_grace()
+                if not valid:
+                    self.status_changed.emit(f"License Blocked: {reason}")
+                    connected = False
+                    time.sleep(10)
+                    continue
 
-            try:
-                pending_jobs = self.api.fetch_jobs()
-                for job in pending_jobs:
-                    if not self._running:
-                        break
-                    self._process_job(job)
-                self.jobs_updated.emit(self.job_store.list_recent())
-                if now - last_duplex_poll >= max(10, self.config.poll_interval_sec * 2):
+                now = time.time()
+                if not cached_printers or self._force_connect or (now - last_printer_refresh >= max(20, self.config.heartbeat_interval_sec)):
+                    cached_printers = self.printer_mgr.list_printers()
+                    last_printer_refresh = now
+                    self._check_printer_health(cached_printers)
+                    printer_payload = [p.to_api_dict() for p in cached_printers]
+                    if printer_payload != last_printer_payload:
+                        last_printer_payload = printer_payload
+                        self.printers_updated.emit(printer_payload)
+                printers = cached_printers
+
+                if not connected or self._force_connect:
+                    self._force_connect = False
                     try:
-                        duplex_jobs = self.api.fetch_duplex_jobs()
-                        self.duplex_jobs_updated.emit(duplex_jobs)
-                        last_duplex_poll = now
+                        res = self.api.connect_agent(
+                            agent_name=self.config.device_name or self.config.device_uid,
+                            version=APP_VERSION,
+                            system_info=self.device_mgr.get_system_metrics(),
+                            printers=[p.to_api_dict() for p in printers],
+                        )
+                        connected = True
+                        synced_cnt = res.get("data", {}).get("printers_synced", len(printers))
+                        paused, pause_label = self.is_paused()
+                        self.pause_state_changed.emit(paused, pause_label)
+                        self.status_changed.emit(pause_label if paused else "Online")
+                        self.log_message.emit(f"Connected to EazyPrynt server. Synced {synced_cnt} printer(s).")
+                        if not self._update_checked:
+                            self._update_checked = True
+                            try:
+                                from updater import is_newer_version, verify_update_manifest
+                                ver_data = self.api.check_version().get("data", {})
+                                latest = ver_data.get("latest_version", "")
+                                if latest and is_newer_version(latest, APP_VERSION):
+                                    verify_update_manifest(ver_data, self.config.trusted_public_keys, APP_VERSION)
+                                    self.update_available.emit(ver_data)
+                            except Exception as exc:
+                                self.logger.warning(f"Update check skipped/rejected: {exc}")
                     except ApiError as exc:
-                        self.logger.warning(f"Duplex poll failed: {exc}")
-            except ApiError as exc:
-                self.status_changed.emit("Reconnecting...")
-                self.logger.warning(f"Job poll failed: {exc}")
-                connected = False
+                        self.status_changed.emit(f"Offline ({reason})")
+                        self.log_message.emit(f"Sync/Connect failed: {exc}")
+                        self.logger.warning(f"Connect failed: {exc}")
+                        time.sleep(self.config.poll_interval_sec)
+                        continue
 
-            time.sleep(self.config.poll_interval_sec)
+                now = time.time()
+                if now - last_heartbeat >= self.config.heartbeat_interval_sec:
+                    try:
+                        metrics = self.device_mgr.get_system_metrics()
+                        with self._state_lock:
+                            active_cnt = self._active_jobs_count
+                        hb_res = self.api.send_heartbeat(
+                            cpu_percent=metrics["cpu_percent"],
+                            memory_percent=metrics["memory_percent"],
+                            active_jobs_count=active_cnt,
+                            printers_snapshot=[p.to_api_dict() for p in printers],
+                        )
+                        last_heartbeat = now
+                        hb_data = hb_res.get("data") or {}
+                        if "pending_cash_orders" in hb_data:
+                            self._emit_cash_orders(hb_data.get("pending_cash_orders") or [])
+                            last_cash_poll = now
+                    except ApiError as exc:
+                        self.logger.warning(f"Heartbeat failed: {exc}")
+
+                if now - last_cash_poll >= max(10, self.config.poll_interval_sec * 2):
+                    try:
+                        cash_orders = self.api.fetch_cash_orders()
+                        self._emit_cash_orders(cash_orders)
+                        last_cash_poll = now
+                    except ApiError:
+                        # Older servers without /agent/cash-orders still work cleanly
+                        last_cash_poll = now
+
+                self._poll_spooler_completions()
+
+                paused, pause_label = self.is_paused()
+                self.pause_state_changed.emit(paused, pause_label)
+                if paused:
+                    self.status_changed.emit(pause_label)
+                else:
+                    try:
+                        pending_jobs = self.api.fetch_jobs()
+                        for job in pending_jobs:
+                            if not self._running:
+                                break
+                            jid = int(job["id"])
+                            if self.job_store.has_processed(jid):
+                                continue
+                            with self._state_lock:
+                                if jid in self._in_flight_jobs:
+                                    continue
+                                self._in_flight_jobs.add(jid)
+                            executor.submit(self._process_job, job)
+                        self.jobs_updated.emit(self.job_store.list_recent())
+                        if now - last_duplex_poll >= max(8, self.config.poll_interval_sec):
+                            try:
+                                duplex_jobs = self.api.fetch_duplex_jobs()
+                                self._emit_duplex_jobs(duplex_jobs)
+                                last_duplex_poll = now
+                            except ApiError as exc:
+                                self.logger.warning(f"Duplex poll failed: {exc}")
+                    except ApiError as exc:
+                        self.status_changed.emit("Reconnecting...")
+                        self.logger.warning(f"Job poll failed: {exc}")
+                        connected = False
+
+                time.sleep(self.config.poll_interval_sec)
+        finally:
+            executor.shutdown(wait=False, cancel_futures=False)
 
     def _process_job(self, job: dict) -> None:
         job_id = int(job["id"])
@@ -182,43 +403,56 @@ class AgentWorker(QThread):
         printer_name = job.get("printer_name") or self.config.default_printer or ""
         temp_file = self.safe_temp_path(doc_name, prefix=f"{job_uid}_")
 
-        self._active_jobs_count += 1
+        with self._state_lock:
+            self._active_jobs_count += 1
+        printer_lock = self._get_printer_lock(printer_name)
         try:
-            accepted = self.api.accept_job(job_id)
-            download_url = accepted["download_url"]
-            expected_hash = accepted.get("file_hash", "")
-            mime_type = accepted.get("mime_type", "application/pdf")
-            copies = int(accepted.get("copies", 1))
-            configuration = accepted.get("configuration") or {}
+            with printer_lock:
+                accepted = self.api.accept_job(job_id)
+                download_url = accepted["download_url"]
+                expected_hash = accepted.get("file_hash", "")
+                mime_type = accepted.get("mime_type", "application/pdf")
+                copies = int(accepted.get("copies", 1))
+                configuration = accepted.get("configuration") or {}
 
-            self.api.update_job_status(job_id, "DOWNLOADING", message="Downloading document...")
-            self.job_store.upsert_job(job_id, job_uid, doc_name, printer_name, "DOWNLOADING")
+                self.api.update_job_status(job_id, "DOWNLOADING", message="Downloading document...")
+                self.job_store.upsert_job(job_id, job_uid, doc_name, printer_name, "DOWNLOADING")
 
-            self.api.download_file(download_url, temp_file)
-            if not PdfProcessor.verify_sha256(temp_file, expected_hash):
-                raise RuntimeError("Downloaded file SHA-256 integrity check failed.")
+                self.api.download_file(download_url, temp_file)
+                if not PdfProcessor.verify_sha256(temp_file, expected_hash):
+                    raise RuntimeError("Downloaded file SHA-256 integrity check failed.")
 
-            self.api.update_job_status(job_id, "PRINTING", message="Submitting to Windows Print Spooler...")
-            self.job_store.upsert_job(job_id, job_uid, doc_name, printer_name, "PRINTING")
+                self.api.update_job_status(job_id, "PRINTING", message="Submitting to Windows Print Spooler...")
+                self.job_store.upsert_job(job_id, job_uid, doc_name, printer_name, "PRINTING")
 
-            spooler_id = self.print_engine.print_document(
-                file_path=temp_file,
-                mime_type=mime_type,
-                printer_name=printer_name or None,
-                configuration=configuration,
-                copies=copies,
-            )
+                spooler_id = self.print_engine.print_document(
+                    file_path=temp_file,
+                    mime_type=mime_type,
+                    printer_name=printer_name or None,
+                    configuration=configuration,
+                    copies=copies,
+                    job_uid=job_uid,
+                )
 
-            self.api.update_job_status(
-                job_id,
-                "SUBMITTED_TO_SPOOLER",
-                spooler_job_id=spooler_id,
-                message=f"Submitted to Windows Spooler (ID: {spooler_id}).",
-            )
-            self.job_store.upsert_job(
-                job_id, job_uid, doc_name, printer_name, "SUBMITTED_TO_SPOOLER", spooler_job_id=spooler_id
-            )
-            self.log_message.emit(f"Job {job_uid} submitted to spooler ({spooler_id}).")
+                self.api.update_job_status(
+                    job_id,
+                    "SUBMITTED_TO_SPOOLER",
+                    spooler_job_id=spooler_id,
+                    message=f"Submitted to Windows Spooler (ID: {spooler_id}).",
+                )
+                self.job_store.upsert_job(
+                    job_id, job_uid, doc_name, printer_name, "SUBMITTED_TO_SPOOLER", spooler_job_id=spooler_id
+                )
+                with self._state_lock:
+                    self._pending_spooler_checks[job_id] = {
+                        "job_uid": job_uid,
+                        "doc_name": doc_name,
+                        "printer_name": printer_name or self.config.default_printer or "",
+                        "spooler_id": spooler_id,
+                        "doc_title": f"EazyPrynt-{job_uid}",
+                        "submitted_at": time.time(),
+                    }
+                self.log_message.emit(f"Job {job_uid} submitted to spooler ({spooler_id}).")
         except Exception as exc:
             err_msg = str(exc)
             self.logger.error(f"Job {job_uid} failed: {err_msg}")
@@ -229,28 +463,33 @@ class AgentWorker(QThread):
                 pass
             self.log_message.emit(f"Job {job_uid} FAILED: {err_msg}")
         finally:
-            self._active_jobs_count = max(0, self._active_jobs_count - 1)
+            with self._state_lock:
+                self._active_jobs_count = max(0, self._active_jobs_count - 1)
+                self._in_flight_jobs.discard(job_id)
             if temp_file.exists():
                 try:
                     temp_file.unlink()
                 except OSError:
                     pass
+            self.jobs_updated.emit(self.job_store.list_recent())
             gc.collect()
 
     def execute_manual_duplex_pass(self, job_data: dict, pass_number: int) -> str:
         duplex_id = int(job_data["id"])
         download_url = job_data.get("download_url")
-        expected_hash = str(job_data.get("file_hash") or "")
+        expected_hash = str(job_data.get("file_hash") or "").strip().lower()
         if not download_url:
             raise RuntimeError("Missing document download URL for duplex job.")
+        if len(expected_hash) != 64:
+            raise RuntimeError("Missing valid SHA-256 checksum for duplex job.")
 
         source_pdf = self.safe_temp_path(f"duplex_{duplex_id}_source.pdf")
-        if source_pdf.exists() and expected_hash and not PdfProcessor.verify_sha256(source_pdf, expected_hash):
+        if source_pdf.exists() and not PdfProcessor.verify_sha256(source_pdf, expected_hash):
             source_pdf.unlink(missing_ok=True)
 
         if not source_pdf.exists():
             self.api.download_file(download_url, source_pdf)
-            if expected_hash and not PdfProcessor.verify_sha256(source_pdf, expected_hash):
+            if not PdfProcessor.verify_sha256(source_pdf, expected_hash):
                 source_pdf.unlink(missing_ok=True)
                 raise RuntimeError("Downloaded duplex source PDF failed SHA-256 verification.")
 

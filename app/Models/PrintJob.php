@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class PrintJob extends Model
 {
@@ -68,6 +69,16 @@ class PrintJob extends Model
     public function printer(): BelongsTo
     {
         return $this->belongsTo(Printer::class);
+    }
+
+    public function device(): BelongsTo
+    {
+        return $this->belongsTo(LicenseDevice::class, 'device_id');
+    }
+
+    public function duplexJob(): HasOne
+    {
+        return $this->hasOne(DuplexJob::class);
     }
 
     public function logs(): HasMany

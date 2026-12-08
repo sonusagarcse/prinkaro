@@ -72,6 +72,11 @@ class SiteSettingsService
             'contact_address' => 'Gaya, Bihar, India',
             'contact_support_note' => 'Remote 1-on-1 Windows Print Agent setup assistance available for all active shops.',
             'footer_tagline' => 'Scan. Upload. Pay. Print.',
+            'seo_home_title' => 'EazyPrynt – QR Se Print Software for Cyber Cafe, CSC & Xerox Shops in India',
+            'seo_home_description' => 'Stop WhatsApp & USB pendrive chaos at your print counter. Customers scan your shop QR code, upload PDF/Passport Photo/Aadhaar, pay via UPI, and print automatically via Windows Print Agent with 0% commission.',
+            'seo_keywords' => 'QR se print software, cyber cafe print software, CSC print automation, xerox shop QR printing, online print shop software India, passport photo sheet print software, Windows print agent, EazyPrynt',
+            'google_site_verification' => '',
+            'bing_site_verification' => '',
         ];
     }
 

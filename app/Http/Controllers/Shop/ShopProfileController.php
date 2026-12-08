@@ -42,7 +42,6 @@ class ShopProfileController extends Controller
             'auto_approve_jobs' => ['nullable', 'boolean'],
             'auto_print_enabled' => ['nullable', 'boolean'],
             'max_file_size_mb' => ['required', 'integer', 'min:1', 'max:100'],
-            'retention_hours' => ['required', 'integer', 'min:1', 'max:720'],
             'minimum_order_amount' => ['required', 'numeric', 'min:0', 'max:10000'],
             'tax_percentage' => ['required', 'numeric', 'min:0', 'max:50'],
         ]);
@@ -68,7 +67,6 @@ class ShopProfileController extends Controller
                 'auto_approve_jobs' => $request->boolean('auto_approve_jobs'),
                 'auto_print_enabled' => $request->boolean('auto_print_enabled'),
                 'max_file_size_mb' => $validated['max_file_size_mb'],
-                'retention_hours' => $validated['retention_hours'],
                 'minimum_order_amount' => $validated['minimum_order_amount'],
                 'tax_percentage' => $validated['tax_percentage'],
             ]

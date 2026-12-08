@@ -111,14 +111,12 @@ class LicenseController extends Controller
         /** @var LicenseDevice $device */
         $device = $request->attributes->get('current_device');
 
-        // Enforce PoP challenge-response if device has an asymmetric public key bound
+        // Enforce verified PoP challenge-response headers if device has an asymmetric public key bound
         if (!empty($device->public_key) && str_contains((string) $device->public_key, 'BEGIN PUBLIC KEY')) {
-            $challengeId = (string) ($request->header('X-Device-Challenge') ?: $request->input('challenge_id', ''));
-            $signature = (string) ($request->header('X-Device-Signature') ?: $request->input('signature', ''));
-            if ($challengeId === '' || $signature === '') {
+            if ($request->attributes->get('device_pop_verified') !== true) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Cryptographic challenge proof (X-Device-Challenge and X-Device-Signature) required to deactivate asymmetric device.',
+                    'message' => 'Cryptographic challenge proof headers (X-Device-Challenge and X-Device-Signature) are required to deactivate asymmetric device.',
                 ], 401);
             }
         }

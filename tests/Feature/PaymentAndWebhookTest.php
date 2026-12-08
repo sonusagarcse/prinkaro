@@ -81,6 +81,7 @@ class PaymentAndWebhookTest extends TestCase
         $orderRes = $this->postJson('/api/v1/orders', [
             'shop_slug' => $shop->slug,
             'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
             'paper_size' => 'A4',
             'print_mode' => 'bw',
             'print_side' => 'single',

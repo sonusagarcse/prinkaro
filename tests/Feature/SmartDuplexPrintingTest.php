@@ -431,6 +431,7 @@ class SmartDuplexPrintingTest extends TestCase
         $orderResp = $this->postJson('/api/v1/orders', [
             'shop_slug' => $ctx['shop']->slug,
             'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
             'paper_size' => 'A4',
             'print_mode' => 'bw',
             'print_side' => 'double_short',
@@ -462,5 +463,172 @@ class SmartDuplexPrintingTest extends TestCase
         $this->assertSame('double', $job->configuration['print_side']);
         $this->assertSame('short_edge', $job->configuration['duplex_edge']);
         $this->assertSame('1-3', $job->configuration['page_range']);
+    }
+
+    public function test_manual_duplex_job_excluded_from_standard_agent_poll_and_auto_duplex_syncs_status(): void
+    {
+        $ctx = $this->createShopContext('Poll Filter Shop', false);
+        /** @var Shop $shop */
+        $shop = $ctx['shop'];
+        /** @var Printer $manualPrinter */
+        $manualPrinter = $ctx['printer'];
+        $headers = $ctx['headers'];
+
+        DuplexProfile::create([
+            'printer_id' => $manualPrinter->id,
+            'shop_id' => $shop->id,
+            'duplex_mode' => DuplexProfile::MODE_MANUAL,
+            'manual_duplex_enabled' => true,
+            'calibration_status' => DuplexProfile::CAL_SUCCESSFUL,
+            'even_page_order' => 'reverse',
+            'calibration_verified_at' => now(),
+        ]);
+
+        // Second printer in the same shop supports automatic duplex + color
+        $autoPrinter = Printer::create([
+            'shop_id' => $shop->id,
+            'print_agent_id' => $ctx['agent']->id,
+            'name' => 'Brother HL-L2351DW',
+            'status' => 'online',
+            'is_enabled' => true,
+        ]);
+        PrinterCapability::create([
+            'printer_id' => $autoPrinter->id,
+            'supports_color' => true,
+            'supports_bw' => true,
+            'supports_duplex' => true,
+            'supported_paper_sizes' => ['A4'],
+        ]);
+
+        $doc = Document::create([
+            'shop_id' => $shop->id,
+            'original_name' => 'handout.pdf',
+            'stored_path' => 'documents/handout.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size_bytes' => 4096,
+            'file_hash' => hash('sha256', 'handout'),
+            'page_count' => 5,
+            'status' => 'ready',
+        ]);
+
+        $order = Order::create([
+            'shop_id' => $shop->id,
+            'order_number' => 'PK-POLL-100',
+            'subtotal' => 20,
+            'total_amount' => 20,
+            'status' => 'paid',
+            'payment_status' => 'paid',
+            'order_status' => 'ready_to_print',
+        ]);
+
+        $manualPrintJob = PrintJob::create([
+            'shop_id' => $shop->id,
+            'order_id' => $order->id,
+            'document_id' => $doc->id,
+            'printer_id' => $manualPrinter->id,
+            'job_uid' => 'JOB-MAN-POLL',
+            'status' => PrintJob::STATUS_QUEUED,
+            'pages_count' => 5,
+            'copies' => 2,
+            'configuration' => ['print_mode' => 'bw', 'print_side' => 'double', 'paper_size' => 'A4'],
+        ]);
+
+        /** @var DuplexJobService $duplexService */
+        $duplexService = app(DuplexJobService::class);
+        $manualDuplexJob = $duplexService->ensureDuplexJobForPrintJob($manualPrintJob, $manualPrinter);
+        $this->assertNotNull($manualDuplexJob);
+        $this->assertSame(DuplexProfile::MODE_MANUAL, $manualDuplexJob->duplex_mode);
+
+        $autoPrintJob = PrintJob::create([
+            'shop_id' => $shop->id,
+            'order_id' => $order->id,
+            'document_id' => $doc->id,
+            'printer_id' => $autoPrinter->id,
+            'job_uid' => 'JOB-AUTO-POLL',
+            'status' => PrintJob::STATUS_QUEUED,
+            'pages_count' => 5,
+            'copies' => 1,
+            'configuration' => ['print_mode' => 'color', 'print_side' => 'double', 'paper_size' => 'A4'],
+        ]);
+        $autoDuplexJob = $duplexService->ensureDuplexJobForPrintJob($autoPrintJob, $autoPrinter);
+        $this->assertNotNull($autoDuplexJob);
+        $this->assertSame(DuplexProfile::MODE_AUTO, $autoDuplexJob->duplex_mode);
+
+        // Standard /api/v1/agent/jobs poll MUST exclude manual duplex job and include auto duplex job
+        $pollResp = $this->getJson('/api/v1/agent/jobs', $headers)->assertOk();
+        $returnedJobUids = collect($pollResp->json('data'))->pluck('job_uid')->all();
+        $this->assertNotContains('JOB-MAN-POLL', $returnedJobUids);
+        $this->assertContains('JOB-AUTO-POLL', $returnedJobUids);
+
+        // /api/v1/agent/duplex-jobs poll MUST include the manual duplex job and expose copies
+        $duplexPollResp = $this->getJson('/api/v1/agent/duplex-jobs', $headers)->assertOk();
+        $duplexMatch = collect($duplexPollResp->json('data'))->firstWhere('id', $manualDuplexJob->id);
+        $this->assertNotNull($duplexMatch);
+        $this->assertSame(2, $duplexMatch['copies']);
+
+        // Reporting COMPLETED on the auto PrintJob syncs linked auto DuplexJob stage to COMPLETED
+        $this->postJson("/api/v1/agent/jobs/{$autoPrintJob->id}/status", [
+            'status' => PrintJob::STATUS_COMPLETED,
+        ], $headers)->assertOk();
+
+        $autoDuplexJob->refresh();
+        $this->assertSame(DuplexJob::STAGE_COMPLETED, $autoDuplexJob->first_pass_status);
+        $this->assertSame(DuplexJob::STAGE_COMPLETED, $autoDuplexJob->current_stage);
+    }
+
+    public function test_pricing_rejects_color_double_side_when_only_bw_printer_supports_duplex(): void
+    {
+        $ctx = $this->createShopContext('Capability Split Shop', true);
+        /** @var Shop $shop */
+        $shop = $ctx['shop'];
+
+        // $ctx['printer'] is B&W + Auto-Duplex. Add a Color printer WITHOUT duplex support.
+        $colorSinglePrinter = Printer::create([
+            'shop_id' => $shop->id,
+            'print_agent_id' => $ctx['agent']->id,
+            'name' => 'Epson Color Single',
+            'status' => 'online',
+            'is_enabled' => true,
+        ]);
+        PrinterCapability::create([
+            'printer_id' => $colorSinglePrinter->id,
+            'supports_color' => true,
+            'supports_bw' => true,
+            'supports_duplex' => false,
+            'supported_paper_sizes' => ['A4'],
+        ]);
+
+        $doc = Document::create([
+            'shop_id' => $shop->id,
+            'original_name' => 'brochure.pdf',
+            'stored_path' => 'documents/brochure.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size_bytes' => 2048,
+            'file_hash' => hash('sha256', 'brochure'),
+            'page_count' => 4,
+            'status' => 'ready',
+        ]);
+
+        // Color + Double-Side is rejected because no printer supports both color and duplex
+        $this->postJson('/api/v1/orders/calculate', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
+            'paper_size' => 'A4',
+            'print_mode' => 'color',
+            'print_side' => 'double',
+            'copies' => 1,
+        ])->assertStatus(422)->assertJsonValidationErrors(['print_side']);
+
+        // B&W + Double-Side succeeds
+        $this->postJson('/api/v1/orders/calculate', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'double',
+            'copies' => 1,
+        ])->assertOk();
     }
 }

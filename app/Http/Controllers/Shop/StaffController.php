@@ -50,13 +50,29 @@ class StaffController extends Controller
 
         $role = Role::where('slug', $validated['role_slug'])->firstOrFail();
 
-        $staff = DB::transaction(function () use ($validated, $shop, $role) {
-            $user = User::where('email', strtolower($validated['email']))->first();
+        $email = strtolower(trim($validated['email']));
+        $existingUser = User::where('email', $email)->first();
+        if ($existingUser) {
+            $alreadyInThisShop = ShopStaff::where('shop_id', $shop->id)->where('user_id', $existingUser->id)->exists();
+            $belongsElsewhere = $existingUser->isSuperAdmin()
+                || $existingUser->ownedShops()->where('id', '!=', $shop->id)->exists()
+                || ShopStaff::where('user_id', $existingUser->id)->where('shop_id', '!=', $shop->id)->exists()
+                || ($existingUser->current_shop_id !== null && (int) $existingUser->current_shop_id !== (int) $shop->id);
+
+            if ($belongsElsewhere || (!$alreadyInThisShop && (int) $existingUser->id !== (int) $shop->owner_id)) {
+                return back()
+                    ->withInput($request->except('password'))
+                    ->withErrors(['email' => 'This email already belongs to another account. Please use a unique email address for your staff member.']);
+            }
+        }
+
+        $staff = DB::transaction(function () use ($validated, $shop, $role, $email) {
+            $user = User::where('email', $email)->first();
 
             if (!$user) {
                 $user = User::create([
                     'name' => $validated['name'],
-                    'email' => strtolower($validated['email']),
+                    'email' => $email,
                     'phone' => $validated['phone'] ?? null,
                     'password' => Hash::make($validated['password']),
                     'role_id' => $role->id,

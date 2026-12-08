@@ -7,7 +7,7 @@
     <div>
         <h4 class="fw-bold mb-1"><i class="bi bi-journal-text text-primary me-2"></i>System Audit Logs</h4>
         <p class="text-muted small mb-0">
-            Security &amp; operational activity trail &bull; Logs older than <strong>{{ $retentionDays ?? 5 }} days</strong> are automatically deleted.
+            Security &amp; operational activity trail &bull; Logs older than <strong>{{ $retentionDays ?? 2 }} days</strong> are automatically deleted.
         </p>
     </div>
     <a href="{{ route('admin.dashboard') }}" class="btn btn-outline-secondary btn-sm">

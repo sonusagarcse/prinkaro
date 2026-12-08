@@ -115,6 +115,7 @@ class AuthenticateDevice
 
             try {
                 $crypto->verifyAndConsumeDeviceChallenge($device, $challengeId, $signatureB64);
+                $request->attributes->set('device_pop_verified', true);
             } catch (\Illuminate\Validation\ValidationException $e) {
                 return response()->json([
                     'success' => false,

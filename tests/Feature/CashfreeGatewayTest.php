@@ -111,6 +111,8 @@ class CashfreeGatewayTest extends TestCase
             'https://sandbox.cashfree.com/pg/orders/SUB-*' => Http::response([
                 'cf_order_id' => '999001',
                 'order_status' => 'PAID',
+                'order_amount' => (float) $starter->price_monthly,
+                'order_currency' => 'INR',
             ], 200),
         ]);
 
@@ -187,12 +189,15 @@ class CashfreeGatewayTest extends TestCase
             'https://sandbox.cashfree.com/pg/orders/PKO-*' => Http::response([
                 'cf_order_id' => '888001',
                 'order_status' => 'PAID',
+                'order_amount' => 4.00,
+                'order_currency' => 'INR',
             ], 200),
         ]);
 
         $orderResp = $this->postJson('/api/v1/orders', [
             'shop_slug' => $shop->slug,
             'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
             'paper_size' => 'A4',
             'print_mode' => 'bw',
             'print_side' => 'single',
@@ -219,7 +224,7 @@ class CashfreeGatewayTest extends TestCase
                 'payment' => ['cf_payment_id' => 'cf_pay_webhook_1'],
             ],
         ]);
-        $ts = '1733380000';
+        $ts = (string) now()->timestamp;
         $sig = base64_encode(hash_hmac('sha256', $ts . $webhookPayload, 'cf_wh_secret_789', true));
 
         $this->postJson('/api/v1/payments/cashfree/webhook', json_decode($webhookPayload, true), [

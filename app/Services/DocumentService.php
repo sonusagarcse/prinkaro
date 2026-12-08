@@ -6,6 +6,7 @@ use App\Models\Customer;
 use App\Models\Document;
 use App\Models\DocumentProcessingLog;
 use App\Models\Shop;
+use App\Models\SystemSetting;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -51,14 +52,16 @@ class DocumentService
             $actualBytes = (int) (Storage::disk('local')->size($storedPath) ?: $file->getSize());
 
             $isPdf = $mime === 'application/pdf';
-            $pageCount = $isPdf
-                ? $this->countPdfPages($file->getRealPath())
-                : 1;
-            $orientationInfo = $isPdf
-                ? $this->detectPdfOrientations($file->getRealPath(), $pageCount)
-                : ['summary' => 'portrait', 'orientations' => ['portrait']];
+            if ($isPdf) {
+                $pdfMeta = $this->inspectPdfMetadata($file->getRealPath());
+                $pageCount = $pdfMeta['page_count'];
+                $orientationInfo = $pdfMeta['orientation_info'];
+            } else {
+                $pageCount = 1;
+                $orientationInfo = ['summary' => 'portrait', 'orientations' => ['portrait']];
+            }
 
-            $retentionHours = $shop->settings?->retention_hours ?? 24;
+            $retentionHours = max(1, (int) SystemSetting::getValue('file_retention_hours', 1));
 
             $document = Document::create([
                 'shop_id' => $shop->id,
@@ -94,6 +97,78 @@ class DocumentService
             }
             throw $e;
         }
+    }
+
+    /**
+     * Parse PDF once to extract both exact page count and page orientations safely.
+     *
+     * @return array{page_count: int, orientation_info: array{summary: string, orientations: list<string>}}
+     */
+    private function inspectPdfMetadata(string $path): array
+    {
+        $pageCount = 0;
+        $orientations = [];
+
+        try {
+            if (class_exists(\Smalot\PdfParser\Parser::class) && is_file($path) && filesize($path) > 0) {
+                $pdf = (new \Smalot\PdfParser\Parser())->parseFile($path);
+                $pages = $pdf->getPages();
+                $pageCount = count($pages);
+                foreach ($pages as $page) {
+                    $details = $page->getDetails();
+                    $box = $details['MediaBox'] ?? null;
+                    if (is_array($box) && count($box) >= 4) {
+                        $w = abs((float) $box[2] - (float) $box[0]);
+                        $h = abs((float) $box[3] - (float) $box[1]);
+                        $rotate = (int) ($details['Rotate'] ?? 0) % 360;
+                        if (abs($rotate) === 90 || abs($rotate) === 270) {
+                            [$w, $h] = [$h, $w];
+                        }
+                        $orientations[] = $w > $h ? 'landscape' : 'portrait';
+                    }
+                }
+            }
+        } catch (\Throwable) {
+            // Fall through to bounded pattern fallback below
+        }
+
+        if ($pageCount <= 0 || empty($orientations)) {
+            $size = is_file($path) ? (int) filesize($path) : 0;
+            $content = ($size > 0 && $size <= 26_214_400) ? @file_get_contents($path) : false;
+
+            if ($pageCount <= 0) {
+                if ($content !== false && preg_match_all('/\/Type\s*\/Page\b(?!s)/', $content, $matches) && count($matches[0]) > 0) {
+                    $pageCount = count($matches[0]);
+                } elseif ($content !== false && preg_match('/\/Count\s+(\d+)/', $content, $match)) {
+                    $pageCount = max(1, (int) $match[1]);
+                } else {
+                    $pageCount = 1;
+                }
+            }
+
+            if (empty($orientations) && $content !== false && preg_match_all('/\/MediaBox\s*\[\s*([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s*\]/', $content, $boxes, PREG_SET_ORDER)) {
+                foreach ($boxes as $m) {
+                    $w = abs((float) $m[3] - (float) $m[1]);
+                    $h = abs((float) $m[4] - (float) $m[2]);
+                    $orientations[] = $w > $h ? 'landscape' : 'portrait';
+                }
+            }
+        }
+
+        if (empty($orientations)) {
+            $orientations = array_fill(0, max(1, $pageCount), 'portrait');
+        }
+
+        $unique = array_values(array_unique($orientations));
+        $summary = count($unique) > 1 ? 'mixed' : $unique[0];
+
+        return [
+            'page_count' => max(1, $pageCount),
+            'orientation_info' => [
+                'summary' => $summary,
+                'orientations' => $orientations,
+            ],
+        ];
     }
 
     public function countPdfPages(string $path): int

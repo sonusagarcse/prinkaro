@@ -123,6 +123,9 @@ class PricingService
                 if ($printMode === 'color' && !$caps->supports_color) {
                     throw ValidationException::withMessages(['print_mode' => 'Selected printer does not support color printing.']);
                 }
+                if (in_array($printMode, ['bw', 'grayscale'], true) && !($caps->supports_bw ?? true)) {
+                    throw ValidationException::withMessages(['print_mode' => 'Selected printer is configured for Color Only printing.']);
+                }
                 if ($printSide === 'double' && !$caps->supports_duplex && !($printer->duplexProfile?->isManualDuplexReady())) {
                     throw ValidationException::withMessages(['print_side' => 'Selected printer does not support double-sided printing.']);
                 }
@@ -180,19 +183,34 @@ class PricingService
         $duplexModeResolved = 'single';
         $manualHandlingCharge = 0.0;
         if ($printSide === 'double') {
-            $autoPrinter = $shop->printers()->where('is_enabled', true)
-                ->whereHas('capabilities', fn ($q) => $q->where('supports_duplex', true))
-                ->exists();
-            $manualPrinter = \App\Models\DuplexProfile::where('shop_id', $shop->id)
-                ->where('manual_duplex_enabled', true)
-                ->where('calibration_status', \App\Models\DuplexProfile::CAL_SUCCESSFUL)
-                ->first();
+            $modeMatches = static function ($printer) use ($printMode): bool {
+                $caps = $printer->capabilities;
+                if (!$caps) {
+                    return true;
+                }
+                if ($printMode === 'color') {
+                    return (bool) $caps->supports_color;
+                }
+                return (bool) ($caps->supports_bw ?? true);
+            };
+
+            $enabledPrinters = $shop->printers()->with(['capabilities', 'duplexProfile'])->where('is_enabled', true)->get();
+            $anyDuplexConfigured = $enabledPrinters->contains(fn ($p) => (bool) ($p->capabilities?->supports_duplex) || ($p->duplexProfile?->isManualDuplexReady()));
+
+            $autoPrinter = $enabledPrinters->first(fn ($p) => (bool) ($p->capabilities?->supports_duplex) && $modeMatches($p));
+            $manualPrinterObj = $enabledPrinters->first(fn ($p) => ($p->duplexProfile?->isManualDuplexReady()) && $modeMatches($p));
+
+            if ($anyDuplexConfigured && !$autoPrinter && !$manualPrinterObj) {
+                throw ValidationException::withMessages([
+                    'print_side' => "Double-side printing is not supported for {$printMode} mode on this shop's configured printers.",
+                ]);
+            }
 
             if ($autoPrinter) {
                 $duplexModeResolved = 'auto_duplex';
-            } elseif ($manualPrinter) {
+            } elseif ($manualPrinterObj?->duplexProfile) {
                 $duplexModeResolved = 'manual_duplex';
-                $manualHandlingCharge = (float) $manualPrinter->manual_handling_charge;
+                $manualHandlingCharge = (float) $manualPrinterObj->duplexProfile->manual_handling_charge;
             }
         }
 

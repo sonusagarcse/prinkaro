@@ -23,18 +23,21 @@ class AuthController extends Controller
             'device_name' => ['nullable', 'string', 'max:100'],
         ]);
 
-        $throttleKey = 'api-login:'.strtolower($validated['email']).'|'.$request->ip();
-        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+        $emailLower = strtolower($validated['email']);
+        $throttleKey = 'api-login:'.$emailLower.'|'.$request->ip();
+        $emailThrottleKey = 'api-login-email:'.$emailLower;
+        if (RateLimiter::tooManyAttempts($throttleKey, 5) || RateLimiter::tooManyAttempts($emailThrottleKey, 15)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Too many login attempts. Please try again later.',
             ], Response::HTTP_TOO_MANY_REQUESTS);
         }
 
-        $user = User::with('role.permissions')->where('email', strtolower($validated['email']))->first();
+        $user = User::with('role.permissions')->where('email', $emailLower)->first();
 
         if (!$user || !Hash::check($validated['password'], $user->password)) {
             RateLimiter::hit($throttleKey, 60);
+            RateLimiter::hit($emailThrottleKey, 300);
             AuditLog::record('api.auth.login_failed', null, null, null, ['email' => $validated['email']], $request);
 
             return response()->json([
@@ -51,6 +54,7 @@ class AuthController extends Controller
         }
 
         RateLimiter::clear($throttleKey);
+        RateLimiter::clear($emailThrottleKey);
 
         $user->forceFill([
             'last_login_at' => now(),

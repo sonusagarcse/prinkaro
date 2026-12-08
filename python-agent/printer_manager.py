@@ -21,6 +21,8 @@ class PrinterInfo:
     supported_paper_sizes: list[str] = None
     supported_resolutions: list[str] = None
     max_dpi: Optional[int] = None
+    is_virtual: bool = False
+    low_toner: bool = False
 
     def __post_init__(self):
         if self.supported_paper_sizes is None:
@@ -33,6 +35,31 @@ class PrinterInfo:
 
 
 class PrinterManager:
+    VIRTUAL_PRINTER_KEYWORDS = (
+        "onenote",
+        "microsoft print to pdf",
+        "microsoft xps document writer",
+        "fax",
+        "adobe pdf",
+        "foxit",
+        "cutepdf",
+        "nitro pdf",
+        "send to onenote",
+    )
+
+    @classmethod
+    def is_virtual_printer(cls, name: str, driver: str = "", port: str = "") -> bool:
+        haystack = f"{name} {driver} {port}".lower()
+        return any(kw in haystack for kw in cls.VIRTUAL_PRINTER_KEYWORDS)
+
+    @staticmethod
+    def _has_low_toner(raw_status: int) -> bool:
+        if not HAS_WIN32:
+            return False
+        toner_low = getattr(win32print, "PRINTER_STATUS_TONER_LOW", 0x20000)
+        no_toner = getattr(win32print, "PRINTER_STATUS_NO_TONER", 0x40000)
+        return bool(raw_status & (toner_low | no_toner))
+
     @staticmethod
     def _map_status(raw_status: int, attributes: int = 0) -> str:
         if not HAS_WIN32:
@@ -107,13 +134,15 @@ class PrinterManager:
                 col_cap = win32print.DeviceCapabilities(name, port, dc_color)
                 if isinstance(col_cap, int) and col_cap >= 0:
                     supports_color = col_cap > 0
+                elif devmode is not None and (getattr(devmode, "Fields", 0) & 0x800):
+                    supports_color = getattr(devmode, "Color", 1) == 2
             except Exception:
                 pass
 
             try:
                 raw_papers = win32print.DeviceCapabilities(name, port, dc_papernames)
                 if isinstance(raw_papers, (list, tuple)) and raw_papers:
-                    canonical = ["A4", "A3", "A5", "Letter", "Legal", "Executive", "B4", "B5", "4x6", "5x7"]
+                    canonical = ["A4", "A3", "A5", "Letter", "Legal", "Executive", "B4", "B5", "Statement", "4x6", "5x7"]
                     found: list[str] = []
                     joined = [str(p).strip() for p in raw_papers if p]
                     for c in canonical:
@@ -151,8 +180,12 @@ class PrinterManager:
                     supported_paper_sizes=supported_paper_sizes,
                     supported_resolutions=supported_resolutions,
                     max_dpi=max_dpi,
+                    is_virtual=self.is_virtual_printer(name, driver, port),
+                    low_toner=self._has_low_toner(int(info.get("Status", 0) or 0)),
                 )
             )
+        # Keep physical printers before virtual printers so fallback selection defaults to real hardware
+        printers.sort(key=lambda p: (1 if p.is_virtual else 0, 0 if p.is_default else 1, p.name.lower()))
         return printers
 
     def get_printer(self, name: str) -> Optional[PrinterInfo]:
@@ -160,3 +193,59 @@ class PrinterManager:
             if p.name == name:
                 return p
         return None
+
+    def resolve_paper_size_id(self, printer_name: str, port_name: str, requested_size: str) -> Optional[int]:
+        """Look up the Windows DEVMODE PaperSize ID from the driver capabilities (handles 4x6, 5x7, etc.)."""
+        if not HAS_WIN32 or not requested_size:
+            return None
+        target = requested_size.strip().lower()
+        dc_papernames = getattr(win32print, "DC_PAPERNAMES", 16)
+        dc_papers = getattr(win32print, "DC_PAPERS", 2)
+        try:
+            names = win32print.DeviceCapabilities(printer_name, port_name, dc_papernames)
+            ids = win32print.DeviceCapabilities(printer_name, port_name, dc_papers)
+            if isinstance(names, (list, tuple)) and isinstance(ids, (list, tuple)):
+                for pname, pid in zip(names, ids):
+                    if target in str(pname).strip().lower():
+                        return int(pid)
+        except Exception:
+            pass
+        return None
+
+    def inspect_spooler_job(self, printer_name: str, spooler_job_id: str, doc_title: str = "") -> tuple[str, str]:
+        """Return (state, reason) for a spooled job: 'active', 'completed', or 'error'."""
+        if not HAS_WIN32 or not printer_name:
+            return "completed", ""
+        try:
+            handle = win32print.OpenPrinter(printer_name)
+            try:
+                jobs = win32print.EnumJobs(handle, 0, 25, 1)
+            finally:
+                win32print.ClosePrinter(handle)
+
+            matched = None
+            for job in jobs or []:
+                if spooler_job_id and str(job.get("JobId", "")) == str(spooler_job_id):
+                    matched = job
+                    break
+                if doc_title and str(job.get("pDocument", "")) == doc_title:
+                    matched = job
+                    break
+
+            if matched is None:
+                return "completed", ""
+
+            status = int(matched.get("Status", 0) or 0)
+            err_flags = (
+                getattr(win32print, "JOB_STATUS_ERROR", 0x02)
+                | getattr(win32print, "JOB_STATUS_OFFLINE", 0x20)
+                | getattr(win32print, "JOB_STATUS_PAPEROUT", 0x40)
+                | getattr(win32print, "JOB_STATUS_USER_INTERVENTION", 0x400)
+            )
+            if status & err_flags:
+                return "error", f"Windows Spooler reported printer error (status={status})."
+            if status & getattr(win32print, "JOB_STATUS_DELETED", 0x100):
+                return "error", "Print job was deleted from Windows Spooler."
+            return "active", ""
+        except Exception:
+            return "completed", ""

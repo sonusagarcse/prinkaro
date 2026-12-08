@@ -90,14 +90,12 @@ class DeviceController extends Controller
         /** @var LicenseDevice $device */
         $device = $request->attributes->get('current_device');
 
-        // Asymmetric PoP guard: devices with ECDSA PEM key must have already verified a single-use challenge
+        // Asymmetric PoP guard: devices with ECDSA PEM key must provide verified header challenge signature
         if (!empty($device->public_key) && str_contains((string) $device->public_key, 'BEGIN PUBLIC KEY')) {
-            $challengeId = (string) ($request->header('X-Device-Challenge') ?: $request->input('challenge_id', ''));
-            $signature = (string) ($request->header('X-Device-Signature') ?: $request->input('signature', ''));
-            if ($challengeId === '' || $signature === '') {
+            if ($request->attributes->get('device_pop_verified') !== true) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Challenge signature proof is required to rotate device token.',
+                    'message' => 'Verified X-Device-Challenge and X-Device-Signature headers are required to rotate device token.',
                 ], Response::HTTP_UNAUTHORIZED);
             }
         }

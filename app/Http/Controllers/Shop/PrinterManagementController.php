@@ -71,6 +71,7 @@ class PrinterManagementController extends Controller
         PrinterCapability::create([
             'printer_id' => $printer->id,
             'supports_color' => $request->boolean('supports_color'),
+            'supports_bw' => true,
             'supports_duplex' => $request->boolean('supports_duplex'),
             'supported_paper_sizes' => $validated['supported_paper_sizes'] ?? ['A4'],
         ]);
@@ -89,16 +90,18 @@ class PrinterManagementController extends Controller
         }
 
         $validated = $request->validate([
-            'mode_assignment' => ['required', 'in:bw_only,color_and_bw'],
+            'mode_assignment' => ['required', 'in:bw_only,color_only,color_and_bw'],
             'supports_duplex' => ['nullable', 'boolean'],
         ]);
 
-        $supportsColor = $validated['mode_assignment'] === 'color_and_bw';
+        $supportsColor = in_array($validated['mode_assignment'], ['color_only', 'color_and_bw'], true);
+        $supportsBw = in_array($validated['mode_assignment'], ['bw_only', 'color_and_bw'], true);
 
         $printer->capabilities()->updateOrCreate(
             ['printer_id' => $printer->id],
             [
                 'supports_color' => $supportsColor,
+                'supports_bw' => $supportsBw,
                 'supports_duplex' => $request->boolean('supports_duplex'),
             ]
         );

@@ -28,9 +28,11 @@ class WebAuthController extends Controller
             'password' => ['required', 'string'],
         ]);
 
-        $throttleKey = 'login:'.strtolower($credentials['email']).'|'.$request->ip();
-        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
-            $seconds = RateLimiter::availableIn($throttleKey);
+        $emailLower = strtolower($credentials['email']);
+        $throttleKey = 'login:'.$emailLower.'|'.$request->ip();
+        $emailThrottleKey = 'login-email:'.$emailLower;
+        if (RateLimiter::tooManyAttempts($throttleKey, 5) || RateLimiter::tooManyAttempts($emailThrottleKey, 15)) {
+            $seconds = max(RateLimiter::availableIn($throttleKey), RateLimiter::availableIn($emailThrottleKey));
             return back()->withErrors([
                 'email' => "Too many login attempts. Please try again in {$seconds} seconds.",
             ])->onlyInput('email');
@@ -38,6 +40,7 @@ class WebAuthController extends Controller
 
         if (!Auth::attempt($credentials, $request->boolean('remember'))) {
             RateLimiter::hit($throttleKey, 60);
+            RateLimiter::hit($emailThrottleKey, 300);
             AuditLog::record('auth.login_failed', null, null, null, ['email' => $credentials['email']], $request);
 
             return back()->withErrors([
@@ -46,6 +49,7 @@ class WebAuthController extends Controller
         }
 
         RateLimiter::clear($throttleKey);
+        RateLimiter::clear($emailThrottleKey);
         $request->session()->regenerate();
 
         /** @var User $user */

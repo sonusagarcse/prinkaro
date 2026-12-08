@@ -101,7 +101,11 @@ class LicenseManager:
 
     def check_clock_rollback(self) -> tuple[bool, str]:
         """Detect suspicious system clock rollback relative to last verified server timestamp."""
-        last_srv = self._parse_iso(self.config.last_trusted_server_time)
+        lease = self.config.offline_lease or {}
+        signed_srv = lease.get("server_time") if lease and verify_server_signature(
+            lease, lease.get("signature"), self.config.trusted_public_keys
+        ) else None
+        last_srv = self._parse_iso(signed_srv or self.config.last_trusted_server_time)
         if not last_srv:
             return True, "OK"
 
@@ -143,8 +147,11 @@ class LicenseManager:
             return False, str(exc)
 
         now_utc = datetime.now(timezone.utc)
+        issued_at = self._parse_iso(cert.get("issued_at"))
         lic_exp = self._parse_iso(cert.get("expires_at"))
         cert_exp = self._parse_iso(cert.get("certificate_expires_at"))
+        if issued_at and (now_utc.timestamp() + self.CLOCK_ROLLBACK_TOLERANCE_SEC) < issued_at.timestamp():
+            return False, "System clock is behind certificate issue timestamp."
         if lic_exp and now_utc >= lic_exp:
             return False, "License expired in local certificate."
         if cert_exp and now_utc >= cert_exp:
@@ -211,6 +218,15 @@ class LicenseManager:
                     self.config.trusted_public_keys = data["public_keys"]
                 self._record_server_clock(data.get("server_time", ""))
                 self.config.save()
+
+                # Automatically rotate device bearer token when within 7 days of expiry
+                token_exp = self._parse_iso(data.get("token_expires_at"))
+                if token_exp and (token_exp - datetime.now(timezone.utc)).total_seconds() < 7 * 86400:
+                    try:
+                        self.rotate_token()
+                    except Exception:
+                        pass
+
                 return True, "Online Verified"
             return False, data.get("reason", "Invalid license")
         except ApiError as exc:
@@ -228,8 +244,8 @@ class LicenseManager:
         if not self.is_activated():
             raise PrintAuthorizationError("Device is not activated for printing.")
 
-        # Validate local certificate or offline lease synchronously even if worker thread skipped check
-        if self.config.certificate and self.config.trusted_public_keys:
+        # Validate local certificate unconditionally when present (blocks tampered/cleared trust keys)
+        if self.config.certificate:
             cert_ok, cert_msg = self.verify_local_certificate()
             if not cert_ok:
                 raise PrintAuthorizationError(cert_msg)
@@ -238,13 +254,17 @@ class LicenseManager:
         if not clock_ok:
             raise PrintAuthorizationError(clock_msg)
 
-        if self.config.offline_lease and self.config.trusted_public_keys:
-            lease_exp = self._parse_iso(self.config.offline_lease.get("expires_at"))
-            if lease_exp and datetime.now(timezone.utc) >= lease_exp:
-                # Attempt live server verify once before blocking
+        # Verify cryptographic offline lease signature + expiration whenever offline lease is stored
+        if self.config.offline_lease:
+            lease_ok, lease_msg = self.verify_offline_lease()
+            if not lease_ok:
                 valid, reason = self.verify_or_offline_grace()
                 if not valid:
-                    raise PrintAuthorizationError(f"Print blocked: {reason}")
+                    raise PrintAuthorizationError(f"Print blocked: {reason or lease_msg}")
+        elif not self.config.certificate:
+            valid, reason = self.verify_or_offline_grace()
+            if not valid:
+                raise PrintAuthorizationError(f"Print blocked: {reason}")
 
     def rotate_token(self) -> str:
         """Rotate device bearer token using ECDSA challenge-response proof of possession."""

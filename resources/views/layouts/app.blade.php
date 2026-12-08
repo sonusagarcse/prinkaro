@@ -5,6 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title', ($brandName ?? 'EazyPrynt') . ' – Scan. Upload. Pay. Print.')</title>
+    @include('partials.seo-head', [
+        'seoTitle' => trim(View::yieldContent('title', ($brandName ?? 'EazyPrynt') . ' – Scan. Upload. Pay. Print.')),
+        'seoDescription' => trim(View::yieldContent('meta_description', $site['seo_home_description'] ?? '')),
+        'seoRobots' => trim(View::yieldContent('robots', 'index, follow')),
+        'seoCanonical' => trim(View::yieldContent('canonical', url()->current())),
+    ])
     @if(!empty($brandFaviconUrl))
         <link rel="icon" href="{{ $brandFaviconUrl }}">
     @endif

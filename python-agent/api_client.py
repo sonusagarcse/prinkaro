@@ -2,6 +2,8 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from config import is_allowed_server_url
 
@@ -28,6 +30,17 @@ class PrintKaroApiClient:
         self.device_token = device_token
         self.timeout = timeout
         self.session = requests.Session()
+        retry_cfg = Retry(
+            total=2,
+            connect=2,
+            read=1,
+            backoff_factor=0.4,
+            status_forcelist=(502, 503, 504),
+            allowed_methods=frozenset(["GET", "HEAD", "OPTIONS"]),
+        )
+        adapter = HTTPAdapter(max_retries=retry_cfg)
+        self.session.mount("https://", adapter)
+        self.session.mount("http://", adapter)
 
     def _headers(self, include_auth: bool = True) -> dict[str, str]:
         headers = {"Accept": "application/json"}
@@ -182,6 +195,20 @@ class PrintKaroApiClient:
         res = self._request("GET", "/agent/jobs")
         return res.get("data", [])
 
+    def fetch_cash_orders(self) -> list[dict[str, Any]]:
+        res = self._request("GET", "/agent/cash-orders")
+        return res.get("data", [])
+
+    def approve_cash_order(self, order_id: int) -> dict[str, Any]:
+        return self._request("POST", f"/agent/cash-orders/{int(order_id)}/approve")
+
+    def reject_cash_order(self, order_id: int, reason: str = "") -> dict[str, Any]:
+        payload = {"reason": reason} if reason else {}
+        return self._request("POST", f"/agent/cash-orders/{int(order_id)}/reject", json=payload)
+
+    def retry_job(self, job_id: int) -> dict[str, Any]:
+        return self._request("POST", f"/agent/jobs/{int(job_id)}/retry")
+
     def accept_job(self, job_id: int) -> dict[str, Any]:
         res = self._request("POST", f"/agent/jobs/{job_id}/accept")
         return res.get("data", {})
@@ -230,9 +257,10 @@ class PrintKaroApiClient:
         return self._request("POST", f"/agent/duplex-jobs/{duplex_job_id}/confirm-reinsertion")
 
     def download_file(self, download_url: str, dest_path: Path) -> Path:
-        if not is_allowed_server_url(download_url) and not download_url.startswith("http://localhost") and not download_url.startswith("http://127.0.0.1"):
+        if not is_allowed_server_url(download_url):
             raise ApiError("Blocked insecure or unsupported download URL scheme.")
 
+        safe_url = download_url.split("?", 1)[0]
         # Never forward device bearer token to third-party origins
         include_auth = self._same_origin(download_url)
         try:
@@ -252,5 +280,8 @@ class PrintKaroApiClient:
                     if chunk:
                         f.write(chunk)
             return dest_path
+        except ApiError:
+            raise
         except requests.RequestException as exc:
-            raise ApiError(f"Download failed: {exc}") from exc
+            status = getattr(getattr(exc, "response", None), "status_code", 0)
+            raise ApiError(f"Download failed from {safe_url} (HTTP {status}).", status_code=status) from exc

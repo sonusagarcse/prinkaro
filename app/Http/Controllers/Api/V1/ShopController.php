@@ -35,6 +35,15 @@ class ShopController extends Controller
             ], Response::HTTP_FORBIDDEN);
         }
 
+        try {
+            app(\App\Services\PlanQuotaService::class)->assertCanCreateBranch($user);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first() ?: 'Branch quota limit reached.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
             'mobile' => ['required', 'string', 'max:20'],

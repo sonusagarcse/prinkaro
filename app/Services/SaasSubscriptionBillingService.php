@@ -269,6 +269,22 @@ class SaasSubscriptionBillingService
             ->where('shop_id', $shop->id)
             ->firstOrFail();
 
+        $expectedPaise = (int) ($subPayment->amount_paise ?: round(((float) $subPayment->amount) * 100));
+        $reportedAmount = $resp->json('order_amount');
+        if ($reportedAmount === null || $reportedAmount === '' || abs((int) round(((float) $reportedAmount) * 100) - $expectedPaise) > 1) {
+            throw ValidationException::withMessages([
+                'cashfree_order_id' => 'Cashfree subscription amount mismatch.',
+            ]);
+        }
+
+        $reportedCurrency = strtoupper((string) ($resp->json('order_currency') ?: 'INR'));
+        $expectedCurrency = strtoupper((string) ($subPayment->currency ?: 'INR'));
+        if ($reportedCurrency !== $expectedCurrency) {
+            throw ValidationException::withMessages([
+                'cashfree_order_id' => 'Cashfree subscription currency mismatch.',
+            ]);
+        }
+
         $cfPaymentId = (string) ($resp->json('cf_order_id') ?: ('CF-' . $cashfreeOrderId));
 
         return $this->markSubscriptionPaid($subPayment, $cfPaymentId, $actor);

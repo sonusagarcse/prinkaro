@@ -6,9 +6,11 @@ use App\Http\Controllers\Admin\FinancialDashboardController;
 use App\Http\Controllers\Admin\LicenseManagementController;
 use App\Http\Controllers\Admin\LicenseTransferController as AdminLicenseTransferController;
 use App\Http\Controllers\Admin\ManualSettlementController;
+use App\Http\Controllers\Admin\ShopAnalyticsController;
 use App\Http\Controllers\Auth\WebAuthController;
 use App\Http\Controllers\Customer\CustomerPortalController;
 use App\Http\Controllers\Customer\OrderTrackingController;
+use App\Http\Controllers\PublicSiteController;
 use App\Http\Controllers\Shop\CashOrderController;
 use App\Http\Controllers\Shop\DuplexManagementController;
 use App\Http\Controllers\Shop\LicenseTransferController as ShopLicenseTransferController;
@@ -45,6 +47,13 @@ Route::get('/', function () {
 
 Route::view('/about', 'pages.about')->name('about');
 Route::view('/contact', 'pages.contact')->name('contact');
+Route::view('/terms', 'pages.terms')->name('terms');
+Route::view('/privacy-policy', 'pages.privacy')->name('privacy');
+Route::view('/refund-policy', 'pages.refund')->name('refund');
+Route::view('/shipping-policy', 'pages.shipping')->name('shipping');
+Route::get('/sitemap', [PublicSiteController::class, 'sitemapHtml'])->name('sitemap');
+Route::get('/sitemap.xml', [PublicSiteController::class, 'sitemapXml'])->name('sitemap.xml');
+Route::get('/robots.txt', [PublicSiteController::class, 'robotsTxt'])->name('robots.txt');
 Route::post('/contact', function (\Illuminate\Http\Request $request) {
     $validated = $request->validate([
         'name' => ['required', 'string', 'max:120'],
@@ -56,7 +65,7 @@ Route::post('/contact', function (\Illuminate\Http\Request $request) {
     \App\Models\AuditLog::record('public.contact_inquiry', null, null, null, $validated, $request);
 
     return back()->with('success', 'Thank you! Your inquiry has been received. Our support team will contact you shortly.');
-})->name('contact.submit');
+})->middleware('throttle:10,1')->name('contact.submit');
 
 Route::get('/download/print-agent', function () {
     $path = base_path('python-agent/dist/PrintKaro-Agent.exe');
@@ -81,7 +90,7 @@ Route::middleware('guest')->group(function () {
     Route::get('/login', [WebAuthController::class, 'showLogin'])->name('login');
     Route::post('/login', [WebAuthController::class, 'login'])->name('login.submit');
     Route::get('/register', [WebAuthController::class, 'showRegister'])->name('register');
-    Route::post('/register', [WebAuthController::class, 'register'])->name('register.submit');
+    Route::post('/register', [WebAuthController::class, 'register'])->middleware('throttle:10,1')->name('register.submit');
 });
 
 Route::post('/logout', [WebAuthController::class, 'logout'])
@@ -91,6 +100,9 @@ Route::post('/logout', [WebAuthController::class, 'logout'])
 Route::middleware(['auth', 'active'])->group(function () {
     Route::prefix('admin')->name('admin.')->middleware('role:super_admin')->group(function () {
         Route::get('/dashboard', [AdminDashboardController::class, 'index'])->name('dashboard');
+        Route::get('/analytics', [ShopAnalyticsController::class, 'index'])->name('analytics.index');
+        Route::get('/analytics/export', [ShopAnalyticsController::class, 'exportCsv'])->name('analytics.export');
+        Route::get('/analytics/shop/{shop}', [ShopAnalyticsController::class, 'show'])->name('analytics.show');
         Route::get('/shops', [AdminDashboardController::class, 'shops'])->name('shops.index');
         Route::get('/shops/{shop}', [AdminDashboardController::class, 'showShop'])->name('shops.show');
         Route::post('/shops/{shop}/toggle-status', [AdminDashboardController::class, 'toggleShopStatus'])->name('shops.toggle');
@@ -245,4 +257,6 @@ Route::post('/shop/{slug}/id-card-preview', [CustomerPortalController::class, 'i
     ->middleware('throttle:30,1')
     ->name('customer.id-card-preview');
 
-Route::get('/orders/{orderNumber}', [OrderTrackingController::class, 'show'])->name('customer.orders.track');
+Route::get('/orders/{orderNumber}', [OrderTrackingController::class, 'show'])
+    ->middleware('throttle:60,1')
+    ->name('customer.orders.track');

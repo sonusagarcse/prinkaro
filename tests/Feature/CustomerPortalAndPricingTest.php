@@ -139,6 +139,7 @@ class CustomerPortalAndPricingTest extends TestCase
         $calc1 = $this->postJson('/api/v1/orders/calculate', [
             'shop_slug' => $shop->slug,
             'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
             'paper_size' => 'A4',
             'print_mode' => 'bw',
             'print_side' => 'single',
@@ -155,6 +156,7 @@ class CustomerPortalAndPricingTest extends TestCase
         $calc2 = $this->postJson('/api/v1/orders/calculate', [
             'shop_slug' => $shop->slug,
             'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
             'paper_size' => 'A4',
             'print_mode' => 'bw',
             'print_side' => 'double',
@@ -179,6 +181,7 @@ class CustomerPortalAndPricingTest extends TestCase
         $calcCoupon = $this->postJson('/api/v1/orders/calculate', [
             'shop_slug' => $shop->slug,
             'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
             'paper_size' => 'A4',
             'print_mode' => 'bw',
             'print_side' => 'single',
@@ -209,6 +212,7 @@ class CustomerPortalAndPricingTest extends TestCase
         $this->postJson('/api/v1/orders/calculate', [
             'shop_slug' => $shop->slug,
             'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
             'printer_id' => $printer->id,
             'paper_size' => 'A4',
             'print_mode' => 'color',

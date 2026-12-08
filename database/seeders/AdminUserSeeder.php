@@ -31,7 +31,8 @@ class AdminUserSeeder extends Seeder
             ['key' => 'support_email', 'value' => 'support@printkaro.in', 'group' => 'general'],
             ['key' => 'default_currency', 'value' => 'INR', 'group' => 'billing'],
             ['key' => 'default_tax_percent', 'value' => '18', 'group' => 'billing'],
-            ['key' => 'file_retention_hours', 'value' => '24', 'group' => 'storage'],
+            ['key' => 'file_retention_hours', 'value' => '1', 'group' => 'storage'],
+            ['key' => 'audit_log_retention_days', 'value' => '2', 'group' => 'storage'],
             ['key' => 'maintenance_mode', 'value' => '0', 'group' => 'system'],
         ];
 

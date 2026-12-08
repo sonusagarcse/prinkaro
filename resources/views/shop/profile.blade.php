@@ -64,22 +64,18 @@
             </div>
         </div>
 
-        <h5 class="fw-bold mb-3">Printing &amp; Retention Settings</h5>
+        <h5 class="fw-bold mb-3">Printing &amp; Order Settings</h5>
         @php $settings = $shop->settings; @endphp
         <div class="row g-3 mb-4">
-            <div class="col-md-3">
+            <div class="col-md-4">
                 <label class="form-label fw-semibold">Max File Size (MB)</label>
                 <input type="number" class="form-control" name="max_file_size_mb" value="{{ old('max_file_size_mb', $settings?->max_file_size_mb ?? 25) }}" min="1" max="100" required>
             </div>
-            <div class="col-md-3">
-                <label class="form-label fw-semibold">File Retention (Hours)</label>
-                <input type="number" class="form-control" name="retention_hours" value="{{ old('retention_hours', $settings?->retention_hours ?? 24) }}" min="1" max="720" required>
-            </div>
-            <div class="col-md-3">
+            <div class="col-md-4">
                 <label class="form-label fw-semibold">Min Order Amount (₹)</label>
                 <input type="number" step="0.01" class="form-control" name="minimum_order_amount" value="{{ old('minimum_order_amount', $settings?->minimum_order_amount ?? 0) }}" min="0" required>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-4">
                 <label class="form-label fw-semibold">Tax Percentage (%)</label>
                 <input type="number" step="0.01" class="form-control" name="tax_percentage" value="{{ old('tax_percentage', $settings?->tax_percentage ?? 0) }}" min="0" max="50" required>
             </div>

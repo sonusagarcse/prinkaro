@@ -29,6 +29,102 @@ class AuthAndRbacTest extends TestCase
         $this->get('/register')->assertStatus(200)->assertSee('Create EazyPrynt Account');
     }
 
+    public function test_sitemap_and_legal_compliance_pages_render_properly(): void
+    {
+        $ownerRole = Role::where('slug', Role::SHOP_OWNER)->firstOrFail();
+        $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+
+        $activeShop = \App\Models\Shop::create([
+            'owner_id' => $owner->id,
+            'name' => 'Public QR Print Shop',
+            'slug' => 'public-qr-shop',
+            'mobile' => '9876543210',
+            'address' => 'Main Road',
+            'city' => 'Patna',
+            'district' => 'Patna',
+            'state' => 'Bihar',
+            'pin_code' => '800001',
+            'status' => \App\Models\Shop::STATUS_ACTIVE,
+            'qr_enabled' => true,
+        ]);
+
+        $disabledShop = \App\Models\Shop::create([
+            'owner_id' => $owner->id,
+            'name' => 'Disabled QR Shop',
+            'slug' => 'disabled-qr-shop',
+            'mobile' => '9876543211',
+            'address' => 'Side Lane',
+            'city' => 'Gaya',
+            'district' => 'Gaya',
+            'state' => 'Bihar',
+            'pin_code' => '823001',
+            'status' => \App\Models\Shop::STATUS_ACTIVE,
+            'qr_enabled' => false,
+        ]);
+
+        $this->get(route('home'))
+            ->assertOk()
+            ->assertSee('Terms &amp; Conditions', false)
+            ->assertSee('Privacy Policy')
+            ->assertSee('Refund &amp; Return Policy', false)
+            ->assertSee('Delivery Policy')
+            ->assertSee('Sitemap');
+
+        $this->get(route('terms'))->assertOk()->assertSee('Terms &amp; Conditions', false);
+        $this->get(route('privacy'))->assertOk()->assertSee('Privacy Policy');
+        $this->get(route('refund'))->assertOk()->assertSee('Refund, Cancellation &amp; Return Policy', false);
+        $this->get(route('shipping'))->assertOk()->assertSee('Shipping, Delivery &amp; Pickup Policy', false);
+
+        $this->get(route('sitemap'))
+            ->assertOk()
+            ->assertSee('Public QR Print Shop')
+            ->assertDontSee('Disabled QR Shop');
+
+        $xml = $this->get(route('sitemap.xml'));
+        $xml->assertOk();
+        $this->assertStringContainsString('application/xml', (string) $xml->headers->get('Content-Type'));
+        $xml->assertSee('<urlset', false)
+            ->assertSee(route('terms'), false)
+            ->assertSee(route('privacy'), false)
+            ->assertSee(route('refund'), false)
+            ->assertSee(route('shipping'), false)
+            ->assertSee('/shop/' . $activeShop->slug, false)
+            ->assertDontSee('/shop/' . $disabledShop->slug, false);
+
+        // Dynamic robots.txt serves absolute sitemap URL and blocks admin/private URLs
+        $this->get('/robots.txt')
+            ->assertOk()
+            ->assertSee('Disallow: /admin/')
+            ->assertSee('Sitemap: ' . route('sitemap.xml'));
+
+        // Homepage SEO meta tags, Open Graph, Canonical, and JSON-LD (SoftwareApplication + Organization + FAQPage)
+        $this->get(route('home'))
+            ->assertOk()
+            ->assertSee('<meta name="description"', false)
+            ->assertSee('<link rel="canonical" href="' . route('home') . '"', false)
+            ->assertSee('<meta property="og:title"', false)
+            ->assertSee('SoftwareApplication', false)
+            ->assertSee('FAQPage', false);
+
+        // Secondary page BreadcrumbList schema & LocalBusiness schema on active shop QR portal
+        $this->get(route('about'))
+            ->assertOk()
+            ->assertSee('BreadcrumbList', false);
+
+        $this->get(route('customer.portal', $activeShop->slug))
+            ->assertOk()
+            ->assertSee('LocalBusiness', false)
+            ->assertSee('Patna, Bihar');
+
+        // Admin dashboard enforces noindex
+        $admin = User::where('email', 'admin@printkaro.in')->first();
+        if ($admin) {
+            $this->actingAs($admin)->get(route('admin.dashboard'))
+                ->assertOk()
+                ->assertSee('<meta name="robots" content="noindex, nofollow">', false);
+        }
+    }
+
     public function test_user_can_register_as_shop_owner_and_is_redirected_to_shop_dashboard(): void
     {
         $response = $this->post('/register', [

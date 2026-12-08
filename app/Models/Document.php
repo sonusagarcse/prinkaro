@@ -50,4 +50,25 @@ class Document extends Model
     {
         return $this->hasMany(DocumentProcessingLog::class);
     }
+
+    /**
+     * Generate a stateless HMAC proof token binding this document to its uploader session.
+     */
+    public function uploadToken(): string
+    {
+        return hash_hmac(
+            'sha256',
+            "doc:{$this->id}:{$this->shop_id}:{$this->file_hash}",
+            (string) config('app.key')
+        );
+    }
+
+    public function verifyUploadToken(?string $token): bool
+    {
+        if (!is_string($token) || $token === '') {
+            return false;
+        }
+
+        return hash_equals($this->uploadToken(), trim($token));
+    }
 }
