@@ -1,0 +1,108 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Models\Document;
+use App\Models\Shop;
+use App\Models\SystemSetting;
+use App\Services\MacroPrintService;
+use App\Services\PlanQuotaService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response;
+
+class MacroPrintController extends Controller
+{
+    public function upload(Request $request, MacroPrintService $macroService, PlanQuotaService $quota): JsonResponse
+    {
+        $validated = $request->validate([
+            'shop_slug' => ['required', 'string', 'exists:shops,slug'],
+            'images' => ['required', 'array', 'min:1', 'max:24'],
+            'images.*' => ['required', 'file', 'mimes:jpg,jpeg,png', 'max:10240'],
+            'per_page' => ['nullable', 'integer', 'in:2,4,6,8,10,12'],
+        ]);
+
+        $shop = Shop::where('slug', $validated['shop_slug'])->firstOrFail();
+        if ($shop->status !== Shop::STATUS_ACTIVE || !$shop->qr_enabled) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This shop is not accepting uploads right now.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
+        try {
+            $quota->assertShopLicenseAllowsOrders($shop);
+        } catch (ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first() ?: 'Shop license is inactive.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
+        $imageBlobs = [];
+        foreach ($validated['images'] as $file) {
+            $imageBlobs[] = (string) file_get_contents($file->getRealPath());
+        }
+
+        $perPage = (int) ($validated['per_page'] ?? 4);
+        $result = $macroService->generateMultiPageA4Pdf($imageBlobs, $perPage);
+        $pdfBytes = $result['pdf_bytes'];
+
+        $reservation = $quota->reserveStorageBytes($shop, strlen($pdfBytes));
+        $storedName = 'macro_' . Str::uuid() . '.pdf';
+        $storedPath = "documents/{$shop->id}/{$storedName}";
+
+        try {
+            Storage::disk('local')->put($storedPath, $pdfBytes);
+
+            $retentionHours = max(1, (int) SystemSetting::getValue('file_retention_hours', 1));
+            $document = Document::create([
+                'shop_id' => $shop->id,
+                'user_id' => $request->user()?->id,
+                'original_name' => "macro-print-{$result['photo_count']}-photos.pdf",
+                'stored_name' => $storedName,
+                'stored_path' => $storedPath,
+                'mime_type' => 'application/pdf',
+                'file_size_bytes' => strlen($pdfBytes),
+                'page_count' => $result['page_count'],
+                'file_hash' => hash('sha256', $pdfBytes),
+                'status' => 'processed',
+                'expires_at' => now()->addHours($retentionHours),
+            ]);
+
+            $quota->commitStorageReservation($reservation, strlen($pdfBytes));
+        } catch (\Throwable $e) {
+            $quota->releaseStorageReservation($reservation);
+            if (Storage::disk('local')->exists($storedPath)) {
+                Storage::disk('local')->delete($storedPath);
+            }
+            throw $e;
+        }
+
+        $previewUrl = URL::temporarySignedRoute(
+            'api.v1.documents.preview',
+            now()->addMinutes(30),
+            ['document' => $document->id]
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => "Macro Print A4 PDF generated ({$result['photo_count']} photos across {$result['page_count']} page(s)).",
+            'data' => [
+                'id' => $document->id,
+                'upload_token' => $document->uploadToken(),
+                'original_name' => $document->original_name,
+                'mime_type' => $document->mime_type,
+                'page_count' => $document->page_count,
+                'photo_count' => $result['photo_count'],
+                'file_size_bytes' => $document->file_size_bytes,
+                'preview_url' => $previewUrl,
+            ],
+        ], Response::HTTP_CREATED);
+    }
+}

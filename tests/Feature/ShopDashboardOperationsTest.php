@@ -363,4 +363,36 @@ class ShopDashboardOperationsTest extends TestCase
             ->assertSee('<svg', false)
             ->assertSee('downloadPosterBtn', false);
     }
+
+    public function test_shop_owner_can_manage_passport_and_aadhar_pan_rates_from_pricing_page(): void
+    {
+        [$owner, $shop] = $this->setupShopOwner();
+
+        $this->actingAs($owner)
+            ->get(route('shop.pricing.index'))
+            ->assertOk()
+            ->assertSee('Passport Photo &amp; Aadhar / PAN Rates', false)
+            ->assertSee('Save Passport &amp; ID Rates', false);
+
+        $this->actingAs($owner)
+            ->put(route('shop.pricing.special-rates'), [
+                'passport_pricing_mode' => 'per_photo',
+                'price_per_sheet_a4' => 40,
+                'price_per_sheet_a3' => 80,
+                'price_per_photo' => 8,
+                'id_card_price' => 25,
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $shop->refresh();
+        $cfg = $shop->settings->effectivePassportConfig();
+        $this->assertSame('per_photo', $cfg['pricing_mode']);
+        $this->assertSame(40.0, (float) $cfg['price_per_sheet']['A4']);
+        $this->assertSame(80.0, (float) $cfg['price_per_sheet']['A3']);
+        $this->assertSame(8.0, (float) $cfg['price_per_photo']);
+        $this->assertSame(25.0, (float) $cfg['id_card_price']);
+        // Existing photo dimension defaults remain intact
+        $this->assertSame(35.0, (float) $cfg['photo_width_mm']);
+    }
 }

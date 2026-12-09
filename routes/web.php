@@ -68,20 +68,21 @@ Route::post('/contact', function (\Illuminate\Http\Request $request) {
 })->middleware('throttle:10,1')->name('contact.submit');
 
 Route::get('/download/print-agent', function () {
-    $path = base_path('python-agent/dist/PrintKaro-Agent.exe');
+    $path = \App\Services\AgentReleaseSyncService::resolveBinaryPath();
     if (!file_exists($path)) {
         try {
             app(\App\Services\AgentReleaseSyncService::class)->syncFromGitHub(true);
+            $path = \App\Services\AgentReleaseSyncService::resolveBinaryPath();
         } catch (\Throwable) {
             // Fall through to 404 if no GitHub Release is published yet
         }
     }
 
     if (!file_exists($path)) {
-        abort(404, 'PrintKaro-Agent.exe is not available on the server yet. Publish a GitHub Release or sync from Admin Settings.');
+        abort(404, 'EazyPrynt-Agent.exe is not available on the server yet. Publish a GitHub Release or sync from Admin Settings.');
     }
 
-    return response()->download($path, 'PrintKaro-Agent.exe', [
+    return response()->download($path, 'EazyPrynt-Agent.exe', [
         'Content-Type' => 'application/octet-stream',
     ]);
 })->name('agent.download');
@@ -198,6 +199,7 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::post('/pricing/rule', [PricingController::class, 'storeRule'])->name('pricing.rule');
             Route::put('/pricing/rule/{rule}', [PricingController::class, 'updateRule'])->name('pricing.rule.update');
             Route::delete('/pricing/rule/{rule}', [PricingController::class, 'destroyRule'])->name('pricing.rule.destroy');
+            Route::put('/pricing/special-rates', [PricingController::class, 'updateSpecialRates'])->name('pricing.special-rates');
             Route::post('/pricing/service', [PricingController::class, 'storeService'])->name('pricing.service');
             Route::post('/pricing/coupon', [PricingController::class, 'storeCoupon'])->name('pricing.coupon');
 

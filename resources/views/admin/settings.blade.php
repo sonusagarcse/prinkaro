@@ -120,7 +120,7 @@
         <div class="glass-card p-4 mb-4">
             <h5 class="fw-bold mb-1"><i class="bi bi-cloud-download text-primary me-2"></i>Windows Print Agent Auto-Sync (GitHub Releases)</h5>
             <p class="small text-muted mb-3">
-                Fetch the latest <code>PrintKaro-Agent.exe</code> from GitHub Releases directly onto this server so customers always download from your own domain.
+                Fetch the latest <code>EazyPrynt-Agent.exe</code> from GitHub Releases directly onto this server so customers always download from your own domain.
             </p>
             <form method="POST" action="{{ route('admin.agent.sync') }}" class="row g-2 align-items-end">
                 @csrf

@@ -63,6 +63,7 @@ Route::prefix('v1')->group(function () {
     Route::get('/shops/{slug}/printers', [CustomerPortalApiController::class, 'printers']);
     Route::post('/documents/upload', [CustomerPortalApiController::class, 'uploadDocument'])->middleware('throttle:30,1');
     Route::post('/documents/upload-id-card', [CustomerPortalApiController::class, 'uploadIdCard'])->middleware('throttle:30,1');
+    Route::post('/documents/upload-macro-print', [\App\Http\Controllers\Api\V1\MacroPrintController::class, 'upload'])->middleware('throttle:30,1');
     Route::get('/documents/{document}', [CustomerPortalApiController::class, 'showDocument']);
     Route::get('/documents/{document}/preview', [CustomerPortalApiController::class, 'previewDocument'])->name('api.v1.documents.preview');
     Route::post('/orders/calculate', [CustomerPortalApiController::class, 'calculateOrder'])->middleware('throttle:60,1');

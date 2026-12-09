@@ -4,7 +4,7 @@
 a = Analysis(
     ['C:/xampp/htdocs/print_project/python-agent/main.py'],
     pathex=[],
-    binaries=[],
+    binaries=[('C:/WINDOWS/System32/mfc140u.dll', '.'), ('C:/WINDOWS/System32/mfc140u.dll', 'pythonwin'), ('C:/WINDOWS/System32/mfc140.dll', '.'), ('C:/WINDOWS/System32/mfc140.dll', 'pythonwin'), ('C:/WINDOWS/System32/mfc140enu.dll', '.'), ('C:/WINDOWS/System32/mfc140enu.dll', 'pythonwin'), ('C:/WINDOWS/System32/vcruntime140.dll', '.'), ('C:/WINDOWS/System32/vcruntime140_1.dll', '.'), ('C:/WINDOWS/System32/msvcp140.dll', '.')],
     datas=[('C:/xampp/htdocs/print_project/python-agent/assets', 'assets')],
     hiddenimports=[],
     hookspath=[],

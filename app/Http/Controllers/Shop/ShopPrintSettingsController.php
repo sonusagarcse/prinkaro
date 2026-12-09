@@ -58,8 +58,8 @@ class ShopPrintSettingsController extends Controller
             'spacing_mm' => ['required', 'numeric', 'min:0', 'max:20'],
             'margin_mm' => ['required', 'numeric', 'min:2', 'max:30'],
             'cutting_gap_mm' => ['required', 'numeric', 'min:0', 'max:10'],
-            'price_per_sheet_a4' => ['required', 'numeric', 'min:0', 'max:1000'],
-            'price_per_sheet_a3' => ['required', 'numeric', 'min:0', 'max:2000'],
+            'price_per_sheet_a4' => ['nullable', 'numeric', 'min:0', 'max:1000'],
+            'price_per_sheet_a3' => ['nullable', 'numeric', 'min:0', 'max:2000'],
             'passport_pricing_mode' => ['nullable', 'in:per_sheet,per_photo'],
             'price_per_photo' => ['nullable', 'numeric', 'min:0', 'max:1000'],
             'id_card_price' => ['nullable', 'numeric', 'min:0', 'max:2000'],
@@ -85,6 +85,10 @@ class ShopPrintSettingsController extends Controller
         };
 
         $enabledSizes = array_values(array_intersect(['A4', 'A3'], $validated['passport_enabled_sizes'] ?? []));
+        $shop->loadMissing('settings');
+        $existingPassport = $shop->settings
+            ? $shop->settings->effectivePassportConfig()
+            : ShopSetting::defaultPassportConfig();
 
         $passportConfig = [
             'enabled_sizes' => !empty($enabledSizes) ? $enabledSizes : ['A4', 'A3'],
@@ -100,12 +104,12 @@ class ShopPrintSettingsController extends Controller
             'margin_mm' => (float) $validated['margin_mm'],
             'cutting_gap_mm' => (float) $validated['cutting_gap_mm'],
             'crop_mode' => 'center_cover',
-            'pricing_mode' => $validated['passport_pricing_mode'] ?? 'per_sheet',
-            'price_per_photo' => (float) ($validated['price_per_photo'] ?? 5),
-            'id_card_price' => (float) ($validated['id_card_price'] ?? 20),
+            'pricing_mode' => $validated['passport_pricing_mode'] ?? ($existingPassport['pricing_mode'] ?? 'per_sheet'),
+            'price_per_photo' => (float) ($validated['price_per_photo'] ?? ($existingPassport['price_per_photo'] ?? 5)),
+            'id_card_price' => (float) ($validated['id_card_price'] ?? ($existingPassport['id_card_price'] ?? 20)),
             'price_per_sheet' => [
-                'A4' => (float) $validated['price_per_sheet_a4'],
-                'A3' => (float) $validated['price_per_sheet_a3'],
+                'A4' => (float) ($validated['price_per_sheet_a4'] ?? ($existingPassport['price_per_sheet']['A4'] ?? 30)),
+                'A3' => (float) ($validated['price_per_sheet_a3'] ?? ($existingPassport['price_per_sheet']['A3'] ?? 60)),
             ],
         ];
 

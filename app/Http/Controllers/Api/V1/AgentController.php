@@ -914,10 +914,11 @@ class AgentController extends Controller
 
     public function version(): JsonResponse
     {
-        $exePath = base_path('python-agent/dist/PrintKaro-Agent.exe');
+        $exePath = \App\Services\AgentReleaseSyncService::resolveBinaryPath();
         if (!file_exists($exePath)) {
             try {
                 app(\App\Services\AgentReleaseSyncService::class)->syncFromGitHub(true);
+                $exePath = \App\Services\AgentReleaseSyncService::resolveBinaryPath();
             } catch (\Throwable) {
             }
         }
@@ -937,7 +938,7 @@ class AgentController extends Controller
                 'min_supported_version' => $minSupported,
                 'download_url' => $downloadUrl,
                 'sha256' => $sha256,
-                'release_notes' => "v{$latest}: Latest PrintKaro Windows Print Agent.",
+                'release_notes' => "v{$latest}: Latest EazyPrynt Windows Print Agent.",
                 'manifest' => $manifest,
                 'public_keys' => $crypto->publicVerificationKeys(),
             ],

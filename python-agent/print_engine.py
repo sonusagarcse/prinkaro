@@ -1,29 +1,117 @@
+from __future__ import annotations
+
+import ctypes
 import gc
 import logging
 from pathlib import Path
 from typing import Callable, Optional
-import pymupdf
-from PIL import Image, ImageWin
 
 from pdf_processor import PdfProcessor
 from printer_manager import PrinterManager
 
 logger = logging.getLogger("printkaro.print_engine")
 
-Image.MAX_IMAGE_PIXELS = 45_000_000  # Protect against image decompression bombs
-
+WIN32_IMPORT_ERROR: Optional[str] = None
 try:
     import win32con
     import win32gui
     import win32print
-    import win32ui
     HAS_WIN32_UI = True
-except ImportError:
+except ImportError as exc:
     win32con = None
     win32gui = None
     win32print = None
-    win32ui = None
     HAS_WIN32_UI = False
+    WIN32_IMPORT_ERROR = str(exc)
+    logger.error("Failed to import pywin32 print modules: %s", exc)
+
+try:
+    import win32ui
+except ImportError as exc:
+    win32ui = None
+    logger.warning("win32ui (MFC) unavailable (%s); using direct Win32 GDI wrapper.", exc)
+
+
+class _DOCINFOW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_int),
+        ("lpszDocName", ctypes.c_wchar_p),
+        ("lpszOutput", ctypes.c_wchar_p),
+        ("lpszDatatype", ctypes.c_wchar_p),
+        ("fwType", ctypes.c_uint32),
+    ]
+
+
+class _GdiPrinterDC:
+    """Pure Win32 GDI printer DC wrapper (no MFC / mfc140u.dll dependency)."""
+
+    _gdi32 = None
+
+    @classmethod
+    def _api(cls):
+        if cls._gdi32 is None:
+            gdi = ctypes.WinDLL("gdi32", use_last_error=True)
+            gdi.GetDeviceCaps.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            gdi.GetDeviceCaps.restype = ctypes.c_int
+            gdi.StartDocW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_DOCINFOW)]
+            gdi.StartDocW.restype = ctypes.c_int
+            gdi.StartPage.argtypes = [ctypes.c_void_p]
+            gdi.StartPage.restype = ctypes.c_int
+            gdi.EndPage.argtypes = [ctypes.c_void_p]
+            gdi.EndPage.restype = ctypes.c_int
+            gdi.EndDoc.argtypes = [ctypes.c_void_p]
+            gdi.EndDoc.restype = ctypes.c_int
+            gdi.DeleteDC.argtypes = [ctypes.c_void_p]
+            gdi.DeleteDC.restype = ctypes.c_int
+            cls._gdi32 = gdi
+        return cls._gdi32
+
+    def __init__(self, hdc: int):
+        if not hdc:
+            raise PrintEngineError("Failed to create Windows printer device context.")
+        self._hdc = int(hdc)
+
+    def GetHandleOutput(self) -> int:
+        return self._hdc
+
+    def GetDeviceCaps(self, index: int) -> int:
+        return int(self._api().GetDeviceCaps(ctypes.c_void_p(self._hdc), int(index)))
+
+    def StartDoc(self, doc_name: str) -> int:
+        di = _DOCINFOW(
+            cbSize=ctypes.sizeof(_DOCINFOW),
+            lpszDocName=str(doc_name or "EazyPrynt Job"),
+            lpszOutput=None,
+            lpszDatatype=None,
+            fwType=0,
+        )
+        res = int(self._api().StartDocW(ctypes.c_void_p(self._hdc), ctypes.byref(di)))
+        if res <= 0:
+            raise PrintEngineError(f"GDI StartDoc failed (error {ctypes.get_last_error()}).")
+        return res
+
+    def StartPage(self) -> int:
+        res = int(self._api().StartPage(ctypes.c_void_p(self._hdc)))
+        if res <= 0:
+            raise PrintEngineError(f"GDI StartPage failed (error {ctypes.get_last_error()}).")
+        return res
+
+    def EndPage(self) -> int:
+        res = int(self._api().EndPage(ctypes.c_void_p(self._hdc)))
+        if res <= 0:
+            raise PrintEngineError(f"GDI EndPage failed (error {ctypes.get_last_error()}).")
+        return res
+
+    def EndDoc(self) -> int:
+        res = int(self._api().EndDoc(ctypes.c_void_p(self._hdc)))
+        if res <= 0:
+            raise PrintEngineError(f"GDI EndDoc failed (error {ctypes.get_last_error()}).")
+        return res
+
+    def DeleteDC(self) -> None:
+        if self._hdc:
+            self._api().DeleteDC(ctypes.c_void_p(self._hdc))
+            self._hdc = 0
 
 
 class PrintEngineError(Exception):
@@ -56,6 +144,19 @@ class PrintEngine:
 
     def set_authorization_guard(self, auth_guard: Callable[[Optional[str]], None]) -> None:
         self.auth_guard = auth_guard
+
+    @staticmethod
+    def _trim_process_memory() -> None:
+        """Collect freed print buffers and trim Windows working-set RAM after heavy jobs."""
+        gc.collect()
+        try:
+            ctypes.windll.kernel32.SetProcessWorkingSetSize(
+                ctypes.c_void_p(-1),
+                ctypes.c_size_t(-1),
+                ctypes.c_size_t(-1),
+            )
+        except Exception:
+            pass
 
     @staticmethod
     def resolve_duplex_mode(configuration: dict) -> int:
@@ -109,7 +210,8 @@ class PrintEngine:
             )
 
         if not HAS_WIN32_UI:
-            raise PrintEngineError("pywin32 print spooler module is not available.")
+            detail = f" ({WIN32_IMPORT_ERROR})" if WIN32_IMPORT_ERROR else ""
+            raise PrintEngineError(f"pywin32 print spooler module is not available{detail}.")
 
         doc_title = f"EazyPrynt-{job_uid}" if job_uid else file_path.name
         if mime_type == "application/pdf" or file_path.suffix.lower() == ".pdf":
@@ -168,15 +270,20 @@ class PrintEngine:
                         duplex_val,
                     )
                     raw_dc = win32gui.CreateDC("WINSPOOL", printer_name, devmode)
-                    return win32ui.CreateDCFromHandle(raw_dc)
+                    if win32ui is not None:
+                        return win32ui.CreateDCFromHandle(raw_dc)
+                    return _GdiPrinterDC(raw_dc)
             finally:
                 win32print.ClosePrinter(handle)
         except Exception as exc:
             logger.warning("Failed to apply custom DEVMODE on '%s', falling back to default DC: %s", printer_name, exc)
 
-        hdc = win32ui.CreateDC()
-        hdc.CreatePrinterDC(printer_name)
-        return hdc
+        if win32ui is not None:
+            hdc = win32ui.CreateDC()
+            hdc.CreatePrinterDC(printer_name)
+            return hdc
+        raw_dc = win32gui.CreateDC("WINSPOOL", printer_name, None)
+        return _GdiPrinterDC(raw_dc)
 
     @staticmethod
     def _orient_image_for_dc(img: Image.Image, printable_w: int, printable_h: int, orientation: str) -> Image.Image:
@@ -226,8 +333,15 @@ class PrintEngine:
         copies: int,
         doc_title: str = "",
     ) -> str:
+        import pymupdf
+        from PIL import Image, ImageWin
+        Image.MAX_IMAGE_PIXELS = 45_000_000  # Protect against image decompression bombs
+
         total_pages = PdfProcessor.validate_pdf(pdf_path)
         page_indices = PdfProcessor.parse_page_range(configuration.get("page_range", "all"), total_pages)
+        from PIL import Image, ImageWin
+        Image.MAX_IMAGE_PIXELS = 45_000_000  # Protect against image decompression bombs
+
         orientation = configuration.get("orientation", "auto")
         scaling = str(configuration.get("scaling", "fit_to_page") or "fit_to_page")
 
@@ -274,7 +388,7 @@ class PrintEngine:
         finally:
             hdc.DeleteDC()
             doc.close()
-            gc.collect()
+            self._trim_process_memory()
 
         return self._verify_spooler_submission(printer_name, doc_title or pdf_path.name)
 
@@ -287,6 +401,9 @@ class PrintEngine:
         copies: int,
         doc_title: str = "",
     ) -> str:
+        from PIL import Image, ImageWin
+        Image.MAX_IMAGE_PIXELS = 45_000_000  # Protect against image decompression bombs
+
         orientation = configuration.get("orientation", "auto")
         scaling = str(configuration.get("scaling", "fit_to_page") or "fit_to_page")
         with Image.open(image_path) as src_img:
@@ -319,14 +436,14 @@ class PrintEngine:
         finally:
             hdc.DeleteDC()
             del img
-            gc.collect()
+            self._trim_process_memory()
 
         return self._verify_spooler_submission(printer_name, doc_title or image_path.name)
 
     def print_diagnostic_test_page(self, printer_name: str) -> str:
         """Render and submit a clean local diagnostic test page to verify printer GDI driver connectivity."""
         from datetime import datetime
-        from PIL import ImageDraw
+        from PIL import Image, ImageDraw
         from config import APP_VERSION, get_app_data_dir
 
         temp_dir = (get_app_data_dir() / "temp").resolve()

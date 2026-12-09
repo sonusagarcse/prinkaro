@@ -137,33 +137,11 @@
                     <input type="number" min="0" max="20" name="photos_per_row" class="form-control form-control-sm" value="{{ $passportConfig['photos_per_row'] ?? 0 }}">
                     <div class="form-text" style="font-size: 0.72rem;">How many passport photos to place in 1 horizontal row (set 0 for automatic fit).</div>
                 </div>
-                <div class="col-12">
-                    <label class="form-label small fw-semibold">Passport Pricing Mode</label>
-                    <select name="passport_pricing_mode" class="form-select form-select-sm">
-                        <option value="per_sheet" @selected(($passportConfig['pricing_mode'] ?? 'per_sheet') === 'per_sheet')>Charge Per Sheet (Fixed A4/A3 Sheet Price)</option>
-                        <option value="per_photo" @selected(($passportConfig['pricing_mode'] ?? 'per_sheet') === 'per_photo')>Charge Per Photo (Price × Photo Count)</option>
-                    </select>
-                    <div class="form-text" style="font-size: 0.72rem;">Choose whether to charge a fixed price per sheet or per individual passport photo.</div>
-                </div>
-                <div class="col-4">
-                    <label class="form-label small fw-semibold">A4 Sheet Price (₹)</label>
-                    <input type="number" step="0.01" name="price_per_sheet_a4" class="form-control form-control-sm" value="{{ $passportConfig['price_per_sheet']['A4'] ?? 30 }}">
-                    <div class="form-text" style="font-size: 0.72rem;">Used when charging Per Sheet.</div>
-                </div>
-                <div class="col-4">
-                    <label class="form-label small fw-semibold">A3 Sheet Price (₹)</label>
-                    <input type="number" step="0.01" name="price_per_sheet_a3" class="form-control form-control-sm" value="{{ $passportConfig['price_per_sheet']['A3'] ?? 60 }}">
-                    <div class="form-text" style="font-size: 0.72rem;">Used when charging Per Sheet.</div>
-                </div>
-                <div class="col-4">
-                    <label class="form-label small fw-semibold">Per Photo Price (₹)</label>
-                    <input type="number" step="0.01" name="price_per_photo" class="form-control form-control-sm" value="{{ $passportConfig['price_per_photo'] ?? 5 }}">
-                    <div class="form-text" style="font-size: 0.72rem;">Used when charging Per Photo.</div>
-                </div>
                 <div class="col-12 mt-2">
-                    <label class="form-label small fw-semibold">Aadhar / PAN Card (Front + Back A4 Sheet) Price (₹)</label>
-                    <input type="number" step="0.01" name="id_card_price" class="form-control form-control-sm" value="{{ $passportConfig['id_card_price'] ?? 20 }}">
-                    <div class="form-text" style="font-size: 0.72rem;">Fixed price per A4 sheet for Aadhar/PAN Front + Back horizontal print.</div>
+                    <div class="alert alert-light border d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 mb-0 small">
+                        <span class="text-muted"><i class="bi bi-tags me-1 text-primary"></i>Passport Photo &amp; Aadhar/PAN rates are now managed in <strong>Pricing &amp; Coupons</strong>.</span>
+                        <a href="{{ route('shop.pricing.index') }}" class="btn btn-outline-primary btn-sm">Open Pricing &amp; Coupons</a>
+                    </div>
                 </div>
             </div>
 

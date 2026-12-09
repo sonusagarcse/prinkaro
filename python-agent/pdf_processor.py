@@ -1,6 +1,5 @@
 import hashlib
 from pathlib import Path
-import pymupdf
 
 
 class PdfValidationError(Exception):
@@ -23,6 +22,7 @@ class PdfProcessor:
         if not file_path.exists() or file_path.stat().st_size == 0:
             raise PdfValidationError("Downloaded PDF file is empty or missing.")
         try:
+            import pymupdf
             doc = pymupdf.open(str(file_path))
             page_count = doc.page_count
             doc.close()

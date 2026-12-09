@@ -226,31 +226,74 @@
         $passportCfg = $shop->settings ? $shop->settings->effectivePassportConfig() : \App\Models\ShopSetting::defaultPassportConfig();
     @endphp
 
-    <!-- Top-Level Mode Selector -->
+    <!-- Top-Level Mode Selector (horizontally scrollable) -->
     <div class="md-card mb-3">
-        <div class="small fw-bold text-muted text-uppercase mb-2" style="letter-spacing: 0.04em;">Select Print Mode</div>
-        <div class="row g-2" id="topPrintModeTabs">
-            <div class="col-4">
-                <button type="button" class="btn btn-primary w-100 py-2 px-1 small fw-semibold mode-tab-btn active" data-mode="standard">
-                    <i class="bi bi-file-earmark-pdf d-block fs-5 mb-1"></i>
-                    PDF / Image
-                </button>
-            </div>
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <span class="small fw-bold text-muted text-uppercase" style="letter-spacing: 0.04em;">Select Print Mode</span>
+            <span class="small text-muted"><i class="bi bi-arrows-expand-horizontal me-1"></i>Scroll for more</span>
+        </div>
+        <div class="d-flex flex-nowrap overflow-auto gap-2 pb-1" id="topPrintModeTabs" style="scrollbar-width: thin;">
+            <button type="button" class="btn btn-primary py-2 px-3 small fw-semibold mode-tab-btn active flex-shrink-0" style="min-width: 118px;" data-mode="standard">
+                <i class="bi bi-file-earmark-pdf d-block fs-5 mb-1"></i>
+                PDF / Image
+            </button>
             @if($passportEnabled)
-            <div class="col-4">
-                <button type="button" class="btn btn-outline-primary w-100 py-2 px-1 small fw-semibold mode-tab-btn" data-mode="passport_photo">
-                    <i class="bi bi-person-bounding-box d-block fs-5 mb-1"></i>
-                    Passport Photo
-                </button>
-            </div>
+            <button type="button" class="btn btn-outline-primary py-2 px-3 small fw-semibold mode-tab-btn flex-shrink-0" style="min-width: 124px;" data-mode="passport_photo">
+                <i class="bi bi-person-bounding-box d-block fs-5 mb-1"></i>
+                Passport Photo
+            </button>
             @endif
-            <div class="col-4">
-                <button type="button" class="btn btn-outline-primary w-100 py-2 px-1 small fw-semibold mode-tab-btn" data-mode="id_card">
-                    <i class="bi bi-credit-card-2-front d-block fs-5 mb-1"></i>
-                    Aadhar / PAN
-                </button>
+            <button type="button" class="btn btn-outline-primary py-2 px-3 small fw-semibold mode-tab-btn flex-shrink-0" style="min-width: 118px;" data-mode="id_card">
+                <i class="bi bi-credit-card-2-front d-block fs-5 mb-1"></i>
+                Aadhar / PAN
+            </button>
+            <button type="button" class="btn btn-outline-primary py-2 px-3 small fw-semibold mode-tab-btn flex-shrink-0" style="min-width: 124px;" data-mode="macro_print">
+                <i class="bi bi-grid-3x3-gap d-block fs-5 mb-1"></i>
+                Macro Print
+            </button>
+        </div>
+    </div>
+
+    <!-- Macro Print Studio (Separate Module: Multi-Photo Auto A4 Page Packing) -->
+    <div class="md-card mb-3 d-none" id="macroPrintStudioCard">
+        <div class="d-flex align-items-center justify-content-between mb-2">
+            <div class="d-flex align-items-center gap-2">
+                <span class="badge bg-primary rounded-circle" style="width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;">1</span>
+                <span class="fw-bold">Macro Print (Multiple Photos Auto-Fit on A4)</span>
+            </div>
+            <span class="badge bg-primary-subtle text-primary" id="macroPageEstimateBadge">0 photos</span>
+        </div>
+        <p class="small text-muted mb-3">Ek saath 4–5 (ya zyada) photos select karein — sabhi A4 sheet par automatically adjust hongi aur extra photos next A4 page par chali jayengi.</p>
+        <div class="row g-2 mb-3 align-items-end">
+            <div class="col-md-7">
+                <label class="form-label small fw-semibold">Select Multiple Photos (JPG, PNG, WEBP, HEIC)</label>
+                <input type="file" id="macroPrintImagesInput" class="form-control form-control-sm" multiple accept=".jpg,.jpeg,.png,.webp,.heic,.heif">
+            </div>
+            <div class="col-md-5">
+                <label class="form-label small fw-semibold">Photos per A4 Page</label>
+                <select id="macroPerPageSelect" class="form-select form-select-sm">
+                    <option value="2">Large Layout (2 Photos / A4 Page)</option>
+                    <option value="4" selected>Auto Grid (4 Photos / A4 Page)</option>
+                    <option value="6">Compact Grid (6 Photos / A4 Page)</option>
+                    <option value="8">Dense Grid (8 Photos / A4 Page)</option>
+                    <option value="10">Mini Grid (10 Photos / A4 Page)</option>
+                    <option value="12">Micro Grid (12 Photos / A4 Page)</option>
+                </select>
             </div>
         </div>
+        <div id="macroThumbsRow" class="d-flex flex-wrap gap-2 mb-2 d-none"></div>
+        <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-2">
+            <div class="d-flex gap-2">
+                <button type="button" id="macroClearBtn" class="btn btn-outline-secondary btn-sm d-none">Clear Photos</button>
+                <button type="button" id="macroGenerateBtn" class="btn btn-primary btn-sm d-none">
+                    <i class="bi bi-magic me-1"></i>Prepare A4 PDF
+                </button>
+            </div>
+            <a id="macroPdfPreviewLink" href="#" target="_blank" class="btn btn-outline-primary btn-sm rounded-pill d-none">
+                <i class="bi bi-eye me-1"></i>Preview A4 PDF
+            </a>
+        </div>
+        <div id="macroPrintStatus" class="small text-muted"></div>
     </div>
 
     <!-- Aadhar / PAN Card (Front + Back Horizontal A4) -->
@@ -1535,9 +1578,22 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
 
             const mode = btn.dataset.mode;
             window.activeTopPrintMode = mode;
+            const macroStudio = document.getElementById('macroPrintStudioCard');
+            const editStudio = document.getElementById('editStudioCard');
             const pageRangeWrap = document.getElementById('pdfOnlyPageRange');
             const printSideEl = document.getElementById('printSide')?.closest('.col-12, .mb-3, .row > div');
-            if (mode === 'id_card') {
+            if (mode === 'macro_print') {
+                standardCard?.classList.add('d-none');
+                idCardStudio?.classList.add('d-none');
+                editStudio?.classList.add('d-none');
+                macroStudio?.classList.remove('d-none');
+                if (pageRangeWrap) pageRangeWrap.classList.remove('d-none');
+                if (printSideEl) printSideEl.classList.remove('d-none');
+                const paperSel = document.getElementById('paperSize');
+                if (paperSel) paperSel.value = 'A4';
+                if (typeof calculatePrice === 'function' && uploadedDocId) calculatePrice();
+            } else if (mode === 'id_card') {
+                macroStudio?.classList.add('d-none');
                 standardCard?.classList.add('d-none');
                 idCardStudio?.classList.remove('d-none');
                 if (pageRangeWrap) pageRangeWrap.classList.add('d-none');
@@ -1546,6 +1602,7 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
                 if (paperSel) paperSel.value = 'A4';
                 if (typeof calculatePrice === 'function' && uploadedDocId) calculatePrice();
             } else {
+                macroStudio?.classList.add('d-none');
                 idCardStudio?.classList.add('d-none');
                 standardCard?.classList.remove('d-none');
                 if (fileInputEl) {
@@ -1625,6 +1682,149 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
     });
     document.getElementById('orientation')?.addEventListener('change', () => {
         if (typeof drawStudioPreview === 'function') drawStudioPreview();
+    });
+})();
+
+// Isolated Macro Print Module (Multi-Photo Auto A4 Page Packing)
+(function () {
+    const inputEl = document.getElementById('macroPrintImagesInput');
+    const perPageEl = document.getElementById('macroPerPageSelect');
+    const thumbsRow = document.getElementById('macroThumbsRow');
+    const estimateBadge = document.getElementById('macroPageEstimateBadge');
+    const clearBtn = document.getElementById('macroClearBtn');
+    const generateBtn = document.getElementById('macroGenerateBtn');
+    const previewLink = document.getElementById('macroPdfPreviewLink');
+    const statusEl = document.getElementById('macroPrintStatus');
+
+    if (!inputEl) return;
+
+    let selectedFiles = [];
+
+    function renderSelectedState() {
+        const perPage = parseInt(perPageEl?.value || '4', 10) || 4;
+        const count = selectedFiles.length;
+        const estPages = count > 0 ? Math.ceil(count / perPage) : 0;
+        if (estimateBadge) {
+            estimateBadge.textContent = count > 0 ? `${count} photo(s) → ${estPages} A4 page(s)` : '0 photos';
+        }
+        if (thumbsRow) {
+            thumbsRow.innerHTML = '';
+            thumbsRow.classList.toggle('d-none', count === 0);
+            selectedFiles.forEach((file, idx) => {
+                const wrap = document.createElement('div');
+                wrap.className = 'position-relative border rounded overflow-hidden bg-light';
+                wrap.style.cssText = 'width:64px;height:64px;';
+                const img = document.createElement('img');
+                img.src = URL.createObjectURL(file);
+                img.alt = file.name;
+                img.style.cssText = 'width:100%;height:100%;object-fit:cover;';
+                img.onload = () => URL.revokeObjectURL(img.src);
+
+                const removeBtn = document.createElement('button');
+                removeBtn.type = 'button';
+                removeBtn.className = 'btn btn-danger btn-sm position-absolute top-0 end-0 p-0 d-flex align-items-center justify-content-center macro-remove-thumb-btn';
+                removeBtn.style.cssText = 'width:18px;height:18px;line-height:1;font-size:11px;border-radius:0 0 0 6px;';
+                removeBtn.setAttribute('aria-label', 'Remove photo');
+                removeBtn.title = 'Remove photo';
+                removeBtn.innerHTML = '<i class="bi bi-x"></i>';
+                removeBtn.addEventListener('click', async (e) => {
+                    e.stopPropagation();
+                    selectedFiles.splice(idx, 1);
+                    renderSelectedState();
+                    if (selectedFiles.length > 0) {
+                        await buildAndUploadMacroPdf();
+                    } else {
+                        uploadedDocId = null;
+                        uploadedDocToken = null;
+                        previewLink?.classList.add('d-none');
+                        if (statusEl) statusEl.textContent = '';
+                    }
+                });
+
+                const pageTag = document.createElement('span');
+                pageTag.className = 'badge bg-dark bg-opacity-75 position-absolute bottom-0 start-0';
+                pageTag.style.fontSize = '9px';
+                pageTag.textContent = `P${Math.floor(idx / perPage) + 1}`;
+                wrap.appendChild(img);
+                wrap.appendChild(removeBtn);
+                wrap.appendChild(pageTag);
+                thumbsRow.appendChild(wrap);
+            });
+        }
+        clearBtn?.classList.toggle('d-none', count === 0);
+        generateBtn?.classList.toggle('d-none', count === 0);
+    }
+
+    async function buildAndUploadMacroPdf() {
+        if (selectedFiles.length === 0) return;
+        const perPage = parseInt(perPageEl?.value || '4', 10) || 4;
+        if (statusEl) {
+            statusEl.innerHTML = '<span class="text-primary">Preparing A4 pages &amp; calculating price...</span>';
+        }
+        previewLink?.classList.add('d-none');
+
+        const fd = new FormData();
+        fd.append('shop_slug', shopSlug);
+        fd.append('per_page', String(perPage));
+
+        try {
+            for (const f of selectedFiles) {
+                const normalized = await window.normalizeUploadImageFile(f);
+                fd.append('images[]', normalized);
+            }
+            const res = await fetch(`${API_BASE}/documents/upload-macro-print`, {
+                method: 'POST',
+                headers: { 'Accept': 'application/json' },
+                body: fd,
+            });
+            const data = await res.json();
+            if (res.ok && data.success && data.data) {
+                uploadedDocId = data.data.id;
+                uploadedDocToken = data.data.upload_token || null;
+                if (previewLink && data.data.preview_url) {
+                    previewLink.href = data.data.preview_url;
+                    previewLink.classList.remove('d-none');
+                }
+                const paperSel = document.getElementById('paperSize');
+                if (paperSel) paperSel.value = 'A4';
+                if (statusEl) {
+                    statusEl.innerHTML = `<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>${data.data.photo_count} photos packed onto ${data.data.page_count} A4 page(s). Ready to Pay &amp; Print!</span>`;
+                }
+                if (typeof calculatePrice === 'function') await calculatePrice();
+            } else if (statusEl) {
+                statusEl.innerHTML = `<span class="text-danger">${data.message || 'Could not generate Macro Print PDF.'}</span>`;
+            }
+        } catch (err) {
+            if (statusEl) {
+                statusEl.innerHTML = `<span class="text-danger">${err?.message || 'Network error generating Macro Print PDF.'}</span>`;
+            }
+        }
+    }
+
+    inputEl.addEventListener('change', async () => {
+        const picked = Array.from(inputEl.files || []);
+        if (!picked.length) return;
+        selectedFiles = selectedFiles.concat(picked).slice(0, 24);
+        inputEl.value = '';
+        renderSelectedState();
+        await buildAndUploadMacroPdf();
+    });
+
+    perPageEl?.addEventListener('change', async () => {
+        renderSelectedState();
+        if (selectedFiles.length > 0) {
+            await buildAndUploadMacroPdf();
+        }
+    });
+
+    generateBtn?.addEventListener('click', buildAndUploadMacroPdf);
+
+    clearBtn?.addEventListener('click', () => {
+        selectedFiles = [];
+        inputEl.value = '';
+        previewLink?.classList.add('d-none');
+        if (statusEl) statusEl.textContent = '';
+        renderSelectedState();
     });
 })();
 </script>

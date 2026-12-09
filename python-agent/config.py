@@ -137,6 +137,7 @@ class AgentConfig:
     cash_sound_enabled: bool = True
     paused_until: str = ""
     default_printer: str = ""
+    skip_virtual_printers: bool = True
 
     @classmethod
     def config_path(cls) -> Path:

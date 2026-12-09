@@ -1,5 +1,6 @@
 import ctypes
 import sys
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from agent_worker import AgentWorker
@@ -102,11 +103,21 @@ def main() -> int:
         )
         return 0
 
-    if check_startup_update(api, config, logger):
-        return 0
-
     worker = AgentWorker(config, api, license_mgr, device_mgr, printer_mgr, print_engine, job_store, logger)
     window = MainWindow(config, api, license_mgr, printer_mgr, job_store, worker)
+
+    # Run signed update check asynchronously after UI loads so startup is never blocked by network latency
+    if config.trusted_public_keys:
+        from ui.main_window import UpdateCheckThread
+
+        def _deferred_update_check() -> None:
+            upd = UpdateCheckThread(api, config)
+            upd.update_ready.connect(window._on_update_available)
+            upd.failed.connect(lambda err: logger.warning(f"Deferred auto-update check skipped: {err}"))
+            window._startup_update_thread = upd
+            upd.start()
+
+        QTimer.singleShot(2500, _deferred_update_check)
 
     worker.start()
     start_in_tray = ("--tray" in sys.argv) or ("--minimized" in sys.argv)

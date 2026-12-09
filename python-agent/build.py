@@ -23,18 +23,18 @@ Compression=lzma
 SolidCompression=yes
 PrivilegesRequired=lowest
 SetupIconFile=assets\\printkaro.ico
-UninstallDisplayIcon={{app}}\\PrintKaro-Agent.exe
+UninstallDisplayIcon={{app}}\\EazyPrynt-Agent.exe
 
 [Files]
-Source: "dist\\PrintKaro-Agent\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "dist\\EazyPrynt-Agent\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{{group}}\\EazyPrynt Agent"; Filename: "{{app}}\\PrintKaro-Agent.exe"
-Name: "{{autodesktop}}\\EazyPrynt Agent"; Filename: "{{app}}\\PrintKaro-Agent.exe"
-Name: "{{userstartup}}\\EazyPrynt Agent"; Filename: "{{app}}\\PrintKaro-Agent.exe"; Parameters: "--tray"
+Name: "{{group}}\\EazyPrynt Agent"; Filename: "{{app}}\\EazyPrynt-Agent.exe"
+Name: "{{autodesktop}}\\EazyPrynt Agent"; Filename: "{{app}}\\EazyPrynt-Agent.exe"
+Name: "{{userstartup}}\\EazyPrynt Agent"; Filename: "{{app}}\\EazyPrynt-Agent.exe"; Parameters: "--tray"
 
 [Run]
-Filename: "{{app}}\\PrintKaro-Agent.exe"; Description: "Launch EazyPrynt Agent"; Flags: nowait postinstall skipifsilent
+Filename: "{{app}}\\EazyPrynt-Agent.exe"; Description: "Launch EazyPrynt Agent"; Flags: nowait postinstall skipifsilent
 """
     iss_path.write_text(iss_content, encoding="utf-8")
     return iss_path
@@ -78,14 +78,41 @@ def build(onedir: bool = False, with_installer: bool = False) -> None:
         mode_flag,
         "--windowed",
         "--name",
-        "PrintKaro-Agent",
+        "EazyPrynt-Agent",
         f"--icon={icon_file}",
         f"--add-data={assets_dir};assets",
-        str(root / "main.py"),
     ]
+
+    # Exclude unused heavy packages to keep EXE smaller, faster to extract, and lighter on RAM
+    for unused_mod in (
+        "numpy",
+        "pandas",
+        "matplotlib",
+        "scipy",
+        "tkinter",
+        "PySide6.QtQml",
+        "PySide6.QtQuick",
+        "PySide6.QtWebEngineCore",
+        "PySide6.QtWebEngineWidgets",
+        "PySide6.QtMultimedia",
+        "PySide6.Qt3DCore",
+        "PySide6.QtSql",
+    ):
+        cmd.extend(["--exclude-module", unused_mod])
+
+    # Ensure MFC / VC++ runtime DLLs are self-contained inside the agent package
+    system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    for dll_name in ("mfc140u.dll", "mfc140.dll", "mfc140enu.dll", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"):
+        dll_path = system32 / dll_name
+        if dll_path.exists():
+            cmd.append(f"--add-binary={dll_path};.")
+            if dll_name.startswith("mfc140"):
+                cmd.append(f"--add-binary={dll_path};pythonwin")
+
+    cmd.append(str(root / "main.py"))
     subprocess.check_call(cmd, cwd=str(root))
 
-    out_exe = (root / "dist" / "PrintKaro-Agent" / "PrintKaro-Agent.exe") if onedir else (root / "dist" / "PrintKaro-Agent.exe")
+    out_exe = (root / "dist" / "EazyPrynt-Agent" / "EazyPrynt-Agent.exe") if onedir else (root / "dist" / "EazyPrynt-Agent.exe")
     sign_binary_if_configured(out_exe)
     print(f"Build complete ({mode_flag}): {out_exe}")
 

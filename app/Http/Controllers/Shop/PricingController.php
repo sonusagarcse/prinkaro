@@ -7,6 +7,7 @@ use App\Models\Coupon;
 use App\Models\PricingRule;
 use App\Models\Service;
 use App\Models\Shop;
+use App\Models\ShopSetting;
 use App\Services\PricingService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -26,12 +27,16 @@ class PricingController extends Controller
         Gate::authorize('managePricing', $shop);
 
         $this->pricingService->ensureDefaultRules($shop);
+        $shop->load('settings');
 
         $rules = $shop->pricingRules()->with('printer')->orderBy('paper_size')->orderBy('print_mode')->get();
         $services = $shop->services()->latest()->get();
         $coupons = $shop->coupons()->latest()->get();
+        $passportConfig = $shop->settings
+            ? $shop->settings->effectivePassportConfig()
+            : ShopSetting::defaultPassportConfig();
 
-        return view('shop.pricing.index', compact('shop', 'rules', 'services', 'coupons'));
+        return view('shop.pricing.index', compact('shop', 'rules', 'services', 'coupons', 'passportConfig'));
     }
 
     public function storeRule(Request $request): RedirectResponse
@@ -108,6 +113,41 @@ class PricingController extends Controller
         $rule->delete();
 
         return back()->with('success', 'Pricing rule deleted.');
+    }
+
+    public function updateSpecialRates(Request $request): RedirectResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('managePricing', $shop);
+        $shop->load('settings');
+
+        $validated = $request->validate([
+            'passport_pricing_mode' => ['required', 'in:per_sheet,per_photo'],
+            'price_per_sheet_a4' => ['required', 'numeric', 'min:0', 'max:1000'],
+            'price_per_sheet_a3' => ['required', 'numeric', 'min:0', 'max:2000'],
+            'price_per_photo' => ['required', 'numeric', 'min:0', 'max:1000'],
+            'id_card_price' => ['required', 'numeric', 'min:0', 'max:2000'],
+        ]);
+
+        $passportConfig = $shop->settings
+            ? $shop->settings->effectivePassportConfig()
+            : ShopSetting::defaultPassportConfig();
+
+        $passportConfig['pricing_mode'] = $validated['passport_pricing_mode'];
+        $passportConfig['price_per_sheet'] = [
+            'A4' => (float) $validated['price_per_sheet_a4'],
+            'A3' => (float) $validated['price_per_sheet_a3'],
+        ];
+        $passportConfig['price_per_photo'] = (float) $validated['price_per_photo'];
+        $passportConfig['id_card_price'] = (float) $validated['id_card_price'];
+
+        ShopSetting::updateOrCreate(
+            ['shop_id' => $shop->id],
+            ['passport_config' => $passportConfig]
+        );
+
+        return back()->with('success', 'Passport Photo & Aadhar/PAN rates updated.');
     }
 
     public function storeService(Request $request): RedirectResponse

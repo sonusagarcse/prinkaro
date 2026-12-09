@@ -283,7 +283,9 @@ class AgentWorker(QThread):
 
                 now = time.time()
                 if not cached_printers or self._force_connect or (now - last_printer_refresh >= max(20, self.config.heartbeat_interval_sec)):
-                    cached_printers = self.printer_mgr.list_printers()
+                    cached_printers = self.printer_mgr.list_printers(
+                        skip_virtual=bool(getattr(self.config, "skip_virtual_printers", True))
+                    )
                     last_printer_refresh = now
                     self._check_printer_health(cached_printers)
                     printer_payload = [p.to_api_dict() for p in cached_printers]

@@ -512,6 +512,12 @@ class MainWindow(QMainWindow):
         row.addWidget(save_btn)
         row.addWidget(self.test_print_btn)
         layout.addLayout(row)
+
+        self.skip_virtual_cb = QCheckBox("Skip Virtual Printers (PDF, XPS, OneNote, Fax)")
+        self.skip_virtual_cb.setChecked(bool(getattr(self.config, "skip_virtual_printers", True)))
+        self.skip_virtual_cb.toggled.connect(self._toggle_skip_virtual)
+        layout.addWidget(self.skip_virtual_cb)
+
         self.tabs.addTab(tab, "Printers")
 
     def _build_license_tab(self) -> None:
@@ -653,7 +659,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self,
                 "Insecure Server URL",
-                "Please use HTTPS (https://...) for remote PrintKaro servers. HTTP is allowed only for localhost.",
+                "Please use HTTPS (https://...) for remote EazyPrynt servers. HTTP is allowed only for localhost.",
             )
             return
         self.config.server_url = server_url
@@ -748,6 +754,12 @@ class MainWindow(QMainWindow):
     def _toggle_start_minimized(self, checked: bool) -> None:
         self.config.start_minimized = bool(checked)
         self.config.save()
+
+    def _toggle_skip_virtual(self, checked: bool) -> None:
+        self.config.skip_virtual_printers = bool(checked)
+        save_config(self.config)
+        self._on_log("Virtual printers hidden." if checked else "Virtual printers shown.")
+        self.worker.force_sync()
 
     def _toggle_cash_sound(self, checked: bool) -> None:
         self.config.cash_sound_enabled = bool(checked)

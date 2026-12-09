@@ -242,6 +242,6 @@ class AgentApiTest extends TestCase
 
         $this->get(route('agent.download'))
             ->assertStatus(200)
-            ->assertHeader('content-disposition', 'attachment; filename=PrintKaro-Agent.exe');
+            ->assertHeader('content-disposition', 'attachment; filename=EazyPrynt-Agent.exe');
     }
 }

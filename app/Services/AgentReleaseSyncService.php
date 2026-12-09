@@ -18,7 +18,20 @@ class AgentReleaseSyncService
     ];
 
     /**
-     * Check GitHub Releases API for the latest PrintKaro-Agent.exe and sync it to local server storage.
+     * Resolve the local Windows agent executable path (prefers EazyPrynt-Agent.exe, falls back to legacy PrintKaro-Agent.exe).
+     */
+    public static function resolveBinaryPath(): string
+    {
+        $primary = base_path('python-agent/dist/EazyPrynt-Agent.exe');
+        if (file_exists($primary)) {
+            return $primary;
+        }
+        $legacy = base_path('python-agent/dist/PrintKaro-Agent.exe');
+        return file_exists($legacy) ? $legacy : $primary;
+    }
+
+    /**
+     * Check GitHub Releases API for the latest EazyPrynt-Agent.exe and sync it to local server storage.
      *
      * @return array{updated: bool, version: string, message: string}
      */
@@ -48,7 +61,7 @@ class AgentReleaseSyncService
             }
 
             $current = (string) SystemSetting::getValue('agent_latest_version', '1.0.0');
-            $destPath = $customDestPath ?? base_path('python-agent/dist/PrintKaro-Agent.exe');
+            $destPath = $customDestPath ?? base_path('python-agent/dist/EazyPrynt-Agent.exe');
 
             if (!$force && file_exists($destPath) && version_compare($tag, $current, '<=')) {
                 return [
@@ -109,7 +122,7 @@ class AgentReleaseSyncService
             return [
                 'updated' => true,
                 'version' => $tag,
-                'message' => "Synced PrintKaro-Agent.exe v{$tag} to server.",
+                'message' => "Synced EazyPrynt-Agent.exe v{$tag} to server.",
             ];
         });
     }

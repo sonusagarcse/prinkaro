@@ -3,8 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
-import pymupdf
-
 from pdf_processor import PdfProcessor
 
 
@@ -53,6 +51,8 @@ def extract_pass_pdf(
         raise ValueError("Cannot create pass PDF with zero printable pages.")
 
     output_pdf.parent.mkdir(parents=True, exist_ok=True)
+    import pymupdf
+
     src = pymupdf.open(str(source_pdf))
     out = pymupdf.open()
     try:
@@ -90,6 +90,8 @@ def extract_pass_pdf(
 def generate_calibration_pdf(output_pdf: Path, printer_name: str = "Printer", page_count: int = 4) -> Path:
     """Generate a numbered calibration PDF with TOP/BOTTOM and PASS 1/2 alignment indicators."""
     output_pdf.parent.mkdir(parents=True, exist_ok=True)
+    import pymupdf
+
     doc = pymupdf.open()
     try:
         for page_num in range(1, page_count + 1):
@@ -99,7 +101,7 @@ def generate_calibration_pdf(output_pdf: Path, printer_name: str = "Printer", pa
             side_label = "FRONT" if page_num % 2 == 1 else "BACK"
 
             page.insert_text((50, 50), "TOP EDGE  ^  ^  ^", fontsize=14, color=(0.1, 0.2, 0.7))
-            page.insert_text((50, 100), f"PRINTKARO DUPLEX CALIBRATION - {printer_name}", fontsize=15)
+            page.insert_text((50, 100), f"EAZYPRYNT DUPLEX CALIBRATION - {printer_name}", fontsize=15)
             page.insert_text((50, 140), f"PAGE {page_num} of {page_count}  |  SHEET {sheet_num} ({side_label})", fontsize=16)
             page.insert_text((50, 175), f"Expected: {pass_label}", fontsize=13, color=(0.2, 0.2, 0.2))
             page.insert_text((210, 420), f"[ PAGE {page_num} CENTER ]", fontsize=18)
@@ -128,6 +130,8 @@ class ManualDuplexEngine:
         config = dict(job_data.get("configuration") or {})
         odd_pages = job_data.get("odd_pages") or []
         if not odd_pages:
+            import pymupdf
+
             doc = pymupdf.open(str(source_pdf))
             total_pages = len(doc)
             doc.close()
@@ -172,6 +176,8 @@ class ManualDuplexEngine:
         even_order = profile.get("even_page_order", "normal")
         config = dict(job_data.get("configuration") or {})
         copies = max(1, int(config.get("copies") or job_data.get("copies") or 1))
+
+        import pymupdf
 
         doc = pymupdf.open(str(source_pdf))
         total_pages = len(doc)

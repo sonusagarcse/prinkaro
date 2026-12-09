@@ -88,7 +88,7 @@ def download_and_verify_update(
 
     update_dir = get_app_data_dir() / "update"
     update_dir.mkdir(parents=True, exist_ok=True)
-    target = (update_dir / "PrintKaro-Agent-new.exe").resolve()
+    target = (update_dir / "EazyPrynt-Agent-new.exe").resolve()
     if not target.is_relative_to(update_dir.resolve()):
         raise UpdateVerificationError("Unsafe update staging path.")
 

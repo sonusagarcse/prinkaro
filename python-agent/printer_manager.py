@@ -83,7 +83,7 @@ class PrinterManager:
             return "error"
         return "online"
 
-    def list_printers(self) -> list[PrinterInfo]:
+    def list_printers(self, skip_virtual: bool = False) -> list[PrinterInfo]:
         if not HAS_WIN32:
             return []
 
@@ -101,6 +101,8 @@ class PrinterManager:
             name = info.get("pPrinterName", "")
             driver = info.get("pDriverName", "")
             port = info.get("pPortName", "")
+            if skip_virtual and self.is_virtual_printer(name, driver, port):
+                continue
             status = self._map_status(info.get("Status", 0), info.get("Attributes", 0))
             devmode = info.get("pDevMode")
 
