@@ -102,25 +102,6 @@
                     </div>
                 </div>
             </div>
-
-            <div class="glass-card p-4 mt-4">
-                <h6 class="fw-bold mb-3"><i class="bi bi-youtube text-danger me-2"></i>How to Register Your Shop (YouTube Video)</h6>
-                <div class="row g-3">
-                    <div class="col-12">
-                        <label class="form-label small fw-semibold">Section Heading</label>
-                        <input type="text" name="frontend[onboarding_video_title]" class="form-control form-control-sm" value="{{ $site['onboarding_video_title'] ?? 'How to Register Your Shop' }}">
-                    </div>
-                    <div class="col-12">
-                        <label class="form-label small fw-semibold">Subtitle</label>
-                        <textarea name="frontend[onboarding_video_subtitle]" rows="2" class="form-control form-control-sm">{{ $site['onboarding_video_subtitle'] ?? '' }}</textarea>
-                    </div>
-                    <div class="col-12">
-                        <label class="form-label small fw-semibold">YouTube Video Link</label>
-                        <input type="url" name="frontend[onboarding_youtube_url]" class="form-control form-control-sm" value="{{ $site['onboarding_youtube_url'] ?? '' }}" placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/...">
-                        <div class="form-text small">Supports YouTube watch, Shorts, Share (`youtu.be`), or Embed URLs.</div>
-                    </div>
-                </div>
-            </div>
         </div>
 
         <div class="col-lg-6">
@@ -238,49 +219,9 @@
                 </div>
             </div>
 
-            <div class="glass-card p-4">
-                <h6 class="fw-bold mb-3"><i class="bi bi-headset text-danger me-2"></i>Contact &amp; Support Details</h6>
-                <div class="row g-3">
-                    <div class="col-md-6">
-                        <label class="form-label small fw-semibold">Helpline / WhatsApp</label>
-                        <input type="text" name="frontend[contact_phone]" class="form-control form-control-sm" value="{{ $site['contact_phone'] }}">
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label small fw-semibold">Support Email</label>
-                        <input type="email" name="frontend[contact_email]" class="form-control form-control-sm" value="{{ $site['contact_email'] }}">
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label small fw-semibold">Support Hours</label>
-                        <input type="text" name="frontend[contact_hours]" class="form-control form-control-sm" value="{{ $site['contact_hours'] }}">
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label small fw-semibold">Office Address / City</label>
-                        <input type="text" name="frontend[contact_address]" class="form-control form-control-sm" value="{{ $site['contact_address'] }}">
-                    </div>
-                    <div class="col-12">
-                        <label class="form-label small fw-semibold">Support Footer Note</label>
-                        <input type="text" name="frontend[contact_support_note]" class="form-control form-control-sm" value="{{ $site['contact_support_note'] }}">
-                    </div>
-                    <div class="col-12 pt-2 border-top">
-                        <div class="small fw-bold text-primary mb-1"><i class="bi bi-share-fill me-1"></i>Social Media Links (Contact &amp; Footer)</div>
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label small fw-semibold"><i class="bi bi-youtube text-danger me-1"></i>YouTube URL</label>
-                        <input type="url" name="frontend[social_youtube_url]" class="form-control form-control-sm" value="{{ $site['social_youtube_url'] ?? '' }}" placeholder="https://youtube.com/@eazyprynt">
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label small fw-semibold"><i class="bi bi-instagram text-danger me-1"></i>Instagram URL</label>
-                        <input type="url" name="frontend[social_instagram_url]" class="form-control form-control-sm" value="{{ $site['social_instagram_url'] ?? '' }}" placeholder="https://instagram.com/eazyprynt">
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label small fw-semibold"><i class="bi bi-facebook text-primary me-1"></i>Facebook URL</label>
-                        <input type="url" name="frontend[social_facebook_url]" class="form-control form-control-sm" value="{{ $site['social_facebook_url'] ?? '' }}" placeholder="https://facebook.com/eazyprynt">
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label small fw-semibold"><i class="bi bi-twitter-x me-1"></i>X (Twitter) URL</label>
-                        <input type="url" name="frontend[social_x_url]" class="form-control form-control-sm" value="{{ $site['social_x_url'] ?? '' }}" placeholder="https://x.com/eazyprynt">
-                    </div>
-                </div>
+            <div class="alert alert-light border small d-flex flex-wrap justify-content-between align-items-center gap-2 mb-0">
+                <span class="text-muted"><i class="bi bi-sliders me-1 text-primary"></i>YouTube Tutorial Video, Contact &amp; Social Media Links are managed in <strong>Platform Settings</strong>.</span>
+                <a href="{{ route('admin.settings') }}" class="btn btn-outline-primary btn-sm">Open Platform Settings</a>
             </div>
         </div>
     </div>

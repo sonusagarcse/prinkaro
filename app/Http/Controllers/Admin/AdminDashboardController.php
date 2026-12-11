@@ -296,13 +296,29 @@ class AdminDashboardController extends Controller
             ->sort()
             ->values();
         $pendingMigrations = $files->diff($ran)->values();
+        $site = \App\Services\SiteSettingsService::getFrontendSettings();
 
-        return view('admin.settings', compact('settings', 'pendingMigrations'));
+        return view('admin.settings', compact('settings', 'pendingMigrations', 'site'));
     }
 
     public function updateSettings(Request $request): RedirectResponse
     {
-        $request->validate([
+        $movedFrontendKeys = [
+            'onboarding_video_title',
+            'onboarding_video_subtitle',
+            'onboarding_youtube_url',
+            'contact_phone',
+            'contact_email',
+            'contact_hours',
+            'contact_address',
+            'contact_support_note',
+            'social_youtube_url',
+            'social_instagram_url',
+            'social_facebook_url',
+            'social_x_url',
+        ];
+
+        $rules = [
             'site_brand_name' => ['nullable', 'string', 'max:80'],
             'brand_logo' => ['nullable', 'file', 'mimes:png,jpg,jpeg,webp', 'max:2048'],
             'dashboard_brand_logo' => ['nullable', 'file', 'mimes:png,jpg,jpeg,webp', 'max:2048'],
@@ -314,7 +330,11 @@ class AdminDashboardController extends Controller
             'settings.default_tax_percent' => ['nullable', 'numeric', 'min:0', 'max:50'],
             'settings.maintenance_mode' => ['nullable', 'in:0,1'],
             'settings.support_email' => ['nullable', 'email', 'max:180'],
-        ]);
+        ];
+        foreach ($movedFrontendKeys as $fk) {
+            $rules["frontend.{$fk}"] = ['nullable', 'string', 'max:1000'];
+        }
+        $request->validate($rules);
 
         if ($request->filled('site_brand_name')) {
             SystemSetting::setValue('site_brand_name', trim((string) $request->input('site_brand_name')), 'frontend');
@@ -376,6 +396,16 @@ class AdminDashboardController extends Controller
             }
             SystemSetting::setValue($keyStr, $value, $group);
             $savedKeys[] = $keyStr;
+        }
+
+        $frontendInput = $request->input('frontend', []);
+        if (is_array($frontendInput)) {
+            foreach ($movedFrontendKeys as $fk) {
+                if (array_key_exists($fk, $frontendInput)) {
+                    SystemSetting::setValue($fk, (string) ($frontendInput[$fk] ?? ''), 'frontend', false);
+                    $savedKeys[] = $fk;
+                }
+            }
         }
         AuditLog::record('admin.settings.updated', $request->user(), null, null, ['keys' => $savedKeys], $request);
 

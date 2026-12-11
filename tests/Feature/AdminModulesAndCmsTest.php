@@ -43,13 +43,26 @@ class AdminModulesAndCmsTest extends TestCase
                     'site_brand_name' => 'PrintKaro Pro',
                     'announcement_banner' => 'Diwali Special: 20% Off Starter Plan!',
                     'hero_title_line1' => 'Smart QR Printing.',
-                    'contact_phone' => '+91 90000 11111',
-                    'contact_email' => 'care@printkaro.in',
                     'about_headline' => 'Built for Modern Print Shops',
                     'about_ceo_name' => 'Aarav Verma',
                     'about_ceo_message' => 'Empowering every local print shop.',
                     'about_coo_name' => 'Priya Nair',
                     'about_coo_message' => 'Delivering smooth daily operations.',
+                ],
+            ])
+            ->assertRedirect();
+
+        $this->actingAs($admin)
+            ->get(route('admin.settings'))
+            ->assertOk()
+            ->assertSee('How to Register Your Shop (YouTube Video)')
+            ->assertSee('Contact, Support &amp; Social Media Links', false);
+
+        $this->actingAs($admin)
+            ->put(route('admin.settings.update'), [
+                'frontend' => [
+                    'contact_phone' => '+91 90000 11111',
+                    'contact_email' => 'care@printkaro.in',
                     'onboarding_video_title' => 'How to Register Your Shop',
                     'onboarding_youtube_url' => 'https://youtu.be/dQw4w9WgXcQ',
                     'social_youtube_url' => 'https://youtube.com/@eazyprynt',

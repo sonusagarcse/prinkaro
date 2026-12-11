@@ -115,8 +115,76 @@
         </form>
     </div>
 
-    <!-- Right Column: Agent Auto-Sync & Database Migrations -->
+    <!-- Right Column: Video, Contact & Social, Agent Auto-Sync & Database Migrations -->
     <div class="col-lg-6">
+        <form method="POST" action="{{ route('admin.settings.update') }}" class="glass-card p-4 mb-4">
+            @csrf
+            @method('PUT')
+
+            <h5 class="fw-bold mb-1"><i class="bi bi-youtube text-danger me-2"></i>How to Register Your Shop (YouTube Video)</h5>
+            <p class="small text-muted mb-3">Displayed in a large widescreen player on the homepage after the 4-step automation section.</p>
+            <div class="row g-2 mb-3">
+                <div class="col-12">
+                    <label class="form-label small fw-semibold mb-1">Section Heading</label>
+                    <input type="text" name="frontend[onboarding_video_title]" class="form-control form-control-sm" value="{{ $site['onboarding_video_title'] ?? 'How to Register Your Shop' }}">
+                </div>
+                <div class="col-12">
+                    <label class="form-label small fw-semibold mb-1">Subtitle</label>
+                    <textarea name="frontend[onboarding_video_subtitle]" rows="2" class="form-control form-control-sm">{{ $site['onboarding_video_subtitle'] ?? '' }}</textarea>
+                </div>
+                <div class="col-12">
+                    <label class="form-label small fw-semibold mb-1">YouTube Video Link</label>
+                    <input type="url" name="frontend[onboarding_youtube_url]" class="form-control form-control-sm" value="{{ $site['onboarding_youtube_url'] ?? '' }}" placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/...">
+                </div>
+            </div>
+
+            <hr class="my-3">
+            <h5 class="fw-bold mb-1"><i class="bi bi-headset text-primary me-2"></i>Contact, Support &amp; Social Media Links</h5>
+            <p class="small text-muted mb-3">Shown on Contact page and public website footer.</p>
+            <div class="row g-2 mb-3">
+                <div class="col-md-6">
+                    <label class="form-label small fw-semibold mb-1">Helpline / WhatsApp</label>
+                    <input type="text" name="frontend[contact_phone]" class="form-control form-control-sm" value="{{ $site['contact_phone'] ?? '' }}">
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small fw-semibold mb-1">Support Email</label>
+                    <input type="email" name="frontend[contact_email]" class="form-control form-control-sm" value="{{ $site['contact_email'] ?? '' }}">
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small fw-semibold mb-1">Support Hours</label>
+                    <input type="text" name="frontend[contact_hours]" class="form-control form-control-sm" value="{{ $site['contact_hours'] ?? '' }}">
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small fw-semibold mb-1">Office Address / City</label>
+                    <input type="text" name="frontend[contact_address]" class="form-control form-control-sm" value="{{ $site['contact_address'] ?? '' }}">
+                </div>
+                <div class="col-12">
+                    <label class="form-label small fw-semibold mb-1">Support Footer Note</label>
+                    <input type="text" name="frontend[contact_support_note]" class="form-control form-control-sm" value="{{ $site['contact_support_note'] ?? '' }}">
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small fw-semibold mb-1"><i class="bi bi-youtube text-danger me-1"></i>YouTube URL</label>
+                    <input type="url" name="frontend[social_youtube_url]" class="form-control form-control-sm" value="{{ $site['social_youtube_url'] ?? '' }}" placeholder="https://youtube.com/@eazyprynt">
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small fw-semibold mb-1"><i class="bi bi-instagram text-danger me-1"></i>Instagram URL</label>
+                    <input type="url" name="frontend[social_instagram_url]" class="form-control form-control-sm" value="{{ $site['social_instagram_url'] ?? '' }}" placeholder="https://instagram.com/eazyprynt">
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small fw-semibold mb-1"><i class="bi bi-facebook text-primary me-1"></i>Facebook URL</label>
+                    <input type="url" name="frontend[social_facebook_url]" class="form-control form-control-sm" value="{{ $site['social_facebook_url'] ?? '' }}" placeholder="https://facebook.com/eazyprynt">
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small fw-semibold mb-1"><i class="bi bi-twitter-x me-1"></i>X (Twitter) URL</label>
+                    <input type="url" name="frontend[social_x_url]" class="form-control form-control-sm" value="{{ $site['social_x_url'] ?? '' }}" placeholder="https://x.com/eazyprynt">
+                </div>
+            </div>
+
+            <button type="submit" class="btn btn-pk-primary btn-sm w-100 py-2 fw-semibold">
+                <i class="bi bi-check2-circle me-1"></i> Save Video, Contact &amp; Social Settings
+            </button>
+        </form>
+
         <div class="glass-card p-4 mb-4">
             <h5 class="fw-bold mb-1"><i class="bi bi-cloud-download text-primary me-2"></i>Windows Print Agent Auto-Sync (GitHub Releases)</h5>
             <p class="small text-muted mb-3">
