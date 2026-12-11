@@ -50,6 +50,12 @@ class AdminModulesAndCmsTest extends TestCase
                     'about_ceo_message' => 'Empowering every local print shop.',
                     'about_coo_name' => 'Priya Nair',
                     'about_coo_message' => 'Delivering smooth daily operations.',
+                    'onboarding_video_title' => 'How to Register Your Shop',
+                    'onboarding_youtube_url' => 'https://youtu.be/dQw4w9WgXcQ',
+                    'social_youtube_url' => 'https://youtube.com/@eazyprynt',
+                    'social_instagram_url' => 'https://instagram.com/eazyprynt',
+                    'social_facebook_url' => 'https://facebook.com/eazyprynt',
+                    'social_x_url' => 'https://x.com/eazyprynt',
                 ],
             ])
             ->assertRedirect();
@@ -63,9 +69,24 @@ class AdminModulesAndCmsTest extends TestCase
             ->assertSee('id="epHeroShowcase"', false)
             ->assertSee('id="epHsPlayVoiceBtn"', false)
             ->assertSee('Easy Print par ₹40, ऑनलाइन पेमेंट प्राप्त हुए।')
+            ->assertSee('id="register-shop-video"', false)
+            ->assertSee('How to Register Your Shop')
+            ->assertSee('https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0', false)
+            ->assertSee('https://youtube.com/@eazyprynt', false)
+            ->assertSee('https://instagram.com/eazyprynt', false)
+            ->assertSee('https://facebook.com/eazyprynt', false)
+            ->assertSee('https://x.com/eazyprynt', false)
             ->assertSee('has-announcement', false)
             ->assertSee('Smart QR Printing.')
             ->assertSee('+91 90000 11111');
+
+        $this->get(route('contact'))
+            ->assertOk()
+            ->assertSee('ep-social-links', false)
+            ->assertSee('https://youtube.com/@eazyprynt', false)
+            ->assertSee('https://instagram.com/eazyprynt', false)
+            ->assertSee('https://facebook.com/eazyprynt', false)
+            ->assertSee('https://x.com/eazyprynt', false);
 
         // Announcement banner also appears consistently with shining blue highlight on About, Contact & Login
         $this->get(route('about'))

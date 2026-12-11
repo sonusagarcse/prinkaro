@@ -117,7 +117,7 @@ def _unprotect_token(stored: str) -> str:
 
 @dataclass
 class AgentConfig:
-    server_url: str = "http://localhost/print_project/public"
+    server_url: str = "https://eazyprynt.in"
     device_uid: str = ""
     device_name: str = ""
     device_token: str = ""

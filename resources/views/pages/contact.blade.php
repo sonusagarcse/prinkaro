@@ -35,6 +35,10 @@
                                 <div class="text-white-50">Location</div>
                                 <div class="fw-semibold">{{ $site['contact_address'] }}</div>
                             </div>
+                            <div class="pt-2">
+                                <div class="text-white-50 mb-2">Follow Us</div>
+                                @include('partials.social-links', ['variant' => 'dark', 'justify' => 'start'])
+                            </div>
                         </div>
                     </div>
                     <div class="mt-4 pt-3 border-top border-secondary small text-white-50">

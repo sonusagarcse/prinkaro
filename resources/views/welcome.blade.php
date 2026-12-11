@@ -711,6 +711,60 @@
     </div>
 </section>
 
+<!-- Large-Screen YouTube Walkthrough: How to Register Your Shop -->
+@php
+    $onboardingEmbedUrl = \App\Services\SiteSettingsService::youtubeEmbedUrl($site['onboarding_youtube_url'] ?? null);
+    $onboardingVideoTitle = $site['onboarding_video_title'] ?? 'How to Register Your Shop';
+    $onboardingVideoSubtitle = $site['onboarding_video_subtitle'] ?? 'Watch this quick step-by-step video to register your cyber cafe, connect your printer, and start accepting QR print orders in minutes.';
+@endphp
+<section id="register-shop-video" class="py-5 ep-reveal" style="background: #f8fafc;">
+    <div class="container py-2">
+        <div class="text-center mb-4">
+            <span class="d-inline-block rounded-pill px-3 py-1 mb-2 small fw-bold" style="background: rgba(255, 106, 0, 0.12); color: var(--brand-primary-orange); letter-spacing: 0.06em; font-size: 0.72rem;">
+                <i class="bi bi-play-circle-fill me-1"></i> VIDEO GUIDE
+            </span>
+            <h2 class="fw-extrabold mb-2" style="font-weight: 800; color: var(--brand-primary-blue);">
+                {{ $onboardingVideoTitle }}
+            </h2>
+            <p class="text-muted mb-0 mx-auto" style="max-width: 640px;">
+                {{ $onboardingVideoSubtitle }}
+            </p>
+        </div>
+
+        <div class="row justify-content-center">
+            <div class="col-12 col-lg-10 col-xl-9">
+                <div class="rounded-4 overflow-hidden shadow-lg border" style="background: #091d46; border-color: rgba(11, 59, 140, 0.18) !important;">
+                    @if($onboardingEmbedUrl)
+                        <div class="ratio ratio-16x9">
+                            <iframe
+                                src="{{ $onboardingEmbedUrl }}"
+                                title="{{ $onboardingVideoTitle }}"
+                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                                referrerpolicy="strict-origin-when-cross-origin"
+                                allowfullscreen
+                                loading="lazy"
+                                style="border: 0;"></iframe>
+                        </div>
+                    @else
+                        <div class="ratio ratio-16x9 d-flex align-items-center justify-content-center text-center text-white p-4" style="background: linear-gradient(135deg, #0B3B8C 0%, #092b66 70%, #FF6A00 160%);">
+                            <div class="d-flex flex-column align-items-center justify-content-center h-100">
+                                <div class="rounded-circle d-inline-flex align-items-center justify-content-center mb-3" style="width: 76px; height: 76px; background: rgba(255, 106, 0, 0.2); border: 2px solid rgba(255, 138, 61, 0.7);">
+                                    <i class="bi bi-youtube fs-1" style="color: #ff8a3d;"></i>
+                                </div>
+                                <h4 class="fw-bold mb-2">{{ $onboardingVideoTitle }}</h4>
+                                <p class="text-white-50 mb-3" style="max-width: 460px;">Tutorial video coming soon. Set your YouTube video link in <strong>Admin &rarr; Website CMS</strong> to display it here.</p>
+                                <a href="{{ route('register') }}" class="btn btn-sm px-4 py-2 rounded-pill fw-semibold text-white" style="background: var(--brand-primary-orange);">
+                                    Register Your Shop Now <i class="bi bi-arrow-right ms-1"></i>
+                                </a>
+                            </div>
+                        </div>
+                    @endif
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
 <section class="ep-section-band">
     <div class="container">
         <div class="dark-showcase p-4 p-lg-5 position-relative overflow-hidden ep-reveal" style="background: linear-gradient(135deg, #0B3B8C 0%, #092b66 65%, #FF6A00 140%); border: 1px solid rgba(255,255,255,0.12);">

@@ -32,6 +32,9 @@ class SiteSettingsService
             'demo_shop_name' => 'Imamganj Digital Cafe',
             'demo_file_name' => 'admit_card.pdf',
             'demo_amount' => '4',
+            'onboarding_video_title' => 'How to Register Your Shop',
+            'onboarding_video_subtitle' => 'Watch this quick step-by-step video to register your cyber cafe, connect your printer, and start accepting QR print orders in minutes.',
+            'onboarding_youtube_url' => '',
             'about_headline' => 'Built for Indian Cyber Cafes, CSCs & Xerox Counters',
             'about_subheadline' => 'EazyPrynt eliminates counter crowding, WhatsApp number-saving chaos, and USB pendrive virus risks by turning any existing Windows printer into an automated QR-to-Print kiosk.',
             'about_hardware_note' => 'Compatible with HP LaserJet 1020, Canon LBP2900B, Epson EcoTank L3250, Brother DCP, and any printer installed on Windows 10 or Windows 11.',
@@ -71,6 +74,10 @@ class SiteSettingsService
             'contact_hours' => '9:00 AM – 9:00 PM IST (Mon–Sat)',
             'contact_address' => 'Gaya, Bihar, India',
             'contact_support_note' => 'Remote 1-on-1 Windows Print Agent setup assistance available for all active shops.',
+            'social_youtube_url' => '',
+            'social_instagram_url' => '',
+            'social_facebook_url' => '',
+            'social_x_url' => '',
             'footer_tagline' => 'Scan. Upload. Pay. Print.',
             'seo_home_title' => 'EazyPrynt – QR Se Print Software for Cyber Cafe, CSC & Xerox Shops in India',
             'seo_home_description' => 'Stop WhatsApp & USB pendrive chaos at your print counter. Customers scan your shop QR code, upload PDF/Passport Photo/Aadhaar, pay via UPI, and print automatically via Windows Print Agent with 0% commission.',
@@ -108,6 +115,28 @@ class SiteSettingsService
     public static function brandName(): string
     {
         return self::getFrontendSettings()['site_brand_name'] ?: 'EazyPrynt';
+    }
+
+    public static function youtubeEmbedUrl(?string $rawUrl): ?string
+    {
+        $url = trim((string) $rawUrl);
+        if ($url === '') {
+            return null;
+        }
+        if (preg_match('~(?:youtube\.com/(?:watch\?(?:.*&)?v=|embed/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{6,20})~i', $url, $m)) {
+            return 'https://www.youtube.com/embed/' . $m[1] . '?rel=0';
+        }
+        return null;
+    }
+
+    public static function safeExternalUrl(?string $rawUrl): ?string
+    {
+        $url = trim((string) $rawUrl);
+        if ($url === '' || !filter_var($url, FILTER_VALIDATE_URL)) {
+            return null;
+        }
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+        return in_array($scheme, ['http', 'https'], true) ? $url : null;
     }
 
     public static function brandLogoUrl(): ?string
