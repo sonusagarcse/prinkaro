@@ -62,6 +62,7 @@ class ShopSetting extends Model
             'counts_by_size' => [
                 'A4' => [2, 4, 6, 9],
                 'A3' => [8],
+                '4x6' => [],
             ],
             'photo_width_mm' => 35,
             'photo_height_mm' => 45,
@@ -73,6 +74,7 @@ class ShopSetting extends Model
             'price_per_sheet' => [
                 'A4' => 30.00,
                 'A3' => 60.00,
+                '4x6' => 20.00,
             ],
         ];
     }
@@ -85,7 +87,19 @@ class ShopSetting extends Model
         $defaults = self::defaultPassportConfig();
         $custom = is_array($this->passport_config) ? $this->passport_config : [];
 
-        return array_replace_recursive($defaults, $custom);
+        $merged = array_replace_recursive($defaults, $custom);
+        if (isset($custom['enabled_sizes']) && is_array($custom['enabled_sizes'])) {
+            $merged['enabled_sizes'] = array_values($custom['enabled_sizes']);
+        }
+        if (isset($custom['counts_by_size']) && is_array($custom['counts_by_size'])) {
+            foreach (['A4', 'A3', '4x6'] as $sizeKey) {
+                if (array_key_exists($sizeKey, $custom['counts_by_size']) && is_array($custom['counts_by_size'][$sizeKey])) {
+                    $merged['counts_by_size'][$sizeKey] = array_values($custom['counts_by_size'][$sizeKey]);
+                }
+            }
+        }
+
+        return $merged;
     }
 
     /**

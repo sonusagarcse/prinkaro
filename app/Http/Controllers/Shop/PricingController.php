@@ -126,6 +126,7 @@ class PricingController extends Controller
             'passport_pricing_mode' => ['required', 'in:per_sheet,per_photo'],
             'price_per_sheet_a4' => ['required', 'numeric', 'min:0', 'max:1000'],
             'price_per_sheet_a3' => ['required', 'numeric', 'min:0', 'max:2000'],
+            'price_per_sheet_4x6' => ['nullable', 'numeric', 'min:0', 'max:1000'],
             'price_per_photo' => ['required', 'numeric', 'min:0', 'max:1000'],
             'id_card_price' => ['required', 'numeric', 'min:0', 'max:2000'],
         ]);
@@ -138,6 +139,7 @@ class PricingController extends Controller
         $passportConfig['price_per_sheet'] = [
             'A4' => (float) $validated['price_per_sheet_a4'],
             'A3' => (float) $validated['price_per_sheet_a3'],
+            '4x6' => (float) ($validated['price_per_sheet_4x6'] ?? ($passportConfig['price_per_sheet']['4x6'] ?? 20)),
         ];
         $passportConfig['price_per_photo'] = (float) $validated['price_per_photo'];
         $passportConfig['id_card_price'] = (float) $validated['id_card_price'];

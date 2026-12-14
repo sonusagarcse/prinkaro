@@ -19,16 +19,6 @@
     </form>
 </div>
 
-@if($errors->any())
-    <div class="alert alert-danger border-0 glass-card mb-4">
-        <ul class="mb-0 small">
-            @foreach($errors->all() as $error)
-                <li>{{ $error }}</li>
-            @endforeach
-        </ul>
-    </div>
-@endif
-
 <div class="row g-3 mb-4">
     <div class="col-md-3 col-sm-6">
         <div class="glass-card p-3 h-100">

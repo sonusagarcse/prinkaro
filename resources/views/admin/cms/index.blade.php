@@ -102,6 +102,23 @@
                     </div>
                 </div>
             </div>
+
+            <div class="glass-card p-4 mt-4">
+                <h6 class="fw-bold mb-1"><i class="bi bi-bar-chart-line text-primary me-2"></i>Homepage Stats Counter Strip</h6>
+                <p class="small text-muted mb-3">Numbers auto-count from 0 when scrolled into view (supports suffixes like <code>+</code> or <code>%</code>).</p>
+                <div class="row g-2">
+                    @foreach([1, 2, 3, 4] as $idx)
+                        <div class="col-4">
+                            <label class="form-label small fw-semibold mb-1">Stat {{ $idx }} Number</label>
+                            <input type="text" name="frontend[stat_{{ $idx }}_value]" class="form-control form-control-sm" value="{{ $site["stat_{$idx}_value"] ?? '' }}" placeholder="591+">
+                        </div>
+                        <div class="col-8">
+                            <label class="form-label small fw-semibold mb-1">Stat {{ $idx }} Label</label>
+                            <input type="text" name="frontend[stat_{{ $idx }}_label]" class="form-control form-control-sm" value="{{ $site["stat_{$idx}_label"] ?? '' }}" placeholder="Shops onboarded">
+                        </div>
+                    @endforeach
+                </div>
+            </div>
         </div>
 
         <div class="col-lg-6">

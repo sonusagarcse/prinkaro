@@ -715,6 +715,11 @@ class AgentController extends Controller
                 ]);
         }
 
+        if ($validated['status'] === PrintJob::STATUS_COMPLETED) {
+            $job->loadMissing('document');
+            app(\App\Services\DocumentService::class)->deleteIfAllPrintJobsCompleted($job->document);
+        }
+
         PrintJobLog::create([
             'print_job_id' => $job->id,
             'status' => $validated['status'],
@@ -924,7 +929,7 @@ class AgentController extends Controller
         }
 
         $sha256 = file_exists($exePath) ? hash_file('sha256', $exePath) : null;
-        $latest = (string) \App\Models\SystemSetting::getValue('agent_latest_version', '1.1.0');
+        $latest = (string) \App\Models\SystemSetting::getValue('agent_latest_version', '1.1.1');
         $downloadUrl = route('agent.download');
         $minSupported = (string) config('license.min_agent_version', '1.0.0');
 

@@ -1,11 +1,12 @@
 import ctypes
 import sys
+import threading
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from agent_worker import AgentWorker
 from api_client import PrintKaroApiClient
-from config import APP_VERSION, AgentConfig, get_app_data_dir
+from config import APP_VERSION, AgentConfig, create_desktop_shortcut, get_app_data_dir
 from device_manager import DeviceManager
 from job_queue import LocalJobStore
 from license_manager import LicenseManager
@@ -105,6 +106,18 @@ def main() -> int:
 
     worker = AgentWorker(config, api, license_mgr, device_mgr, printer_mgr, print_engine, job_store, logger)
     window = MainWindow(config, api, license_mgr, printer_mgr, job_store, worker)
+
+    # Auto-create Desktop shortcut on first run of packaged agent without blocking UI startup
+    if sys.platform == "win32" and getattr(sys, "frozen", False) and not config.desktop_shortcut_created:
+        def _ensure_first_run_shortcut() -> None:
+            try:
+                if create_desktop_shortcut():
+                    config.desktop_shortcut_created = True
+                    config.save()
+            except Exception as exc:
+                logger.warning(f"First-run desktop shortcut creation skipped: {exc}")
+
+        threading.Thread(target=_ensure_first_run_shortcut, daemon=True, name="ep-shortcut").start()
 
     # Run signed update check asynchronously after UI loads so startup is never blocked by network latency
     if config.trusted_public_keys:

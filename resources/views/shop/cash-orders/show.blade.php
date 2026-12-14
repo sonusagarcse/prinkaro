@@ -8,6 +8,15 @@
     $cfg = $item?->settings;
     $job = $order->printJobs->first();
     $isPending = $order->approval_status === \App\Models\Order::APPROVAL_PENDING && $order->payment_mode === \App\Models\Order::MODE_CASH;
+    $distinctModes = $order->items->map(fn ($it) => strtoupper((string) ($it->settings?->print_mode ?? 'bw')))->unique()->values();
+    $summaryModeLabel = $distinctModes->count() > 1 ? 'MIXED (' . $distinctModes->implode(' + ') . ')' : ($distinctModes->first() ?? strtoupper((string) ($cfg?->print_mode ?? 'bw')));
+    $summaryRangeLabel = $order->items->count() > 1
+        ? $order->items->map(fn ($it) => strtoupper((string) ($it->settings?->print_mode ?? 'bw')) . ': ' . ($it->settings?->page_range ?: 'all'))->implode(' | ')
+        : ($cfg?->page_range ?: 'all');
+    $totalSelectedPages = $order->items->sum('pages_count') ?: ($item?->pages_count ?? ($document?->page_count ?? 0));
+    $copiesCount = max(1, (int) ($item?->copies ?? 1));
+    $totalPrintedPages = $order->items->sum('printed_sides_count') ?: ($totalSelectedPages * $copiesCount);
+    $totalSheetsCount = $order->items->sum('sheets_count') ?: ($item?->sheets_count ?? 1);
 @endphp
 
 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-4">
@@ -30,7 +39,7 @@
             <div class="d-flex justify-content-between align-items-center mb-3">
                 <div>
                     <h6 class="fw-bold mb-0"><i class="bi bi-file-earmark-richtext me-1 text-primary"></i>Secure Document Preview</h6>
-                    <div class="small text-muted">{{ $document?->original_name ?? 'Missing document' }} ({{ $document?->page_count ?? 0 }} page(s))</div>
+                    <div class="small text-muted">{{ $document?->original_name ?? 'Missing document' }} ({{ $totalPrintedPages }} page(s){{ $copiesCount > 1 && $order->items->count() === 1 ? ' • ' . $totalSelectedPages . 'p × ' . $copiesCount . ' copies' : '' }})</div>
                 </div>
                 @if($documentAvailable)
                     <a href="{{ route('shop.cash-orders.document', [$order, $document]) }}" target="_blank" class="btn btn-outline-dark btn-sm">
@@ -44,6 +53,137 @@
                     <i class="bi bi-exclamation-triangle-fill me-1"></i>
                     <strong>Document Unavailable:</strong> The uploaded document file is missing or inaccessible in private storage. Approval is blocked.
                 </div>
+            @elseif($order->items->count() > 1)
+                <div class="alert alert-info py-2 small mb-3">
+                    <i class="bi bi-files me-1"></i>
+                    <strong>{{ $order->items->count() }} Print Items</strong> in this order — all will be queued for printing upon approval.
+                </div>
+                <div class="d-grid gap-3" style="max-height: 580px; overflow-y: auto;">
+                    @foreach($order->items as $idx => $orderItem)
+                        @php
+                            $docRow = $orderItem->document;
+                            $itemSet = $orderItem->settings;
+                            $itemMode = strtoupper((string) ($itemSet?->print_mode ?? 'bw'));
+                            $itemRange = $itemSet?->page_range ?: 'all';
+                        @endphp
+                        @if($docRow)
+                            <div class="border rounded p-2 bg-light">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-2">
+                                    <span class="small fw-semibold text-truncate">#{{ $idx + 1 }} &bull; {{ $docRow->original_name }} ({{ $orderItem->pages_count }}p)</span>
+                                    <div class="d-flex align-items-center gap-1">
+                                        <span class="badge {{ $itemMode === 'COLOR' ? 'bg-primary' : 'bg-dark' }}">{{ $itemMode }}</span>
+                                        <span class="badge bg-secondary-subtle text-dark border">Pages: {{ $itemRange }}</span>
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle">₹{{ number_format((float) $orderItem->total_price, 2) }}</span>
+                                        <a href="{{ route('shop.cash-orders.document', [$order, $docRow]) }}" target="_blank" class="btn btn-outline-dark btn-sm py-0 px-2">Full View</a>
+                                    </div>
+                                </div>
+                                @if(str_contains((string) $docRow->mime_type, 'pdf'))
+                                    <div id="multiPdfCanvasList-{{ $orderItem->id }}"
+                                         class="bg-white rounded p-2 border text-center cash-multi-pdf-box"
+                                         style="max-height: 360px; overflow-y: auto;"
+                                         data-pdf-url="{{ route('shop.cash-orders.document', [$order, $docRow]) }}"
+                                         data-page-range="{{ $itemRange }}"
+                                         data-orientation="{{ strtolower((string) ($itemSet?->orientation ?? 'auto')) }}"
+                                         data-print-mode="{{ strtolower((string) ($itemSet?->print_mode ?? 'bw')) }}"
+                                         data-fallback-id="multiPdfFallback-{{ $orderItem->id }}">
+                                        <div class="text-muted small py-3">Rendering pages ({{ $itemRange }}) in {{ $itemMode }}...</div>
+                                    </div>
+                                    <iframe id="multiPdfFallback-{{ $orderItem->id }}" src="{{ route('shop.cash-orders.document', [$order, $docRow]) }}" class="w-100 rounded border d-none" style="height: 300px;" title="Document {{ $idx + 1 }}"></iframe>
+                                @else
+                                    @php
+                                        $isItemBw = in_array(strtolower((string) ($itemSet?->print_mode ?? 'color')), ['bw', 'grayscale'], true);
+                                    @endphp
+                                    <div class="text-center">
+                                        <img src="{{ route('shop.cash-orders.document', [$order, $docRow]) }}" alt="Upload {{ $idx + 1 }}" class="img-fluid rounded shadow-sm" style="max-height: 300px; object-fit: contain; {{ $isItemBw ? 'filter: grayscale(100%);' : '' }}">
+                                    </div>
+                                @endif
+                            </div>
+                        @endif
+                    @endforeach
+                </div>
+                <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+                <script>
+                    (async function () {
+                        const boxes = document.querySelectorAll('.cash-multi-pdf-box');
+                        if (!boxes.length) return;
+
+                        function parseRange(rangeStr, total) {
+                            const s = String(rangeStr || 'all').trim().toLowerCase();
+                            if (!s || s === 'all') return Array.from({ length: total }, (_, i) => i + 1);
+                            const pages = [];
+                            s.split(',').forEach(part => {
+                                part = part.trim();
+                                if (part.includes('-')) {
+                                    const [a, b] = part.split('-').map(n => parseInt(n.trim(), 10));
+                                    if (!isNaN(a) && !isNaN(b)) {
+                                        for (let p = Math.max(1, a); p <= Math.min(total, b); p++) pages.push(p);
+                                    }
+                                } else {
+                                    const p = parseInt(part, 10);
+                                    if (!isNaN(p) && p >= 1 && p <= total) pages.push(p);
+                                }
+                            });
+                            return pages.length ? [...new Set(pages)] : Array.from({ length: total }, (_, i) => i + 1);
+                        }
+
+                        try {
+                            if (typeof pdfjsLib === 'undefined') throw new Error('PDF.js unavailable');
+                            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+                            const pdfCache = new Map();
+
+                            for (const box of boxes) {
+                                const pdfUrl = box.dataset.pdfUrl;
+                                const pageRange = box.dataset.pageRange || 'all';
+                                const orientation = box.dataset.orientation || 'auto';
+                                const printMode = box.dataset.printMode || 'bw';
+                                const fallback = document.getElementById(box.dataset.fallbackId);
+
+                                try {
+                                    if (!pdfCache.has(pdfUrl)) {
+                                        pdfCache.set(pdfUrl, await pdfjsLib.getDocument(pdfUrl).promise);
+                                    }
+                                    const pdf = pdfCache.get(pdfUrl);
+                                    const selected = parseRange(pageRange, pdf.numPages);
+                                    box.innerHTML = '';
+
+                                    for (const pageNum of selected) {
+                                        const page = await pdf.getPage(pageNum);
+                                        const baseVp = page.getViewport({ scale: 1 });
+                                        let extraRot = 0;
+                                        if (orientation === 'landscape' && baseVp.width < baseVp.height) extraRot = 90;
+                                        if (orientation === 'portrait' && baseVp.width > baseVp.height) extraRot = 90;
+
+                                        const vp = page.getViewport({ scale: 1.15, rotation: (page.rotate + extraRot) % 360 });
+                                        const wrap = document.createElement('div');
+                                        wrap.className = 'mb-2';
+                                        const lbl = document.createElement('div');
+                                        lbl.className = 'small text-muted mb-1 fw-semibold';
+                                        lbl.textContent = `Page ${pageNum} • ${printMode.toUpperCase()}`;
+                                        const canvas = document.createElement('canvas');
+                                        canvas.width = vp.width;
+                                        canvas.height = vp.height;
+                                        canvas.className = 'img-fluid bg-white rounded shadow-sm border';
+                                        if (printMode === 'bw' || printMode === 'grayscale') {
+                                            canvas.style.filter = 'grayscale(100%)';
+                                        }
+                                        wrap.appendChild(lbl);
+                                        wrap.appendChild(canvas);
+                                        box.appendChild(wrap);
+                                        await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+                                    }
+                                } catch (innerErr) {
+                                    box.classList.add('d-none');
+                                    fallback?.classList.remove('d-none');
+                                }
+                            }
+                        } catch (e) {
+                            boxes.forEach(box => {
+                                box.classList.add('d-none');
+                                document.getElementById(box.dataset.fallbackId)?.classList.remove('d-none');
+                            });
+                        }
+                    })();
+                </script>
             @elseif(str_contains((string) $document->mime_type, 'pdf'))
                 <div class="d-flex flex-wrap gap-2 mb-2 small">
                     <span class="badge bg-primary-subtle text-primary border border-primary-subtle">Pages: {{ $cfg?->page_range ?: 'all' }}</span>
@@ -123,14 +263,19 @@
                 </script>
             @else
                 <div class="d-flex flex-wrap gap-2 mb-2 small">
+                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle">Paper: {{ strtoupper($cfg?->paper_size ?? 'A4') }}</span>
+                    @if(($cfg?->print_category ?? '') === 'passport_photo' && !empty($cfg?->photo_count_per_sheet))
+                        <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">Passport Sheet: {{ (int) $cfg->photo_count_per_sheet }} Photos</span>
+                    @endif
                     <span class="badge bg-secondary-subtle text-dark border">Orientation: {{ ucfirst($cfg?->orientation ?? 'auto') }}</span>
                     <span class="badge bg-dark-subtle text-dark border">Mode: {{ strtoupper($cfg?->print_mode ?? 'color') }}</span>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle">Pages to Print: {{ $totalPrintedPages }} ({{ $copiesCount }} {{ $copiesCount === 1 ? 'copy' : 'copies' }})</span>
                 </div>
                 <div class="text-center bg-light rounded p-3 border" style="max-height: 540px; overflow: auto;">
                     @php
                         $isBwImg = in_array(strtolower((string) ($cfg?->print_mode ?? 'color')), ['bw', 'grayscale'], true);
                     @endphp
-                    <img id="cashDocImg" src="{{ route('shop.cash-orders.document', [$order, $document]) }}" alt="Customer Upload" class="img-fluid rounded shadow-sm" style="max-height: 460px; object-fit: contain; transition: transform 0.2s; {{ $isBwImg ? 'filter: grayscale(100%);' : '' }}">
+                    <img id="cashDocImg" src="{{ route('shop.cash-orders.document', [$order, $document]) }}?v={{ $document->updated_at?->timestamp ?? time() }}" alt="Customer Upload" class="img-fluid rounded shadow-sm bg-white border" style="max-height: 460px; object-fit: contain; transition: transform 0.2s; {{ $isBwImg ? 'filter: grayscale(100%);' : '' }}">
                     <div class="mt-2 d-flex justify-content-center gap-2">
                         <button type="button" class="btn btn-sm btn-outline-secondary" onclick="zoomCashImg(0.2)">Zoom +</button>
                         <button type="button" class="btn btn-sm btn-outline-secondary" onclick="zoomCashImg(-0.2)">Zoom -</button>
@@ -154,11 +299,11 @@
             <div class="d-grid gap-2 small mb-3">
                 <div class="d-flex justify-content-between"><span class="text-muted">Print Code</span><strong class="text-dark">{{ $order->print_code }}</strong></div>
                 <div class="d-flex justify-content-between"><span class="text-muted">Customer</span><strong>{{ $order->customer?->name ?? 'Walk-in / Guest' }} {{ $order->customer?->mobile ? '(' . $order->customer->mobile . ')' : '' }}</strong></div>
-                <div class="d-flex justify-content-between"><span class="text-muted">Pages &times; Copies</span><strong>{{ $item?->pages_count ?? 1 }} page(s) &times; {{ $item?->copies ?? 1 }} cop(y/ies)</strong></div>
-                <div class="d-flex justify-content-between"><span class="text-muted">Estimated Physical Sheets</span><strong>{{ $item?->sheets_count ?? 1 }} sheet(s)</strong></div>
-                <div class="d-flex justify-content-between"><span class="text-muted">Page Range</span><code>{{ $cfg?->page_range ?: 'all' }}</code></div>
+                <div class="d-flex justify-content-between"><span class="text-muted">Pages &times; Copies</span><strong>{{ $totalSelectedPages }} page(s) &times; {{ $copiesCount }} cop(y/ies) = {{ $totalPrintedPages }} page(s)</strong></div>
+                <div class="d-flex justify-content-between"><span class="text-muted">Estimated Physical Sheets</span><strong>{{ $totalSheetsCount }} sheet(s)</strong></div>
+                <div class="d-flex justify-content-between"><span class="text-muted">Page Range</span><code class="text-end">{{ $summaryRangeLabel }}</code></div>
                 <div class="d-flex justify-content-between"><span class="text-muted">Orientation</span><strong>{{ ucfirst($cfg?->orientation ?? 'auto') }}</strong></div>
-                <div class="d-flex justify-content-between"><span class="text-muted">Paper / Mode</span><strong>{{ strtoupper($cfg?->paper_size ?? 'A4') }} &bull; {{ strtoupper($cfg?->print_mode ?? 'bw') }}</strong></div>
+                <div class="d-flex justify-content-between"><span class="text-muted">Paper / Mode</span><strong>{{ strtoupper($cfg?->paper_size ?? 'A4') }} &bull; {{ $summaryModeLabel }}</strong></div>
                 <div class="d-flex justify-content-between"><span class="text-muted">Print Sides</span><strong>{{ $cfg?->formattedPrintSideLabel() ?? 'Single Side (Simplex)' }}</strong></div>
                 @php
                     $hasAutoDuplex = $shop->printers()->where('is_enabled', true)->whereHas('capabilities', fn ($q) => $q->where('supports_duplex', true))->exists();

@@ -184,4 +184,81 @@ class Shop extends Model
     {
         return url('/shop/' . $this->slug);
     }
+
+    /**
+     * Per-shop opening & closing schedule stored in opening_hours JSON column.
+     *
+     * @return array{schedule_enabled: bool, sunday_open: bool, open_time: string, close_time: string, closed_note: string, display: string}
+     */
+    public function getScheduleSettings(): array
+    {
+        $raw = is_array($this->opening_hours) ? $this->opening_hours : [];
+
+        return [
+            'schedule_enabled' => !empty($raw['schedule_enabled']),
+            'sunday_open' => array_key_exists('sunday_open', $raw) ? (bool) $raw['sunday_open'] : true,
+            'open_time' => (string) ($raw['open_time'] ?? '09:00'),
+            'close_time' => (string) ($raw['close_time'] ?? '21:00'),
+            'closed_note' => (string) ($raw['closed_note'] ?? 'Please visit again during our working hours.'),
+            'display' => (string) ($raw['display'] ?? '09:00 AM - 09:00 PM'),
+        ];
+    }
+
+    public function isCurrentlyClosed(?\Carbon\CarbonInterface $now = null): bool
+    {
+        $hours = $this->getScheduleSettings();
+        if (!$hours['schedule_enabled']) {
+            return false;
+        }
+
+        $istNow = ($now ?? now('Asia/Kolkata'))->copy()->setTimezone('Asia/Kolkata');
+        if (!$hours['sunday_open'] && $istNow->isSunday()) {
+            return true;
+        }
+
+        $openMins = self::timeToMinutes($hours['open_time']);
+        $closeMins = self::timeToMinutes($hours['close_time']);
+        if ($openMins === null || $closeMins === null || $openMins === $closeMins) {
+            return false;
+        }
+
+        $currentMins = ((int) $istNow->format('H')) * 60 + (int) $istNow->format('i');
+
+        if ($openMins < $closeMins) {
+            $isOpen = $currentMins >= $openMins && $currentMins < $closeMins;
+        } else {
+            // Overnight schedule (e.g. 10:00 to 02:00)
+            $isOpen = $currentMins >= $openMins || $currentMins < $closeMins;
+        }
+
+        return !$isOpen;
+    }
+
+    public static function formatTime12h(?string $hhmm): string
+    {
+        $val = trim((string) $hhmm);
+        if (!preg_match('/^\d{1,2}:\d{2}$/', $val)) {
+            return '—';
+        }
+
+        try {
+            return \Carbon\Carbon::createFromFormat('H:i', $val)->format('h:i A');
+        } catch (\Throwable) {
+            return $val;
+        }
+    }
+
+    private static function timeToMinutes(string $hhmm): ?int
+    {
+        if (!preg_match('/^(\d{1,2}):(\d{2})$/', trim($hhmm), $m)) {
+            return null;
+        }
+        $h = (int) $m[1];
+        $i = (int) $m[2];
+        if ($h < 0 || $h > 23 || $i < 0 || $i > 59) {
+            return null;
+        }
+
+        return ($h * 60) + $i;
+    }
 }

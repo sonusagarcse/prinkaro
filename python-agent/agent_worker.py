@@ -162,7 +162,7 @@ class AgentWorker(QThread):
             if now - meta["submitted_at"] < 3.0:
                 continue
             state, reason = self.printer_mgr.inspect_spooler_job(
-                meta["printer_name"], meta["spooler_id"], meta["doc_title"]
+                meta["printer_name"], meta["spooler_id"], meta["doc_title"], is_network=bool(meta.get("is_network", False))
             )
             if state == "active":
                 if now - meta["submitted_at"] < 600:
@@ -445,11 +445,13 @@ class AgentWorker(QThread):
                 self.job_store.upsert_job(
                     job_id, job_uid, doc_name, printer_name, "SUBMITTED_TO_SPOOLER", spooler_job_id=spooler_id
                 )
+                matched_p = self.printer_mgr.get_printer(printer_name or self.config.default_printer or "")
                 with self._state_lock:
                     self._pending_spooler_checks[job_id] = {
                         "job_uid": job_uid,
                         "doc_name": doc_name,
                         "printer_name": printer_name or self.config.default_printer or "",
+                        "is_network": bool(getattr(matched_p, "is_network", False)) if matched_p else False,
                         "spooler_id": spooler_id,
                         "doc_title": f"EazyPrynt-{job_uid}",
                         "submitted_at": time.time(),

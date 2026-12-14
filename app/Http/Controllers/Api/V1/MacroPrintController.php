@@ -22,7 +22,7 @@ class MacroPrintController extends Controller
     {
         $validated = $request->validate([
             'shop_slug' => ['required', 'string', 'exists:shops,slug'],
-            'images' => ['required', 'array', 'min:1', 'max:24'],
+            'images' => ['required', 'array', 'min:1', 'max:48'],
             'images.*' => ['required', 'file', 'mimes:jpg,jpeg,png', 'max:10240'],
             'per_page' => ['nullable', 'integer', 'in:2,4,6,8,10,12'],
         ]);
@@ -60,7 +60,7 @@ class MacroPrintController extends Controller
         try {
             Storage::disk('local')->put($storedPath, $pdfBytes);
 
-            $retentionHours = max(1, (int) SystemSetting::getValue('file_retention_hours', 1));
+            $retentionMinutes = SystemSetting::getDocumentRetentionMinutes();
             $document = Document::create([
                 'shop_id' => $shop->id,
                 'user_id' => $request->user()?->id,
@@ -72,7 +72,7 @@ class MacroPrintController extends Controller
                 'page_count' => $result['page_count'],
                 'file_hash' => hash('sha256', $pdfBytes),
                 'status' => 'processed',
-                'expires_at' => now()->addHours($retentionHours),
+                'expires_at' => now()->addMinutes($retentionMinutes),
             ]);
 
             $quota->commitStorageReservation($reservation, strlen($pdfBytes));

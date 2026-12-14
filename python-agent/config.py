@@ -17,7 +17,7 @@ except ImportError:
 
 
 APP_NAME = "EazyPrynt Agent"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 # Optional build-time pinned root ECDSA public keys {key_id: pem}
 PINNED_PUBLIC_KEYS: dict[str, str] = {}
 
@@ -70,8 +70,6 @@ def set_windows_autostart(enabled: bool) -> None:
 def create_desktop_shortcut() -> bool:
     if sys.platform != "win32":
         return False
-    desktop = Path.home() / "Desktop"
-    shortcut = str(desktop / "EazyPrynt Agent.lnk").replace("'", "''")
     icon = str(get_resource_path("assets/printkaro.ico")).replace("'", "''")
     if getattr(sys, "frozen", False):
         target = str(sys.executable).replace("'", "''")
@@ -82,7 +80,9 @@ def create_desktop_shortcut() -> bool:
         script = str(Path(__file__).resolve().parent / "main.py").replace("'", "''")
         args_line = f"$s.Arguments='\"{script}\"';"
     ps_cmd = (
-        f"$s=(New-Object -COM WScript.Shell).CreateShortcut('{shortcut}');"
+        "$desk=[Environment]::GetFolderPath('Desktop');"
+        "$lnk=Join-Path $desk 'EazyPrynt Agent.lnk';"
+        "$s=(New-Object -COM WScript.Shell).CreateShortcut($lnk);"
         f"$s.TargetPath='{target}';"
         f"{args_line}"
         f"$s.IconLocation='{icon}';"
@@ -93,6 +93,18 @@ def create_desktop_shortcut() -> bool:
         return True
     except Exception:
         return False
+
+
+def mask_license_key(code: str, visible_tail: int = 4) -> str:
+    """Mask a license key preserving dashes while exposing only the last `visible_tail` characters."""
+    raw = str(code or "").strip()
+    if not raw:
+        return ""
+    alnum_indices = [i for i, ch in enumerate(raw) if ch.isalnum()]
+    if len(alnum_indices) <= visible_tail:
+        return "*" * len(raw)
+    hide_upto = set(alnum_indices[:-visible_tail])
+    return "".join("*" if i in hide_upto else ch for i, ch in enumerate(raw))
 
 
 def _protect_token(token: str) -> str:
@@ -138,6 +150,7 @@ class AgentConfig:
     paused_until: str = ""
     default_printer: str = ""
     skip_virtual_printers: bool = True
+    desktop_shortcut_created: bool = False
 
     @classmethod
     def config_path(cls) -> Path:

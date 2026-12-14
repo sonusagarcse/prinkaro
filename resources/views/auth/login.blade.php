@@ -27,6 +27,13 @@
                         <h3 class="fw-bold mb-1">Sign in to your account</h3>
                         <p class="text-muted small mb-4">Access your Super Admin, Shop Owner, or Customer dashboard</p>
 
+                        @if(!empty($selectedPlan))
+                            <div class="alert alert-primary border-0 small mb-3">
+                                <i class="bi bi-bag-check-fill me-1"></i>
+                                Sign in to complete checkout for <strong>{{ $selectedPlan['name'] }} ({{ $selectedPlan['cycle_label'] }} &mdash; ₹{{ number_format((float) $selectedPlan['price'], 0) }})</strong>.
+                            </div>
+                        @endif
+
                         @if($errors->any())
                             <div class="alert alert-danger small">{{ $errors->first() }}</div>
                         @endif
@@ -51,7 +58,7 @@
                         </form>
 
                         <div class="text-center mt-4 small text-muted">
-                            New Cyber Cafe? <a href="{{ route('register') }}" class="fw-bold text-decoration-none" style="color: var(--rose-600);">Register your shop</a>
+                            New Cyber Cafe? <a href="{{ !empty($selectedPlan) ? route('register', ['plan' => $selectedPlan['slug'], 'cycle' => $selectedPlan['cycle']]) : route('register') }}" class="fw-bold text-decoration-none" style="color: var(--rose-600);">Register your shop</a>
                         </div>
                     </div>
                 </div>

@@ -190,7 +190,7 @@ class PrintEngine:
         printers = self.printer_manager.list_printers()
         target = None
         if printer_name:
-            target = next((p for p in printers if p.name == printer_name), None)
+            target = PrinterManager.match_printer_by_name(printers, printer_name)
             if target is None:
                 # Refuse silent fallback to default printer when a specific target printer was requested
                 raise PrintEngineError(f"Assigned printer '{printer_name}' not found on this machine.")
@@ -199,6 +199,11 @@ class PrintEngine:
 
         if target is None:
             raise PrintEngineError("No Windows printer available on this machine.")
+
+        is_network = bool(
+            getattr(target, "is_network", False)
+            or self.printer_manager.is_network_printer(target.name, target.driver_name, target.port_name)
+        )
 
         if target.status in ("offline", "error"):
             raise PrintEngineError(f"Printer '{target.name}' is currently {target.status}.")
@@ -215,13 +220,33 @@ class PrintEngine:
 
         doc_title = f"EazyPrynt-{job_uid}" if job_uid else file_path.name
         if mime_type == "application/pdf" or file_path.suffix.lower() == ".pdf":
-            return self._print_pdf_gdi(file_path, target.name, target.port_name, configuration, safe_copies, doc_title)
-        return self._print_image_gdi(file_path, target.name, target.port_name, configuration, safe_copies, doc_title)
+            return self._print_pdf_gdi(file_path, target.name, target.port_name, configuration, safe_copies, doc_title, is_network=is_network)
+        return self._print_image_gdi(file_path, target.name, target.port_name, configuration, safe_copies, doc_title, is_network=is_network)
+
+    @staticmethod
+    def _wrap_raw_dc(raw_dc: int):
+        if not raw_dc:
+            return None
+        if win32ui is not None:
+            try:
+                return win32ui.CreateDCFromHandle(raw_dc)
+            except Exception:
+                pass
+        return _GdiPrinterDC(raw_dc)
 
     def _create_printer_dc(self, printer_name: str, port_name: str, configuration: dict):
-        """Create a Windows GDI Printer DC with per-job DEVMODE (Orientation, PaperSize, Color, Duplex)."""
+        """Create a Windows GDI Printer DC with per-job DEVMODE and safe multi-tier LAN fallbacks."""
+        # Tier 1: Apply explicit DEVMODE (PaperSize, Orientation, Color, Duplex)
         try:
-            handle = win32print.OpenPrinter(printer_name)
+            open_defaults = None
+            use_access = getattr(win32print, "PRINTER_ACCESS_USE", None)
+            if use_access is not None:
+                open_defaults = {"DesiredAccess": use_access}
+            try:
+                handle = win32print.OpenPrinter(printer_name, open_defaults) if open_defaults else win32print.OpenPrinter(printer_name)
+            except Exception:
+                handle = win32print.OpenPrinter(printer_name)
+
             try:
                 info = win32print.GetPrinter(handle, 2)
                 devmode = info.get("pDevMode")
@@ -253,14 +278,18 @@ class PrintEngine:
                     devmode.Duplex = duplex_val
                     devmode.Fields |= getattr(win32con, "DM_DUPLEX", 0x1000)
 
-                    win32print.DocumentProperties(
-                        0,
-                        handle,
-                        printer_name,
-                        devmode,
-                        devmode,
-                        getattr(win32con, "DM_IN_BUFFER", 8) | getattr(win32con, "DM_OUT_BUFFER", 2),
-                    )
+                    try:
+                        win32print.DocumentProperties(
+                            0,
+                            handle,
+                            printer_name,
+                            devmode,
+                            devmode,
+                            getattr(win32con, "DM_IN_BUFFER", 8) | getattr(win32con, "DM_OUT_BUFFER", 2),
+                        )
+                    except Exception as dp_exc:
+                        logger.warning("DocumentProperties skipped on '%s' (%s); using raw devmode.", printer_name, dp_exc)
+
                     logger.info(
                         "Applied DEVMODE for printer=%s paper=%s orientation=%s mode=%s duplex=%s",
                         printer_name,
@@ -270,20 +299,44 @@ class PrintEngine:
                         duplex_val,
                     )
                     raw_dc = win32gui.CreateDC("WINSPOOL", printer_name, devmode)
-                    if win32ui is not None:
-                        return win32ui.CreateDCFromHandle(raw_dc)
-                    return _GdiPrinterDC(raw_dc)
+                    wrapped = self._wrap_raw_dc(raw_dc)
+                    if wrapped is not None:
+                        return wrapped
             finally:
                 win32print.ClosePrinter(handle)
         except Exception as exc:
-            logger.warning("Failed to apply custom DEVMODE on '%s', falling back to default DC: %s", printer_name, exc)
+            logger.warning("Tier-1 DEVMODE DC failed on '%s', trying default printer DC: %s", printer_name, exc)
 
+        # Tier 2a: Default MFC printer DC (no custom DEVMODE write)
         if win32ui is not None:
-            hdc = win32ui.CreateDC()
-            hdc.CreatePrinterDC(printer_name)
-            return hdc
-        raw_dc = win32gui.CreateDC("WINSPOOL", printer_name, None)
-        return _GdiPrinterDC(raw_dc)
+            try:
+                hdc = win32ui.CreateDC()
+                hdc.CreatePrinterDC(printer_name)
+                return hdc
+            except Exception as exc:
+                logger.warning("Tier-2a win32ui CreatePrinterDC failed on '%s': %s", printer_name, exc)
+
+        # Tier 2b: win32gui CreateDC with None devmode
+        try:
+            raw_dc = win32gui.CreateDC("WINSPOOL", printer_name, None)
+            wrapped = self._wrap_raw_dc(raw_dc)
+            if wrapped is not None:
+                return wrapped
+        except Exception as exc:
+            logger.warning("Tier-2b win32gui CreateDC(None) failed on '%s': %s", printer_name, exc)
+
+        # Tier 2c: Direct gdi32 CreateDCW fallback (bypasses pywin32 marshaling on exotic LAN drivers)
+        try:
+            gdi = ctypes.WinDLL("gdi32", use_last_error=True)
+            gdi.CreateDCW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_void_p]
+            gdi.CreateDCW.restype = ctypes.c_void_p
+            raw_dc = gdi.CreateDCW("WINSPOOL", printer_name, None, None)
+            if raw_dc:
+                return _GdiPrinterDC(int(raw_dc))
+        except Exception as exc:
+            logger.warning("Tier-2c gdi32 CreateDCW fallback failed on '%s': %s", printer_name, exc)
+
+        raise PrintEngineError(f"Unable to open Windows print device context for '{printer_name}'.")
 
     @staticmethod
     def _orient_image_for_dc(img: Image.Image, printable_w: int, printable_h: int, orientation: str) -> Image.Image:
@@ -332,6 +385,7 @@ class PrintEngine:
         configuration: dict,
         copies: int,
         doc_title: str = "",
+        is_network: bool = False,
     ) -> str:
         import pymupdf
         from PIL import Image, ImageWin
@@ -390,7 +444,7 @@ class PrintEngine:
             doc.close()
             self._trim_process_memory()
 
-        return self._verify_spooler_submission(printer_name, doc_title or pdf_path.name)
+        return self._verify_spooler_submission(printer_name, doc_title or pdf_path.name, is_network=is_network)
 
     def _print_image_gdi(
         self,
@@ -400,6 +454,7 @@ class PrintEngine:
         configuration: dict,
         copies: int,
         doc_title: str = "",
+        is_network: bool = False,
     ) -> str:
         from PIL import Image, ImageWin
         Image.MAX_IMAGE_PIXELS = 45_000_000  # Protect against image decompression bombs
@@ -438,7 +493,7 @@ class PrintEngine:
             del img
             self._trim_process_memory()
 
-        return self._verify_spooler_submission(printer_name, doc_title or image_path.name)
+        return self._verify_spooler_submission(printer_name, doc_title or image_path.name, is_network=is_network)
 
     def print_diagnostic_test_page(self, printer_name: str) -> str:
         """Render and submit a clean local diagnostic test page to verify printer GDI driver connectivity."""
@@ -476,7 +531,7 @@ class PrintEngine:
             test_png.unlink(missing_ok=True)
 
     @staticmethod
-    def _verify_spooler_submission(printer_name: str, doc_title: str = "") -> str:
+    def _verify_spooler_submission(printer_name: str, doc_title: str = "", is_network: bool = False) -> str:
         try:
             handle = win32print.OpenPrinter(printer_name)
             try:
@@ -491,11 +546,14 @@ class PrintEngine:
                     if target_job is None:
                         target_job = jobs[-1]
                     status = target_job.get("Status", 0)
-                    err_mask = (
-                        getattr(win32print, "JOB_STATUS_ERROR", 0x02)
-                        | getattr(win32print, "JOB_STATUS_OFFLINE", 0x20)
-                        | getattr(win32print, "JOB_STATUS_PAPEROUT", 0x40)
-                    )
+                    if is_network:
+                        err_mask = getattr(win32print, "JOB_STATUS_ERROR", 0x02)
+                    else:
+                        err_mask = (
+                            getattr(win32print, "JOB_STATUS_ERROR", 0x02)
+                            | getattr(win32print, "JOB_STATUS_OFFLINE", 0x20)
+                            | getattr(win32print, "JOB_STATUS_PAPEROUT", 0x40)
+                        )
                     if status & err_mask:
                         raise PrintEngineError(f"Spooler flagged printer error (status={status}).")
                     return str(target_job.get("JobId", "SPOOL-SUBMITTED"))

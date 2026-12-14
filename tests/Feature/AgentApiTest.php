@@ -151,8 +151,23 @@ class AgentApiTest extends TestCase
             'spooler_job_id' => '42',
         ])->assertStatus(200);
         $this->assertEquals(PrintJob::STATUS_COMPLETED, $job->fresh()->status);
+        $this->assertSame('deleted', $doc->fresh()->status);
+        \Illuminate\Support\Facades\Storage::disk('local')->assertMissing($doc->stored_path);
 
         // Cash order notifications & approval via Windows Print Agent (even with browser closed)
+        $cashDocPath = "private/shops/{$shop->id}/documents/cash_sample.pdf";
+        \Illuminate\Support\Facades\Storage::disk('local')->put($cashDocPath, '%PDF-1.4 cash sample');
+        $cashDoc = \App\Models\Document::create([
+            'shop_id' => $shop->id,
+            'original_name' => 'cash_sample.pdf',
+            'stored_name' => 'cash_sample.pdf',
+            'stored_path' => $cashDocPath,
+            'mime_type' => 'application/pdf',
+            'file_size_bytes' => 22,
+            'page_count' => 1,
+            'file_hash' => hash('sha256', '%PDF-1.4 cash sample'),
+            'status' => 'processed',
+        ]);
         $shop->settings()->updateOrCreate(['shop_id' => $shop->id], ['cash_payment_enabled' => true, 'online_payment_enabled' => true]);
         $cashOrder = \App\Models\Order::create([
             'order_number' => 'PKO-AGENT-CASH-1',
@@ -167,7 +182,7 @@ class AgentApiTest extends TestCase
         ]);
         \App\Models\OrderItem::create([
             'order_id' => $cashOrder->id,
-            'document_id' => $doc->id,
+            'document_id' => $cashDoc->id,
             'pages_count' => 1,
             'copies' => 1,
             'unit_price' => 15,

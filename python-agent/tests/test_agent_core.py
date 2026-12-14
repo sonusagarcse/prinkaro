@@ -335,3 +335,83 @@ def test_transfer_token_activation_sends_real_ecdsa_public_key(tmp_path: Path, m
     assert cfg.device_token == "dev_tok_transferred"
     assert api.activate_transfer.called
     assert "BEGIN PUBLIC KEY" in dev_mgr.get_or_create_device_public_key()
+
+
+def test_network_printer_detection_status_tolerance_and_name_matching(monkeypatch):
+    import printer_manager as pm
+
+    assert pm.PrinterManager.is_network_printer("Canon iR-ADV 6275", "Canon Driver", "WSD-123456") is True
+    assert pm.PrinterManager.is_network_printer("Epson L8050", "EPSON", "IP_192.168.1.50") is True
+    assert pm.PrinterManager.is_network_printer(r"\\COUNTER-PC\HP LaserJet", "HP", r"\\COUNTER-PC\HP") is True
+    assert pm.PrinterManager.is_network_printer("EPSON L805 Series", "EPSON", "USB001") is False
+
+    # USB printers stay strict on offline/paper-out flags; LAN printers stay online unless WORK_OFFLINE attribute is set
+    assert pm.PrinterManager._map_status(0x80, attributes=0, is_network=False) == "offline"
+    assert pm.PrinterManager._map_status(0x10, attributes=0, is_network=False) == "error"
+    assert pm.PrinterManager._map_status(0x80 | 0x1000 | 0x10, attributes=0, is_network=True) == "online"
+    assert pm.PrinterManager._map_status(0, attributes=0x400, is_network=True) == "offline"
+
+    printers = [
+        PrinterInfo(name="USB Printer", port_name="USB001", is_network=False),
+        PrinterInfo(name=r"\\SHOP-PC\Canon iR-ADV 6275", port_name="WSD-99", is_network=True),
+    ]
+    assert pm.PrinterManager.match_printer_by_name(printers, "canon ir-adv 6275") is printers[1]
+    assert pm.PrinterManager.match_printer_by_name(printers, r"\\shop-pc\CANON iR-ADV 6275") is printers[1]
+    assert pm.PrinterManager.match_printer_by_name(printers, "Missing Printer") is None
+
+
+def test_network_spooler_verification_ignores_transient_offline_but_fails_real_error(monkeypatch):
+    import print_engine as pe
+
+    fake_win32 = MagicMock()
+    fake_win32.OpenPrinter.return_value = 123
+    fake_win32.JOB_STATUS_ERROR = 0x02
+    fake_win32.JOB_STATUS_OFFLINE = 0x20
+    fake_win32.JOB_STATUS_PAPEROUT = 0x40
+
+    # Transient JOB_STATUS_OFFLINE (0x20) on LAN printer should be accepted so spooler wakes printer
+    fake_win32.EnumJobs.return_value = [{"JobId": 55, "pDocument": "EazyPrynt-TEST", "Status": 0x20}]
+    monkeypatch.setattr(pe, "win32print", fake_win32)
+
+    assert pe.PrintEngine._verify_spooler_submission(r"\\PC\Canon", "EazyPrynt-TEST", is_network=True) == "55"
+    with pytest.raises(pe.PrintEngineError, match="Spooler flagged printer error"):
+        pe.PrintEngine._verify_spooler_submission("USB Printer", "EazyPrynt-TEST", is_network=False)
+
+    # Real JOB_STATUS_ERROR (0x02) must still fail on network printer too
+    fake_win32.EnumJobs.return_value = [{"JobId": 56, "pDocument": "EazyPrynt-TEST", "Status": 0x02}]
+    with pytest.raises(pe.PrintEngineError, match="Spooler flagged printer error"):
+        pe.PrintEngine._verify_spooler_submission(r"\\PC\Canon", "EazyPrynt-TEST", is_network=True)
+
+
+def test_print_engine_dc_falls_back_cleanly_to_raw_winspool_dc(monkeypatch):
+    import print_engine as pe
+
+    mgr = MagicMock()
+    engine = pe.PrintEngine(mgr)
+
+    fake_win32print = MagicMock()
+    fake_win32print.OpenPrinter.side_effect = RuntimeError("Access denied on network RPC DEVMODE")
+    fake_win32ui = MagicMock()
+    fake_win32ui.CreateDC.return_value.CreatePrinterDC.side_effect = RuntimeError("MFC CreatePrinterDC failed")
+    fake_win32ui.CreateDCFromHandle.side_effect = RuntimeError("MFC handle wrap unavailable")
+    fake_win32gui = MagicMock()
+    fake_win32gui.CreateDC.return_value = 987654
+
+    monkeypatch.setattr(pe, "win32print", fake_win32print)
+    monkeypatch.setattr(pe, "win32ui", fake_win32ui)
+    monkeypatch.setattr(pe, "win32gui", fake_win32gui)
+
+    dc = engine._create_printer_dc(r"\\SHOP-PC\Canon", "WSD-123", {"paper_size": "A4"})
+    assert isinstance(dc, pe._GdiPrinterDC)
+    assert dc.GetHandleOutput() == 987654
+    fake_win32gui.CreateDC.assert_called_once_with("WINSPOOL", r"\\SHOP-PC\Canon", None)
+
+
+def test_mask_license_key_exposes_only_last_4_digits():
+    from config import mask_license_key
+
+    assert mask_license_key("PKR-ABCD-EFGH-1234") == "***-****-****-1234"
+    assert mask_license_key("PK-2026-00099") == "**-****-*0099"
+    assert mask_license_key("12345678") == "****5678"
+    assert mask_license_key("") == ""
+    assert AgentConfig().desktop_shortcut_created is False

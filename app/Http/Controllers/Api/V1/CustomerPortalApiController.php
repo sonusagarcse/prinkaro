@@ -182,7 +182,7 @@ class CustomerPortalApiController extends Controller
         try {
             Storage::disk('local')->put($storedPath, $pngBytes);
 
-            $retentionHours = max(1, (int) \App\Models\SystemSetting::getValue('file_retention_hours', 1));
+            $retentionMinutes = \App\Models\SystemSetting::getDocumentRetentionMinutes();
             $document = Document::create([
                 'shop_id' => $shop->id,
                 'user_id' => $request->user()?->id,
@@ -194,7 +194,7 @@ class CustomerPortalApiController extends Controller
                 'page_count' => 1,
                 'file_hash' => hash('sha256', $pngBytes),
                 'status' => 'processed',
-                'expires_at' => now()->addHours($retentionHours),
+                'expires_at' => now()->addMinutes($retentionMinutes),
             ]);
 
             $quota->commitStorageReservation($reservation, strlen($pngBytes));
@@ -276,6 +276,7 @@ class CustomerPortalApiController extends Controller
             'print_side' => ['required', 'in:single,double,double_long,double_short'],
             'duplex_edge' => ['nullable', 'in:long_edge,short_edge'],
             'page_range' => ['nullable', 'string', 'max:120'],
+            'color_pages' => ['nullable', 'string', 'max:120'],
             'copies' => ['required', 'integer', 'min:1', 'max:200'],
             'photo_count_per_sheet' => ['nullable', 'integer', 'min:1', 'max:36'],
             'service_id' => ['nullable', 'integer'],
@@ -307,7 +308,7 @@ class CustomerPortalApiController extends Controller
             ], Response::HTTP_FORBIDDEN);
         }
 
-        $calculation = $this->pricingService->calculate($shop, $document, $validated);
+        $calculation = $this->pricingService->calculateWithSplit($shop, $document, $validated);
 
         return response()->json([
             'success' => true,

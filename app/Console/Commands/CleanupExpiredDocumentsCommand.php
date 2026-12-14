@@ -15,19 +15,23 @@ class CleanupExpiredDocumentsCommand extends Command
 
     public function handle(): int
     {
-        $retentionHours = max(1, (int) SystemSetting::getValue('file_retention_hours', 1));
-        $cutoff = now()->subHours($retentionHours);
+        $retentionMinutes = SystemSetting::getDocumentRetentionMinutes();
+        $cutoff = now()->subMinutes($retentionMinutes);
+        $orphanCutoff = now()->subMinutes(15);
         $count = 0;
 
         do {
             $expired = Document::where('status', '!=', 'deleted')
-                ->where(function ($q) use ($cutoff): void {
+                ->where(function ($q) use ($cutoff, $orphanCutoff): void {
                     $q->where(function ($eq): void {
                         $eq->whereNotNull('expires_at')
                             ->where('expires_at', '<=', now());
                     })->orWhere(function ($nq) use ($cutoff): void {
                         $nq->whereNull('expires_at')
                             ->where('created_at', '<=', $cutoff);
+                    })->orWhere(function ($oq) use ($orphanCutoff): void {
+                        $oq->where('created_at', '<=', $orphanCutoff)
+                            ->whereDoesntHave('orderItems');
                     });
                 })
                 ->limit(500)

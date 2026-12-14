@@ -3,6 +3,9 @@
         $item = $order->items->first();
         $doc = $item?->document;
         $cfg = $item?->settings;
+        $totalPages = $order->items->sum('pages_count') ?: ($item?->pages_count ?? 1);
+        $modes = $order->items->map(fn ($it) => strtoupper((string) ($it->settings?->print_mode ?? 'bw')))->unique()->values();
+        $modeLabel = $modes->count() > 1 ? 'MIXED (' . $modes->implode(' + ') . ')' : ($modes->first() ?? strtoupper((string) ($cfg?->print_mode ?? 'bw')));
     @endphp
     <tr>
         <td><span class="badge bg-dark fs-6">{{ $order->print_code }}</span></td>
@@ -14,8 +17,8 @@
             @endif
         </td>
         <td class="text-truncate" style="max-width: 170px;">{{ $doc?->original_name ?? '-' }}</td>
-        <td>{{ $item?->pages_count ?? 1 }}p &times; {{ $item?->copies ?? 1 }}</td>
-        <td>{{ strtoupper($cfg?->paper_size ?? 'A4') }} &bull; {{ strtoupper($cfg?->print_mode ?? 'bw') }} &bull; {{ ucfirst($cfg?->print_side ?? 'single') }}</td>
+        <td>{{ $totalPages }}p &times; {{ $item?->copies ?? 1 }}</td>
+        <td>{{ strtoupper($cfg?->paper_size ?? 'A4') }} &bull; {{ $modeLabel }} &bull; {{ ucfirst($cfg?->print_side ?? 'single') }}</td>
         <td class="fw-bold">₹{{ number_format((float) $order->total_amount, 2) }}</td>
         <td>{{ $order->created_at?->format('d M, h:i A') }}</td>
         <td>

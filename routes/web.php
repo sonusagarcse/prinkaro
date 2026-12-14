@@ -45,6 +45,55 @@ Route::get('/', function () {
     return view('welcome', compact('plans', 'reviews'));
 })->name('home');
 
+Route::get('/select-plan/{slug}', function (\Illuminate\Http\Request $request, string $slug) {
+    $plan = \App\Models\LicensePlan::where('slug', $slug)
+        ->where('is_active', true)
+        ->where('is_demo', false)
+        ->first();
+
+    if (!$plan) {
+        return redirect()->to(route('home') . '#pricing');
+    }
+
+    $rawCycle = strtolower(trim((string) $request->query('cycle', 'monthly')));
+    $cycle = match ($rawCycle) {
+        'yearly', 'annual' => 'annual',
+        'lifetime' => 'lifetime',
+        'quarterly' => 'quarterly',
+        'half_yearly' => 'half_yearly',
+        default => 'monthly',
+    };
+
+    if ($cycle !== 'monthly' && $plan->priceForCycle($cycle) <= 0) {
+        $cycle = 'monthly';
+    }
+
+    $request->session()->put('intended_plan', [
+        'slug' => $plan->slug,
+        'cycle' => $cycle,
+    ]);
+
+    $user = $request->user();
+    if ($user) {
+        if ($user->isShopMember()) {
+            if ($user->current_shop_id) {
+                $request->session()->forget('intended_plan');
+                return redirect()->route('shop.plans.index', [
+                    'plan' => $plan->slug,
+                    'cycle' => $cycle,
+                ]);
+            }
+            return redirect()->route('shop.onboarding.create');
+        }
+        return redirect($user->dashboardRoute());
+    }
+
+    return redirect()->route('register', [
+        'plan' => $plan->slug,
+        'cycle' => $cycle,
+    ]);
+})->name('plans.select');
+
 Route::view('/about', 'pages.about')->name('about');
 Route::view('/contact', 'pages.contact')->name('contact');
 Route::view('/terms', 'pages.terms')->name('terms');
@@ -108,12 +157,17 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('/shops/{shop}', [AdminDashboardController::class, 'showShop'])->name('shops.show');
         Route::post('/shops/{shop}/toggle-status', [AdminDashboardController::class, 'toggleShopStatus'])->name('shops.toggle');
         Route::post('/shops/{shop}/reset-password', [AdminDashboardController::class, 'resetShopOwnerPassword'])->name('shops.reset-password');
+        Route::post('/shops/{shop}/reset-online/send-otp', [AdminDashboardController::class, 'sendOnlineResetOtp'])->name('shops.reset-online.send-otp');
+        Route::post('/shops/{shop}/reset-online/confirm', [AdminDashboardController::class, 'confirmOnlineReset'])->name('shops.reset-online.confirm');
         Route::delete('/shops/{shop}', [AdminDashboardController::class, 'destroyShop'])->name('shops.destroy');
         Route::get('/plans', [AdminDashboardController::class, 'plans'])->name('plans.index');
+        Route::put('/plans-display-settings', [AdminDashboardController::class, 'updatePlanDisplaySettings'])->name('plans.display.update');
         Route::put('/plans/{plan}', [AdminDashboardController::class, 'updatePlan'])->name('plans.update');
         Route::get('/audit-logs', [AdminDashboardController::class, 'auditLogs'])->name('audit-logs.index');
         Route::get('/settings', [AdminDashboardController::class, 'settings'])->name('settings');
         Route::put('/settings', [AdminDashboardController::class, 'updateSettings'])->name('settings.update');
+        Route::put('/settings/mail', [AdminDashboardController::class, 'updateMailSettings'])->name('settings.mail.update');
+        Route::post('/settings/mail/test', [AdminDashboardController::class, 'sendTestEmail'])->name('settings.mail.test');
         Route::post('/agent/sync-release', [AdminDashboardController::class, 'syncAgentRelease'])->name('agent.sync');
         Route::post('/system/migrate', [AdminDashboardController::class, 'runMigrations'])->name('system.migrate');
 
@@ -204,6 +258,7 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::post('/pricing/coupon', [PricingController::class, 'storeCoupon'])->name('pricing.coupon');
 
             Route::get('/payments', [PaymentHistoryController::class, 'index'])->name('payments.index');
+            Route::post('/payments/{payment}/refund/send-otp', [PaymentHistoryController::class, 'sendRefundOtp'])->name('payments.refund.send-otp');
             Route::post('/payments/{payment}/refund', [PaymentHistoryController::class, 'refund'])->name('payments.refund');
 
             Route::get('/merchant-onboarding', [MerchantOnboardingController::class, 'index'])->name('merchant.onboarding');

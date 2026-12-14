@@ -113,6 +113,8 @@ class DuplexJobService
                     'status' => PrintJob::STATUS_COMPLETED,
                     'completed_at' => now(),
                 ]);
+                $locked->loadMissing('printJob.document');
+                app(DocumentService::class)->deleteIfAllPrintJobsCompleted($locked->printJob?->document);
             } elseif ($status === DuplexJob::STAGE_CANCELLED) {
                 $locked->printJob?->update(['status' => PrintJob::STATUS_CANCELLED]);
             } elseif ($status === DuplexJob::STAGE_FAILED) {

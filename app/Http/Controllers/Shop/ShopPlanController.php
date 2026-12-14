@@ -33,6 +33,8 @@ class ShopPlanController extends Controller
         $shop = $request->attributes->get('current_shop');
         Gate::authorize('view', $shop);
 
+        $this->licenseService->syncExpiredLicenses($shop->id);
+
         $license = License::with('plan')
             ->where('shop_id', $shop->id)
             ->latest()
@@ -60,6 +62,20 @@ class ShopPlanController extends Controller
 
         $plans = LicensePlan::activePaidPlans();
 
+        $preselectedSlug = strtolower(trim((string) $request->query('plan', '')));
+        $rawCycle = strtolower(trim((string) $request->query('cycle', 'monthly')));
+        $preselectedCycle = match ($rawCycle) {
+            'yearly', 'annual' => 'annual',
+            'lifetime' => 'lifetime',
+            'quarterly' => 'quarterly',
+            'half_yearly' => 'half_yearly',
+            default => 'monthly',
+        };
+        $preselectedPlan = $preselectedSlug !== '' ? $plans->firstWhere('slug', $preselectedSlug) : null;
+        if ($preselectedPlan && $preselectedCycle !== 'monthly' && $preselectedPlan->priceForCycle($preselectedCycle) <= 0) {
+            $preselectedCycle = 'monthly';
+        }
+
         $gatewayEnabled = SiteSettingsService::isGatewayEnabled();
 
         return view('shop.plans', compact(
@@ -69,7 +85,9 @@ class ShopPlanController extends Controller
             'canManage',
             'availableDemoPlan',
             'plans',
-            'gatewayEnabled'
+            'gatewayEnabled',
+            'preselectedPlan',
+            'preselectedCycle'
         ));
     }
 
@@ -110,13 +128,20 @@ class ShopPlanController extends Controller
 
         $validated = $request->validate([
             'plan_id' => ['required', 'integer', 'exists:license_plans,id'],
-            'billing_cycle' => ['required', 'in:monthly,quarterly,half_yearly,annual'],
+            'billing_cycle' => ['required', 'in:monthly,quarterly,half_yearly,annual,lifetime'],
         ]);
 
         $plan = LicensePlan::where('id', $validated['plan_id'])
             ->where('is_active', true)
             ->where('is_demo', false)
             ->firstOrFail();
+
+        if ($plan->priceForCycle($validated['billing_cycle']) <= 0) {
+            return response()->json([
+                'success' => false,
+                'message' => 'The selected billing cycle is not available for this plan.',
+            ], 422);
+        }
 
         try {
             $result = $this->billingService->createSubscriptionOrder(

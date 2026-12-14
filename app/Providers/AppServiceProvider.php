@@ -24,6 +24,7 @@ class AppServiceProvider extends ServiceProvider
     {
         Paginator::useBootstrapFive();
         SiteSettingsService::syncRuntimeRazorpayConfig();
+        SiteSettingsService::syncRuntimeMailConfig();
 
         View::composer(['welcome', 'pages.*', 'layouts.public', 'layouts.app'], function ($view): void {
             $view->with('site', SiteSettingsService::getFrontendSettings());

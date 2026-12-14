@@ -97,8 +97,21 @@ class License extends Model
         return $this->hasMany(LicenseTransferRequest::class);
     }
 
+    public function isLifetime(): bool
+    {
+        return $this->type === 'lifetime';
+    }
+
     public function isExpired(): bool
     {
+        if ($this->status === self::STATUS_EXPIRED) {
+            return true;
+        }
+
+        if ($this->isLifetime()) {
+            return false;
+        }
+
         return $this->expires_at !== null && $this->expires_at->isPast();
     }
 

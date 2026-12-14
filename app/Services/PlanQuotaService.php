@@ -66,7 +66,9 @@ class PlanQuotaService
             ? LicenseDevice::where('license_id', $license->id)->where('status', LicenseDevice::STATUS_ACTIVE)->count()
             : 0;
         $printersUsed = Printer::where('shop_id', $shop->id)->where('is_enabled', true)->count();
-        $storageUsedBytes = (int) Document::where('shop_id', $shop->id)->sum('file_size_bytes');
+        $storageUsedBytes = (int) Document::where('shop_id', $shop->id)
+            ->where('status', '!=', 'deleted')
+            ->sum('file_size_bytes');
         $monthlyOrdersUsed = $this->countBillableMonthlyOrders($shop);
 
         return [
@@ -131,7 +133,9 @@ class PlanQuotaService
         }
 
         $maxBytes = (int) $license->max_storage_mb * 1024 * 1024;
-        $usedBytes = (int) Document::where('shop_id', $shop->id)->sum('file_size_bytes');
+        $usedBytes = (int) Document::where('shop_id', $shop->id)
+            ->where('status', '!=', 'deleted')
+            ->sum('file_size_bytes');
         $reservedBytes = (int) StorageReservation::where('shop_id', $shop->id)
             ->where('status', StorageReservation::STATUS_RESERVED)
             ->where('expires_at', '>', now())
@@ -172,7 +176,10 @@ class PlanQuotaService
             }
 
             $maxBytes = (int) $license->max_storage_mb * 1024 * 1024;
-            $usedBytes = (int) Document::where('shop_id', $shop->id)->lockForUpdate()->sum('file_size_bytes');
+            $usedBytes = (int) Document::where('shop_id', $shop->id)
+            ->where('status', '!=', 'deleted')
+            ->lockForUpdate()
+            ->sum('file_size_bytes');
             $reservedBytes = (int) StorageReservation::where('shop_id', $shop->id)
                 ->where('status', StorageReservation::STATUS_RESERVED)
                 ->where('expires_at', '>', now())

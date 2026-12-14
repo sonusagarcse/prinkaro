@@ -11,16 +11,6 @@
     <a href="{{ route('admin.dashboard') }}" class="btn btn-outline-secondary btn-sm">Back</a>
 </div>
 
-@if($errors->any())
-    <div class="alert alert-danger border-0 glass-card mb-4">
-        <ul class="mb-0 small">
-            @foreach($errors->all() as $error)
-                <li>{{ $error }}</li>
-            @endforeach
-        </ul>
-    </div>
-@endif
-
 <div class="row g-4 align-items-start">
     <!-- Left Column: Brand Identity & Core System Settings -->
     <div class="col-lg-6">
@@ -76,7 +66,7 @@
 
             @if($settings->isNotEmpty())
                 @php
-                    $retentionKeys = ['file_retention_hours', 'audit_log_retention_days'];
+                    $retentionKeys = ['file_retention_minutes', 'file_retention_hours', 'audit_log_retention_days'];
                     $retentionMap = $settings->keyBy('key');
                     $otherSettings = $settings->reject(fn ($s) => in_array($s->key, $retentionKeys, true));
                 @endphp
@@ -85,9 +75,9 @@
                 <p class="text-muted small mb-3">Controlled globally by Super Admin. Partner shops cannot extend document storage limits.</p>
                 <div class="row g-3 mb-3">
                     <div class="col-sm-6">
-                        <label class="form-label small fw-semibold">Document Retention (Hours)</label>
-                        <input type="number" min="1" max="720" name="settings[file_retention_hours]" class="form-control form-control-sm" value="{{ $retentionMap->get('file_retention_hours')?->value ?? 1 }}" required>
-                        <div class="form-text">Default: 1 hour. Uploaded files are deleted after expiry.</div>
+                        <label class="form-label small fw-semibold">Document Retention (Minutes)</label>
+                        <input type="number" min="1" max="43200" name="settings[file_retention_minutes]" class="form-control form-control-sm" value="{{ $retentionMap->get('file_retention_minutes')?->value ?? 60 }}" required>
+                        <div class="form-text">Default: 60 minutes (1 hour). Uploaded files are deleted after expiry.</div>
                     </div>
                     <div class="col-sm-6">
                         <label class="form-label small fw-semibold">Audit Log Pruning (Days)</label>
@@ -113,7 +103,140 @@
                 <i class="bi bi-check2-circle me-1"></i> Save Branding &amp; Platform Settings
             </button>
         </form>
+
+        <!-- SMTP & Email Delivery Configuration -->
+        <div class="glass-card p-4 mb-4">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <div>
+                    <h5 class="fw-bold mb-0"><i class="bi bi-envelope-at text-primary me-2"></i>SMTP &amp; Email Configuration</h5>
+                    <p class="small text-muted mb-0">Configure transactional email delivery using encrypted SMTP credentials.</p>
+                </div>
+                @php
+                    $smtpEnabled = old('mail_enabled', ($mail['mail_enabled'] ?? '0') === '1');
+                    $smtpConfigured = ($mail['mail_enabled'] ?? '0') === '1' && !empty($mail['mail_host']) && !empty($mail['mail_from_address']);
+                @endphp
+                <span class="badge {{ $smtpConfigured ? 'bg-success' : 'bg-secondary' }}">
+                    {{ $smtpConfigured ? 'SMTP Active' : 'Inactive' }}
+                </span>
+            </div>
+
+            <form method="POST" action="{{ route('admin.settings.mail.update') }}" class="mt-3">
+                @csrf
+                @method('PUT')
+
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" role="switch" id="mailEnabledSwitch" name="mail_enabled" value="1" {{ $smtpEnabled ? 'checked' : '' }}>
+                    <label class="form-check-label small fw-semibold" for="mailEnabledSwitch">
+                        Enable Outbound SMTP Email Delivery
+                    </label>
+                </div>
+
+                <div class="d-flex flex-wrap gap-1 mb-3">
+                    <span class="small text-muted align-self-center me-1">Quick Presets:</span>
+                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size:.75rem;" onclick="applySmtpPreset('smtp.gmail.com', 587, 'tls')">Gmail (587 TLS)</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size:.75rem;" onclick="applySmtpPreset('smtp.hostinger.com', 465, 'ssl')">Hostinger (465 SSL)</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size:.75rem;" onclick="applySmtpPreset('smtp.zoho.in', 465, 'ssl')">Zoho (465 SSL)</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size:.75rem;" onclick="applySmtpPreset('smtp-relay.brevo.com', 587, 'tls')">Brevo (587 TLS)</button>
+                </div>
+
+                <div class="row g-2 mb-3">
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold mb-1">SMTP Host</label>
+                        <input type="text" id="mailHostInput" name="mail_host" class="form-control form-control-sm" value="{{ old('mail_host', $mail['mail_host'] ?? '') }}" placeholder="smtp.gmail.com">
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <label class="form-label small fw-semibold mb-1">Port</label>
+                        <input type="number" id="mailPortInput" name="mail_port" min="1" max="65535" class="form-control form-control-sm" value="{{ old('mail_port', $mail['mail_port'] ?? '587') }}" placeholder="587">
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <label class="form-label small fw-semibold mb-1">Encryption</label>
+                        @php $enc = old('mail_encryption', $mail['mail_encryption'] ?? 'tls'); @endphp
+                        <select id="mailEncryptionSelect" name="mail_encryption" class="form-select form-select-sm">
+                            <option value="tls" {{ $enc === 'tls' ? 'selected' : '' }}>TLS (587)</option>
+                            <option value="ssl" {{ $enc === 'ssl' ? 'selected' : '' }}>SSL (465)</option>
+                            <option value="none" {{ $enc === 'none' ? 'selected' : '' }}>None</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold mb-1">SMTP Username</label>
+                        <input type="text" name="mail_username" class="form-control form-control-sm" value="{{ old('mail_username', $mail['mail_username'] ?? '') }}" placeholder="noreply@yourdomain.com" autocomplete="off">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold mb-1 d-flex justify-content-between align-items-center">
+                            <span>SMTP Password / App Key</span>
+                            @if(!empty($hasMailPassword))
+                                <span class="badge bg-success-subtle text-success border border-success-subtle" style="font-size:.68rem;">Saved Encrypted</span>
+                            @endif
+                        </label>
+                        <div class="input-group input-group-sm">
+                            <input type="password" id="mailPasswordInput" name="mail_password" class="form-control form-control-sm" placeholder="{{ !empty($hasMailPassword) ? 'Leave blank to keep existing password' : 'Enter SMTP / App Password' }}" autocomplete="new-password">
+                            <button class="btn btn-outline-secondary" type="button" onclick="toggleMailPasswordVisibility()" title="Show/Hide Password">
+                                <i class="bi bi-eye" id="mailPasswordEyeIcon"></i>
+                            </button>
+                        </div>
+                        @if(!empty($hasMailPassword))
+                            <div class="form-check mt-1">
+                                <input class="form-check-input" type="checkbox" name="clear_mail_password" value="1" id="clearMailPasswordCheck">
+                                <label class="form-check-label small text-danger" for="clearMailPasswordCheck">Clear saved SMTP password</label>
+                            </div>
+                        @endif
+                        <div class="form-text" style="font-size:.72rem;">For Gmail/Google Workspace, use a 16-char Google App Password (2FA required).</div>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold mb-1">From Email Address</label>
+                        <input type="email" name="mail_from_address" class="form-control form-control-sm" value="{{ old('mail_from_address', $mail['mail_from_address'] ?? '') }}" placeholder="noreply@eazyprynt.in">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold mb-1">From Display Name</label>
+                        <input type="text" name="mail_from_name" class="form-control form-control-sm" value="{{ old('mail_from_name', $mail['mail_from_name'] ?? ($brandName ?? 'EazyPrynt')) }}" placeholder="{{ $brandName ?? 'EazyPrynt' }}">
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-pk-primary btn-sm w-100 py-2 fw-semibold">
+                    <i class="bi bi-shield-lock me-1"></i> Save SMTP Settings
+                </button>
+            </form>
+
+            <hr class="my-3">
+            <h6 class="fw-bold mb-1"><i class="bi bi-send-check text-success me-1"></i>Send Test Email</h6>
+            <p class="small text-muted mb-2">Verify your live SMTP credentials by sending a branded test email.</p>
+            <form method="POST" action="{{ route('admin.settings.mail.test') }}" class="row g-2 align-items-center">
+                @csrf
+                <div class="col-sm-8">
+                    <input type="email" name="test_email" class="form-control form-control-sm" value="{{ old('test_email', auth()->user()?->email ?? '') }}" placeholder="recipient@example.com" required>
+                </div>
+                <div class="col-sm-4">
+                    <button type="submit" class="btn btn-outline-success btn-sm w-100 fw-semibold">
+                        <i class="bi bi-send me-1"></i>Send Test
+                    </button>
+                </div>
+            </form>
+        </div>
     </div>
+
+    <script>
+        function applySmtpPreset(host, port, encryption) {
+            const hostEl = document.getElementById('mailHostInput');
+            const portEl = document.getElementById('mailPortInput');
+            const encEl = document.getElementById('mailEncryptionSelect');
+            if (hostEl) hostEl.value = host;
+            if (portEl) portEl.value = port;
+            if (encEl) encEl.value = encryption;
+        }
+
+        function toggleMailPasswordVisibility() {
+            const input = document.getElementById('mailPasswordInput');
+            const icon = document.getElementById('mailPasswordEyeIcon');
+            if (!input || !icon) return;
+            if (input.type === 'password') {
+                input.type = 'text';
+                icon.classList.replace('bi-eye', 'bi-eye-slash');
+            } else {
+                input.type = 'password';
+                icon.classList.replace('bi-eye-slash', 'bi-eye');
+            }
+        }
+    </script>
 
     <!-- Right Column: Video, Contact & Social, Agent Auto-Sync & Database Migrations -->
     <div class="col-lg-6">

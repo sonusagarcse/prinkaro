@@ -22,6 +22,7 @@ class PrinterInfo:
     supported_resolutions: list[str] = None
     max_dpi: Optional[int] = None
     is_virtual: bool = False
+    is_network: bool = False
     low_toner: bool = False
 
     def __post_init__(self):
@@ -52,6 +53,27 @@ class PrinterManager:
         haystack = f"{name} {driver} {port}".lower()
         return any(kw in haystack for kw in cls.VIRTUAL_PRINTER_KEYWORDS)
 
+    @classmethod
+    def is_network_printer(cls, name: str, driver: str = "", port: str = "", attributes: int = 0) -> bool:
+        n = str(name or "").strip()
+        p = str(port or "").strip().lower()
+        d = str(driver or "").strip().lower()
+        net_attr = getattr(win32print, "PRINTER_ATTRIBUTE_NETWORK", 0x10) if HAS_WIN32 else 0x10
+        if attributes & net_attr:
+            return True
+        if n.startswith("\\\\") or "\\\\" in p:
+            return True
+        net_port_prefixes = ("ip_", "wsd", "tcp", "cnmf", "http", "https", "ipp", "lpr", "epnet", "bjnp")
+        if any(p.startswith(pref) or pref in p for pref in net_port_prefixes):
+            return True
+        # Match raw IPv4 address in port (e.g. 192.168.1.50 or 10.0.0.5:9100)
+        import re
+        if re.search(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", p):
+            return True
+        if "network" in n.lower() or "wsd" in d:
+            return True
+        return False
+
     @staticmethod
     def _has_low_toner(raw_status: int) -> bool:
         if not HAS_WIN32:
@@ -61,12 +83,16 @@ class PrinterManager:
         return bool(raw_status & (toner_low | no_toner))
 
     @staticmethod
-    def _map_status(raw_status: int, attributes: int = 0) -> str:
+    def _map_status(raw_status: int, attributes: int = 0, is_network: bool = False) -> str:
         if not HAS_WIN32:
             return "unknown"
         work_offline_attr = getattr(win32print, "PRINTER_ATTRIBUTE_WORK_OFFLINE", 0x400)
         if attributes & work_offline_attr:
             return "offline"
+        if is_network:
+            # LAN/WSD printers frequently emit transient offline/not-available/bypass-paper-out flags
+            # during sleep or SNMP timeouts even while spooler accepts print jobs cleanly.
+            return "online"
         offline_flags = (
             getattr(win32print, "PRINTER_STATUS_OFFLINE", 0x80)
             | getattr(win32print, "PRINTER_STATUS_NOT_AVAILABLE", 0x1000)
@@ -101,9 +127,11 @@ class PrinterManager:
             name = info.get("pPrinterName", "")
             driver = info.get("pDriverName", "")
             port = info.get("pPortName", "")
+            attrs = int(info.get("Attributes", 0) or 0)
             if skip_virtual and self.is_virtual_printer(name, driver, port):
                 continue
-            status = self._map_status(info.get("Status", 0), info.get("Attributes", 0))
+            is_network = self.is_network_printer(name, driver, port, attrs)
+            status = self._map_status(info.get("Status", 0), attrs, is_network=is_network)
             devmode = info.get("pDevMode")
 
             supports_color = False
@@ -183,6 +211,7 @@ class PrinterManager:
                     supported_resolutions=supported_resolutions,
                     max_dpi=max_dpi,
                     is_virtual=self.is_virtual_printer(name, driver, port),
+                    is_network=is_network,
                     low_toner=self._has_low_toner(int(info.get("Status", 0) or 0)),
                 )
             )
@@ -190,11 +219,26 @@ class PrinterManager:
         printers.sort(key=lambda p: (1 if p.is_virtual else 0, 0 if p.is_default else 1, p.name.lower()))
         return printers
 
-    def get_printer(self, name: str) -> Optional[PrinterInfo]:
-        for p in self.list_printers():
+    @staticmethod
+    def match_printer_by_name(printers: list[PrinterInfo], name: str) -> Optional[PrinterInfo]:
+        if not name:
+            return None
+        for p in printers:
             if p.name == name:
                 return p
+        target_low = name.strip().lower()
+        for p in printers:
+            if p.name.strip().lower() == target_low:
+                return p
+        # Shared UNC printer leaf match: \\HOST\PrinterName <-> PrinterName
+        target_leaf = target_low.rsplit("\\", 1)[-1].strip()
+        leaf_matches = [p for p in printers if p.name.strip().lower().rsplit("\\", 1)[-1].strip() == target_leaf]
+        if len(leaf_matches) == 1:
+            return leaf_matches[0]
         return None
+
+    def get_printer(self, name: str) -> Optional[PrinterInfo]:
+        return self.match_printer_by_name(self.list_printers(), name)
 
     def resolve_paper_size_id(self, printer_name: str, port_name: str, requested_size: str) -> Optional[int]:
         """Look up the Windows DEVMODE PaperSize ID from the driver capabilities (handles 4x6, 5x7, etc.)."""
@@ -214,7 +258,7 @@ class PrinterManager:
             pass
         return None
 
-    def inspect_spooler_job(self, printer_name: str, spooler_job_id: str, doc_title: str = "") -> tuple[str, str]:
+    def inspect_spooler_job(self, printer_name: str, spooler_job_id: str, doc_title: str = "", is_network: bool = False) -> tuple[str, str]:
         """Return (state, reason) for a spooled job: 'active', 'completed', or 'error'."""
         if not HAS_WIN32 or not printer_name:
             return "completed", ""
@@ -238,12 +282,19 @@ class PrinterManager:
                 return "completed", ""
 
             status = int(matched.get("Status", 0) or 0)
-            err_flags = (
-                getattr(win32print, "JOB_STATUS_ERROR", 0x02)
-                | getattr(win32print, "JOB_STATUS_OFFLINE", 0x20)
-                | getattr(win32print, "JOB_STATUS_PAPEROUT", 0x40)
-                | getattr(win32print, "JOB_STATUS_USER_INTERVENTION", 0x400)
-            )
+            if is_network:
+                # On LAN/shared printers, OFFLINE / PAPEROUT can appear transiently while waking up
+                err_flags = (
+                    getattr(win32print, "JOB_STATUS_ERROR", 0x02)
+                    | getattr(win32print, "JOB_STATUS_USER_INTERVENTION", 0x400)
+                )
+            else:
+                err_flags = (
+                    getattr(win32print, "JOB_STATUS_ERROR", 0x02)
+                    | getattr(win32print, "JOB_STATUS_OFFLINE", 0x20)
+                    | getattr(win32print, "JOB_STATUS_PAPEROUT", 0x40)
+                    | getattr(win32print, "JOB_STATUS_USER_INTERVENTION", 0x400)
+                )
             if status & err_flags:
                 return "error", f"Windows Spooler reported printer error (status={status})."
             if status & getattr(win32print, "JOB_STATUS_DELETED", 0x100):

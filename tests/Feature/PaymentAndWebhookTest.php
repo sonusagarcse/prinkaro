@@ -218,4 +218,76 @@ class PaymentAndWebhookTest extends TestCase
             ->assertDontSee('PKO-EXP-04')
             ->assertDontSee('PKO-REF-05');
     }
+
+    public function test_shop_refund_requires_email_otp_sent_to_shop_email(): void
+    {
+        [$owner, $shop] = $this->createShopAndDoc();
+        $shop->update(['email' => 'counter@patnaprint.in']);
+
+        $order = \App\Models\Order::create([
+            'order_number' => 'PKO-OTP-REF-01',
+            'shop_id' => $shop->id,
+            'subtotal' => 40,
+            'total_amount' => 40,
+            'currency' => 'INR',
+            'status' => 'ready_to_print',
+            'payment_status' => 'paid',
+            'payment_mode' => 'online',
+        ]);
+
+        $payment = Payment::create([
+            'order_id' => $order->id,
+            'shop_id' => $shop->id,
+            'gateway' => 'razorpay',
+            'gateway_order_id' => 'ord_otp_ref_01',
+            'gateway_payment_id' => 'pay_otp_ref_01',
+            'amount' => 40,
+            'currency' => 'INR',
+            'status' => Payment::STATUS_SUCCESS,
+            'paid_at' => now(),
+        ]);
+
+        \Illuminate\Support\Facades\Mail::fake();
+        $capturedOtp = null;
+
+        $this->actingAs($owner)
+            ->postJson(route('shop.payments.refund.send-otp', $payment))
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        \Illuminate\Support\Facades\Mail::assertSent(\App\Mail\SystemNotificationMail::class, function ($mail) use (&$capturedOtp) {
+            if (!$mail->hasTo('counter@patnaprint.in')) {
+                return false;
+            }
+            $capturedOtp = $mail->details['Verification OTP'] ?? null;
+
+            return is_string($capturedOtp) && preg_match('/^\d{6}$/', $capturedOtp) === 1;
+        });
+
+        $this->assertNotNull($capturedOtp);
+
+        // Wrong OTP rejected
+        $this->actingAs($owner)
+            ->post(route('shop.payments.refund', $payment), [
+                'otp' => '000000',
+                'reason' => 'Wrong code check',
+            ])
+            ->assertSessionHasErrors('otp');
+        $this->assertSame(Payment::STATUS_SUCCESS, $payment->fresh()->status);
+
+        // Valid OTP processes refund
+        Http::fake([
+            'https://api.razorpay.com/v1/payments/pay_otp_ref_01/refund' => Http::response(['id' => 'rfnd_otp_01'], 200),
+        ]);
+
+        $this->actingAs($owner)
+            ->post(route('shop.payments.refund', $payment), [
+                'otp' => $capturedOtp,
+                'reason' => 'Verified customer refund',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertSame(Payment::STATUS_REFUNDED, $payment->fresh()->status);
+    }
 }

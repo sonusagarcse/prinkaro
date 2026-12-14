@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from config import APP_VERSION, create_desktop_shortcut, get_app_data_dir, get_resource_path, is_allowed_server_url, set_windows_autostart
+from config import APP_VERSION, create_desktop_shortcut, get_app_data_dir, get_resource_path, is_allowed_server_url, mask_license_key, set_windows_autostart
 from updater import apply_update_and_restart, download_and_verify_update, is_newer_version, verify_update_manifest
 from voice_alert import HindiVoiceNotifier
 
@@ -540,9 +540,9 @@ class MainWindow(QMainWindow):
         self.act_btn = QPushButton("Activate License")
         self.act_btn.clicked.connect(self._activate_license)
 
-        deact_btn = QPushButton("Deactivate Device")
-        deact_btn.setObjectName("DangerBtn")
-        deact_btn.clicked.connect(self._deactivate_license)
+        self.deact_btn = QPushButton("Deactivate Device")
+        self.deact_btn.setObjectName("DangerBtn")
+        self.deact_btn.clicked.connect(self._deactivate_license)
 
         shortcut_btn = QPushButton("Create Desktop Shortcut")
         shortcut_btn.setObjectName("SecondaryBtn")
@@ -560,11 +560,28 @@ class MainWindow(QMainWindow):
 
         btns = QHBoxLayout()
         btns.addWidget(self.act_btn)
-        btns.addWidget(deact_btn)
+        btns.addWidget(self.deact_btn)
         btns.addWidget(shortcut_btn)
         btns.addWidget(self.update_btn)
         form.addRow("", btns)
         self.tabs.addTab(tab, "License & Settings")
+        self._sync_license_key_display()
+
+    def _sync_license_key_display(self) -> None:
+        is_active = self.license_mgr.is_activated() and bool(self.config.license_code)
+        if is_active:
+            self.key_input.setText(mask_license_key(self.config.license_code, visible_tail=4))
+            self.key_input.setReadOnly(True)
+            self.act_btn.setEnabled(False)
+            self.act_btn.setText("Activated")
+            self.deact_btn.setEnabled(True)
+        else:
+            self.key_input.setReadOnly(False)
+            if not self.key_input.isModified():
+                self.key_input.clear()
+            self.act_btn.setEnabled(True)
+            self.act_btn.setText("Activate License")
+            self.deact_btn.setEnabled(self.license_mgr.is_activated())
 
     def _build_logs_tab(self) -> None:
         tab = QWidget()
@@ -680,10 +697,9 @@ class MainWindow(QMainWindow):
         self._act_thread.start()
 
     def _on_activate_success(self, data: dict) -> None:
-        self.act_btn.setEnabled(True)
-        self.act_btn.setText("Activate License")
         shop_name = data.get("shop", {}).get("name", "Activated")
         self.shop_label.setText(f"EazyPrynt Agent  •  {shop_name}")
+        self._sync_license_key_display()
         self.worker.trigger_sync()
         QMessageBox.information(self, "Activated", f"Connected to {shop_name}! Syncing printers now...")
 
@@ -967,7 +983,7 @@ class MainWindow(QMainWindow):
                 "device_uid": self.config.device_uid,
                 "device_name": self.config.device_name,
                 "shop_name": self.config.shop_name,
-                "license_code": self.config.license_code,
+                "license_code": mask_license_key(self.config.license_code, visible_tail=4),
                 "key_protection_mode": self.config.key_protection_mode,
                 "app_version": APP_VERSION,
                 "default_printer": self.config.default_printer,
@@ -994,8 +1010,23 @@ class MainWindow(QMainWindow):
         QMessageBox.critical(self, "Activation Failed", err)
 
     def _deactivate_license(self) -> None:
+        if not self.license_mgr.is_activated():
+            QMessageBox.information(self, "Not Activated", "This device is not currently activated.")
+            return
+        reply = QMessageBox.question(
+            self,
+            "Confirm Device Deactivation",
+            "Are you sure you want to deactivate this device?\n\nPrinting on this PC will stop until you re-activate with a valid License Key.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
         self.license_mgr.deactivate()
         self.shop_label.setText("EazyPrynt Agent  •  Not Activated")
+        self.key_input.clear()
+        self.key_input.setModified(False)
+        self._sync_license_key_display()
         QMessageBox.information(self, "Deactivated", "Device deactivated from license.")
 
     def _save_default_printer(self) -> None:

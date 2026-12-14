@@ -16,13 +16,6 @@
         </div>
     </div>
 
-    @if(session('success'))
-        <div class="alert alert-success alert-dismissible fade show">{{ session('success') }}<button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>
-    @endif
-    @if($errors->any())
-        <div class="alert alert-danger">{{ $errors->first() }}</div>
-    @endif
-
     <!-- 1. Passport Photo & Aadhar/PAN Rates -->
     <div class="card card-pk p-4 mb-4 border-start border-4 border-primary">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -51,11 +44,15 @@
                     <input type="number" step="0.01" min="0" name="price_per_sheet_a3" class="form-control form-control-sm" value="{{ $passportConfig['price_per_sheet']['A3'] ?? 60 }}" required>
                 </div>
                 <div class="col-md-2 col-6">
+                    <label class="form-label small fw-semibold">Passport 4x6 Sheet (₹)</label>
+                    <input type="number" step="0.01" min="0" name="price_per_sheet_4x6" class="form-control form-control-sm" value="{{ $passportConfig['price_per_sheet']['4x6'] ?? 20 }}">
+                </div>
+                <div class="col-md-2 col-6">
                     <label class="form-label small fw-semibold">Per Photo Rate (₹)</label>
                     <input type="number" step="0.01" min="0" name="price_per_photo" class="form-control form-control-sm" value="{{ $passportConfig['price_per_photo'] ?? 5 }}" required>
                 </div>
-                <div class="col-md-3 col-6">
-                    <label class="form-label small fw-semibold">Aadhar / PAN Card Sheet (₹)</label>
+                <div class="col-md-2 col-6">
+                    <label class="form-label small fw-semibold">Aadhar / PAN Sheet (₹)</label>
                     <input type="number" step="0.01" min="0" name="id_card_price" class="form-control form-control-sm" value="{{ $passportConfig['id_card_price'] ?? 20 }}" required>
                 </div>
             </div>

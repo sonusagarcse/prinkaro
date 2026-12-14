@@ -47,7 +47,7 @@ class CashOrderService
 
     public function createCashOrder(
         Shop $shop,
-        Document $document,
+        Document|array $documents,
         array $config,
         ?Customer $customer = null,
         ?string $idempotencyKey = null
@@ -69,9 +69,27 @@ class CashOrderService
             }
         }
 
-        $calc = $this->pricingService->calculate($shop, $document, $config);
+        $rawDocs = is_array($documents) ? array_values($documents) : [$documents];
+        $entries = [];
+        foreach ($rawDocs as $entry) {
+            if ($entry instanceof Document) {
+                $entries[] = ['doc' => $entry, 'config' => $config];
+            } elseif (is_array($entry) && isset($entry['doc']) && $entry['doc'] instanceof Document) {
+                $entries[] = ['doc' => $entry['doc'], 'config' => array_merge($config, $entry['config'] ?? [])];
+            }
+        }
 
-        $order = DB::transaction(function () use ($shop, $document, $config, $customer, $calc, $idempotencyKey): Order {
+        $agg = $this->pricingService->aggregateCalculations($shop, $entries, $config);
+        $calcs = $agg['items'];
+        $summary = $agg['summary'];
+        $totalSubtotal = (float) $summary['subtotal'];
+        $totalDiscount = (float) $summary['discount_amount'];
+        $totalTax = (float) $summary['tax_amount'];
+        $grandTotal = (float) $summary['total_amount'];
+        $couponId = $summary['coupon_id'];
+        $currency = $summary['currency'] ?? 'INR';
+
+        $order = DB::transaction(function () use ($shop, $calcs, $config, $customer, $totalSubtotal, $totalDiscount, $totalTax, $grandTotal, $couponId, $currency, $idempotencyKey): Order {
             app(PlanQuotaService::class)->reserveMonthlyOrderSlot($shop);
 
             $printCode = $this->generateUniquePrintCode();
@@ -82,12 +100,12 @@ class CashOrderService
                 'print_code' => $printCode,
                 'shop_id' => $shop->id,
                 'customer_id' => $customer?->id,
-                'coupon_id' => $calc['coupon_id'],
-                'subtotal' => $calc['subtotal'],
-                'discount_amount' => $calc['discount_amount'],
-                'tax_amount' => $calc['tax_amount'],
-                'total_amount' => $calc['total_amount'],
-                'currency' => $calc['currency'],
+                'coupon_id' => $couponId,
+                'subtotal' => round($totalSubtotal, 2),
+                'discount_amount' => round($totalDiscount, 2),
+                'tax_amount' => round($totalTax, 2),
+                'total_amount' => round($grandTotal, 2),
+                'currency' => $currency,
                 'status' => 'awaiting_approval',
                 'payment_status' => 'pending',
                 'payment_mode' => Order::MODE_CASH,
@@ -98,40 +116,45 @@ class CashOrderService
                 'idempotency_key' => $idempotencyKey,
             ]);
 
-            $item = OrderItem::create([
-                'order_id' => $order->id,
-                'document_id' => $document->id,
-                'printer_id' => $config['printer_id'] ?? null,
-                'service_id' => $config['service_id'] ?? null,
-                'pages_count' => $calc['selected_pages'],
-                'copies' => $calc['copies'],
-                'sheets_count' => $calc['sheets_count'],
-                'printed_sides_count' => $calc['printed_sides_count'],
-                'unit_price' => $calc['unit_price'],
-                'total_price' => $calc['subtotal'],
-            ]);
+            foreach ($calcs as $entry) {
+                $doc = $entry['doc'];
+                $calc = $entry['calc'];
+                $itemCfg = $entry['config'] ?? $config;
+                $item = OrderItem::create([
+                    'order_id' => $order->id,
+                    'document_id' => $doc->id,
+                    'printer_id' => $itemCfg['printer_id'] ?? null,
+                    'service_id' => $itemCfg['service_id'] ?? null,
+                    'pages_count' => $calc['selected_pages'],
+                    'copies' => $calc['copies'],
+                    'sheets_count' => $calc['sheets_count'],
+                    'printed_sides_count' => $calc['printed_sides_count'],
+                    'unit_price' => $calc['unit_price'],
+                    'total_price' => $calc['subtotal'],
+                ]);
 
-            OrderSetting::create([
-                'order_item_id' => $item->id,
-                'print_category' => $config['print_category'] ?? 'pdf',
-                'paper_size' => $config['paper_size'] ?? 'A4',
-                'print_mode' => $config['print_mode'] ?? 'bw',
-                'print_side' => $config['print_side'] ?? 'single',
-                'duplex_edge' => $this->pricingService->resolveEffectiveDuplexEdge(
-                    $shop,
-                    $document,
-                    $config['print_side'] ?? 'single',
-                    $config['duplex_edge'] ?? null,
-                    $config['orientation'] ?? null
-                ),
-                'page_range' => $config['page_range'] ?? 'all',
-                'orientation' => $config['orientation'] ?? 'auto',
-                'scaling' => $config['scaling'] ?? 'fit_to_page',
-                'copies' => $calc['copies'],
-                'photo_count_per_sheet' => $config['photo_count_per_sheet'] ?? null,
-                'photo_dimensions' => $config['photo_dimensions'] ?? null,
-                'print_configuration_snapshot' => $config,
-            ]);
+                OrderSetting::create([
+                    'order_item_id' => $item->id,
+                    'print_category' => $itemCfg['print_category'] ?? 'pdf',
+                    'paper_size' => $itemCfg['paper_size'] ?? 'A4',
+                    'print_mode' => $itemCfg['print_mode'] ?? 'bw',
+                    'print_side' => $itemCfg['print_side'] ?? 'single',
+                    'duplex_edge' => $this->pricingService->resolveEffectiveDuplexEdge(
+                        $shop,
+                        $doc,
+                        $itemCfg['print_side'] ?? 'single',
+                        $itemCfg['duplex_edge'] ?? null,
+                        $itemCfg['orientation'] ?? null
+                    ),
+                    'page_range' => $itemCfg['page_range'] ?? 'all',
+                    'orientation' => $itemCfg['orientation'] ?? 'auto',
+                    'scaling' => $itemCfg['scaling'] ?? 'fit_to_page',
+                    'copies' => $calc['copies'],
+                    'photo_count_per_sheet' => $itemCfg['photo_count_per_sheet'] ?? null,
+                    'photo_dimensions' => $itemCfg['photo_dimensions'] ?? null,
+                    'print_configuration_snapshot' => $itemCfg,
+                ]);
+            }
 
             OrderStatusLog::create([
                 'order_id' => $order->id,
@@ -162,12 +185,15 @@ class CashOrderService
             ]);
 
             if ($shop->owner_id) {
+                $docLabel = count($calcs) > 1
+                    ? ($calcs[0]['doc']->original_name . ' (+' . (count($calcs) - 1) . ' more)')
+                    : $calcs[0]['doc']->original_name;
                 Notification::create([
                     'user_id' => $shop->owner_id,
                     'shop_id' => $shop->id,
                     'type' => 'cash_order.received',
                     'title' => "New Cash Order {$printCode}",
-                    'body' => "Customer submitted {$document->original_name} (₹" . number_format((float) $order->total_amount, 2) . "). Collect cash and approve before printing.",
+                    'body' => "Customer submitted {$docLabel} (₹" . number_format((float) $order->total_amount, 2) . "). Collect cash and approve before printing.",
                     'data' => ['order_id' => $order->id, 'print_code' => $printCode],
                 ]);
             }
@@ -272,13 +298,17 @@ class CashOrderService
                 throw ValidationException::withMessages(['order' => "Order is not awaiting approval (current: {$locked->approval_status})."]);
             }
 
-            $item = $locked->items->first();
-            $doc = $item?->document;
-            if (!$doc) {
+            if ($locked->items->isEmpty()) {
                 throw ValidationException::withMessages(['document' => 'Order document record is missing.']);
             }
-            if (!$doc->stored_path || !Storage::disk('local')->exists($doc->stored_path)) {
-                throw ValidationException::withMessages(['document' => 'Document file is missing from private storage and cannot be approved.']);
+            foreach ($locked->items as $chkItem) {
+                $chkDoc = $chkItem->document;
+                if (!$chkDoc) {
+                    throw ValidationException::withMessages(['document' => 'Order document record is missing.']);
+                }
+                if (!$chkDoc->stored_path || !Storage::disk('local')->exists($chkDoc->stored_path)) {
+                    throw ValidationException::withMessages(['document' => 'Document file is missing from private storage and cannot be approved.']);
+                }
             }
 
             $quotaService = app(PlanQuotaService::class);
@@ -327,43 +357,50 @@ class CashOrderService
                 'created_at' => $now,
             ]);
 
-            $settings = $item?->settings;
-            $job = PrintJob::firstOrCreate(
-                ['order_id' => $locked->id],
-                [
-                    'job_uid' => 'PJ-' . date('Ymd') . '-' . strtoupper(Str::random(6)),
-                    'shop_id' => $shop->id,
-                    'order_item_id' => $item->id,
-                    'customer_id' => $locked->customer_id,
-                    'document_id' => $doc->id,
-                    'printer_id' => $item->printer_id,
-                    'status' => PrintJob::STATUS_QUEUED,
-                    'pages_count' => $item->pages_count,
-                    'copies' => $item->copies,
-                    'configuration' => [
-                        'paper_size' => $settings?->paper_size ?? 'A4',
-                        'print_mode' => $settings?->print_mode ?? 'bw',
-                        'print_side' => $settings?->print_side ?? 'single',
-                        'duplex_edge' => $settings?->duplex_edge ?? (($settings?->print_side ?? 'single') === 'double' ? 'long_edge' : null),
-                        'page_range' => $settings?->page_range ?? 'all',
-                        'orientation' => $settings?->orientation ?? 'auto',
-                        'scaling' => $settings?->scaling ?? 'fit_to_page',
-                    ],
-                    'queued_at' => $now,
-                ]
-            );
+            $firstJob = null;
+            foreach ($locked->items as $orderItem) {
+                $doc = $orderItem->document;
+                $settings = $orderItem->settings;
+                $job = PrintJob::firstOrCreate(
+                    ['order_id' => $locked->id, 'order_item_id' => $orderItem->id],
+                    [
+                        'job_uid' => 'PJ-' . date('Ymd') . '-' . strtoupper(Str::random(6)),
+                        'shop_id' => $shop->id,
+                        'order_item_id' => $orderItem->id,
+                        'customer_id' => $locked->customer_id,
+                        'document_id' => $doc->id,
+                        'printer_id' => $orderItem->printer_id,
+                        'status' => PrintJob::STATUS_QUEUED,
+                        'pages_count' => $orderItem->pages_count,
+                        'copies' => $orderItem->copies,
+                        'configuration' => [
+                            'paper_size' => $settings?->paper_size ?? 'A4',
+                            'print_mode' => $settings?->print_mode ?? 'bw',
+                            'print_side' => $settings?->print_side ?? 'single',
+                            'duplex_edge' => $settings?->duplex_edge ?? (($settings?->print_side ?? 'single') === 'double' ? 'long_edge' : null),
+                            'page_range' => $settings?->page_range ?? 'all',
+                            'orientation' => $settings?->orientation ?? 'auto',
+                            'scaling' => $settings?->scaling ?? 'fit_to_page',
+                        ],
+                        'queued_at' => $now,
+                    ]
+                );
 
-            if ($job->wasRecentlyCreated) {
-                PrintJobLog::create([
-                    'print_job_id' => $job->id,
-                    'status' => PrintJob::STATUS_QUEUED,
-                    'message' => "Cash collected (₹{$locked->total_amount}) and approved by {$actor->name}.",
-                    'created_at' => $now,
-                ]);
-                $this->routingService->routeJob($job);
+                if ($job->wasRecentlyCreated) {
+                    PrintJobLog::create([
+                        'print_job_id' => $job->id,
+                        'status' => PrintJob::STATUS_QUEUED,
+                        'message' => "Cash collected (₹{$locked->total_amount}) and approved by {$actor->name}.",
+                        'created_at' => $now,
+                    ]);
+                    $this->routingService->routeJob($job);
+                }
+                if (!$firstJob) {
+                    $firstJob = $job;
+                }
             }
 
-            $this->revenueService->recordCashReceivedAndApproved($locked->fresh(), $actor, $job);
+            $this->revenueService->recordCashReceivedAndApproved($locked->fresh(), $actor, $firstJob);
 
             OrderStatusLog::create([
                 'order_id' => $locked->id,

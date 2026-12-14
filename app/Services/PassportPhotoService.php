@@ -12,6 +12,7 @@ class PassportPhotoService
     private const PAPER_MM = [
         'A4' => ['w' => 210, 'h' => 297],
         'A3' => ['w' => 297, 'h' => 420],
+        '4x6' => ['w' => 101.6, 'h' => 152.4],
     ];
 
     /**
@@ -19,7 +20,14 @@ class PassportPhotoService
      *
      * @return array{rendered_path: string, paper_size: string, count: int, photo_dimensions: array<string, int|float>}
      */
-    public function generateSheet(Shop $shop, Document $document, string $paperSize, int $count): array
+    public function generateSheet(
+        Shop $shop,
+        Document $document,
+        string $paperSize,
+        int $count,
+        string $orientation = 'portrait',
+        array $caption = []
+    ): array
     {
         if (!extension_loaded('gd')) {
             throw ValidationException::withMessages(['passport' => 'PHP GD extension is required for passport sheet generation.']);
@@ -45,8 +53,15 @@ class PassportPhotoService
         $dpi = max(150, (int) ($cfg['dpi'] ?? 300));
         $mmToPx = static fn (float $mm): int => (int) round(($mm / 25.4) * $dpi);
 
-        $sheetW = $mmToPx((float) self::PAPER_MM[$paperSize]['w']);
-        $sheetH = $mmToPx((float) self::PAPER_MM[$paperSize]['h']);
+        $isLandscape = strtolower($orientation) === 'landscape';
+        $mmW = (float) self::PAPER_MM[$paperSize]['w'];
+        $mmH = (float) self::PAPER_MM[$paperSize]['h'];
+        if ($isLandscape && $mmW < $mmH) {
+            [$mmW, $mmH] = [$mmH, $mmW];
+        }
+
+        $sheetW = $mmToPx($mmW);
+        $sheetH = $mmToPx($mmH);
         $photoW = $mmToPx((float) ($cfg['photo_width_mm'] ?? 35));
         $photoH = $mmToPx((float) ($cfg['photo_height_mm'] ?? 45));
         $marginPx = $mmToPx((float) ($cfg['margin_mm'] ?? 10));
@@ -60,6 +75,13 @@ class PassportPhotoService
             $photoW = max(20, (int) floor(($usableW - ($maxCols - 1) * $spacingPx) / $maxCols));
             $aspect = (float) ($cfg['photo_height_mm'] ?? 45) / max(1.0, (float) ($cfg['photo_width_mm'] ?? 35));
             $photoH = max(20, (int) round($photoW * $aspect));
+
+            $rowsNeeded = max(1, (int) ceil($count / $maxCols));
+            $maxRowH = max(20, (int) floor(($usableH - ($rowsNeeded - 1) * $spacingPx) / $rowsNeeded));
+            if ($photoH > $maxRowH) {
+                $photoH = $maxRowH;
+                $photoW = max(20, (int) round($photoH / max(0.1, $aspect)));
+            }
         } else {
             $maxCols = max(1, (int) floor(($usableW + $spacingPx) / ($photoW + $spacingPx)));
         }
@@ -87,11 +109,20 @@ class PassportPhotoService
         $sheet = imagecreatetruecolor($sheetW, $sheetH);
         $white = imagecolorallocate($sheet, 255, 255, 255);
         $borderGray = imagecolorallocate($sheet, 180, 188, 198);
+        $black = imagecolorallocate($sheet, 15, 23, 42);
         imagefilledrectangle($sheet, 0, 0, $sheetW, $sheetH, $white);
 
-        // Aspect-preserving center-cover crop (no face stretching)
+        $captionLines = $this->resolveCaptionLines($caption);
+        $footerH = 0;
+        if (!empty($captionLines)) {
+            $footerFrac = count($captionLines) >= 2 ? 0.19 : 0.14;
+            $footerH = max(22, (int) round($photoH * $footerFrac));
+        }
+        $photoImgH = max(20, $photoH - $footerH);
+
+        // Fill full photo width edge-to-edge; when Name/DOB footer is active, anchor near top (~4%) so head stays untouched
         $srcRatio = $srcW / max(1, $srcH);
-        $dstRatio = $photoW / max(1, $photoH);
+        $dstRatio = $photoW / max(1, $photoImgH);
         if ($srcRatio > $dstRatio) {
             $cropH = $srcH;
             $cropW = (int) round($srcH * $dstRatio);
@@ -101,7 +132,8 @@ class PassportPhotoService
             $cropW = $srcW;
             $cropH = (int) round($srcW / $dstRatio);
             $cropX = 0;
-            $cropY = (int) round(($srcH - $cropH) / 2);
+            $topBias = $footerH > 0 ? 0.04 : 0.12;
+            $cropY = (int) round(($srcH - $cropH) * $topBias);
         }
 
         $cols = $configuredPerRow > 0 ? $configuredPerRow : min($count, $maxCols);
@@ -111,13 +143,19 @@ class PassportPhotoService
             $dx = $marginPx + $c * ($photoW + $spacingPx);
             $dy = $marginPx + $r * ($photoH + $spacingPx);
 
-            imagecopyresampled($sheet, $srcImg, $dx, $dy, $cropX, $cropY, $photoW, $photoH, $cropW, $cropH);
+            imagecopyresampled($sheet, $srcImg, $dx, $dy, $cropX, $cropY, $photoW, $photoImgH, $cropW, $cropH);
+            if ($footerH > 0) {
+                imagefilledrectangle($sheet, $dx, $dy + $photoImgH, $dx + $photoW - 1, $dy + $photoH - 1, $white);
+                imageline($sheet, $dx, $dy + $photoImgH, $dx + $photoW - 1, $dy + $photoImgH, $borderGray);
+                $this->drawPassportCaptionLines($sheet, $captionLines, $dx, $dy + $photoImgH, $photoW, $footerH, $black);
+            }
             imagerectangle($sheet, $dx, $dy, $dx + $photoW - 1, $dy + $photoH - 1, $borderGray);
         }
 
         imagedestroy($srcImg);
 
-        $renderedPath = "private/shops/{$shop->id}/rendered/passport_{$document->id}_{$paperSize}_{$count}.png";
+        $captionSuffix = !empty($captionLines) ? '_' . substr(md5(implode('|', array_column($captionLines, 'text'))), 0, 8) : '';
+        $renderedPath = "private/shops/{$shop->id}/rendered/passport_{$document->id}_{$paperSize}_{$count}{$captionSuffix}.png";
         ob_start();
         imagepng($sheet, null, 6);
         $pngData = ob_get_clean();
@@ -303,6 +341,128 @@ class PassportPhotoService
             throw ValidationException::withMessages([
                 $errorKey => 'Image resolution exceeds maximum allowed 45 megapixels.',
             ]);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $caption
+     * @return list<array{text: string, kind: string}>
+     */
+    private function resolveCaptionLines(array $caption): array
+    {
+        $name = mb_substr(trim((string) ($caption['name'] ?? '')), 0, 40);
+        $dobRaw = mb_substr(trim((string) ($caption['dob'] ?? '')), 0, 25);
+        $lines = [];
+
+        if ($name !== '') {
+            $lines[] = [
+                'text' => function_exists('mb_strtoupper') ? mb_strtoupper($name, 'UTF-8') : strtoupper($name),
+                'kind' => 'name',
+            ];
+        }
+        if ($dobRaw !== '') {
+            $lines[] = [
+                'text' => function_exists('mb_strtoupper') ? mb_strtoupper($dobRaw, 'UTF-8') : strtoupper($dobRaw),
+                'kind' => 'dob',
+            ];
+        }
+
+        return $lines;
+    }
+
+    private function resolveBoldFontPath(): ?string
+    {
+        $candidates = [
+            storage_path('fonts/passport-bold.ttf'),
+            public_path('fonts/passport-bold.ttf'),
+            'C:/Windows/Fonts/arialbd.ttf',
+            'C:/Windows/Fonts/arial.ttf',
+            '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
+            '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf',
+            '/usr/share/fonts/truetype/freefont/FreeSansBold.ttf',
+        ];
+        foreach ($candidates as $path) {
+            if ($path && is_file($path) && is_readable($path)) {
+                return $path;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @param  list<array{text: string, kind: string}>  $lines
+     */
+    private function drawPassportCaptionLines(\GdImage $sheet, array $lines, int $x, int $y, int $w, int $h, int $color): void
+    {
+        $count = count($lines);
+        if ($count === 0 || $w <= 10 || $h <= 6) {
+            return;
+        }
+
+        $fontPath = $this->resolveBoldFontPath();
+
+        if ($fontPath && function_exists('imagettftext') && function_exists('imagettfbbox')) {
+            $measured = [];
+            $gapY = $count >= 2 ? max(5, (int) round($h * 0.14)) : 0;
+
+            foreach ($lines as $entry) {
+                $text = $entry['text'];
+                $isName = $entry['kind'] === 'name';
+                $targetRatio = $count >= 2 ? ($isName ? 0.31 : 0.23) : ($isName ? 0.48 : 0.40);
+                $fontSize = max(7.0, min(26.0, ($h * $targetRatio) - ($isName ? 1.5 : 0.0)));
+
+                while ($fontSize > 6.5) {
+                    $box = @imagettfbbox($fontSize, 0, $fontPath, $text);
+                    if (!$box) {
+                        break;
+                    }
+                    $tw = abs($box[2] - $box[0]);
+                    if ($tw <= ($w - 10)) {
+                        break;
+                    }
+                    $fontSize -= 0.8;
+                }
+                $box = @imagettfbbox($fontSize, 0, $fontPath, $text);
+                $tw = $box ? abs($box[2] - $box[0]) : 0;
+                $th = $box ? abs($box[7] - $box[1]) : (int) round($fontSize);
+                $measured[] = ['text' => $text, 'size' => $fontSize, 'tw' => $tw, 'th' => $th];
+            }
+
+            $totalH = array_sum(array_column($measured, 'th')) + ($gapY * max(0, $count - 1));
+            $curY = $y + max(2.0, ($h - $totalH) / 2.0);
+            foreach ($measured as $m) {
+                $tx = (int) round($x + max(4, ($w - $m['tw']) / 2));
+                $baselineY = (int) round($curY + $m['th']);
+                @imagettftext($sheet, $m['size'], 0, $tx, $baselineY, $color, $fontPath, $m['text']);
+                $curY += $m['th'] + $gapY;
+            }
+            return;
+        }
+
+        // Crisp scaled GD built-in font fallback if no TTF is installed
+        $slotH = $h / $count;
+        foreach ($lines as $idx => $entry) {
+            $text = $entry['text'];
+            $centerY = $y + ($slotH * ($idx + 0.5));
+            $gdFont = 5;
+            $cw = imagefontwidth($gdFont) * strlen($text);
+            $ch = imagefontheight($gdFont);
+            if ($cw > 0 && $ch > 0) {
+                $tmp = imagecreatetruecolor($cw, $ch);
+                $bg = imagecolorallocate($tmp, 255, 255, 255);
+                $fg = imagecolorallocate($tmp, 15, 23, 42);
+                imagefill($tmp, 0, 0, $bg);
+                imagestring($tmp, $gdFont, 0, 0, $text, $fg);
+
+                $ratio = $entry['kind'] === 'name' ? 0.80 : 0.58;
+                $scale = min(($w - 8) / $cw, ($slotH * $ratio) / $ch);
+                $dw = max(1, (int) round($cw * $scale));
+                $dh = max(1, (int) round($ch * $scale));
+                $dx = (int) round($x + ($w - $dw) / 2);
+                $dy = (int) round($centerY - ($dh / 2));
+                imagecopyresampled($sheet, $tmp, $dx, $dy, 0, 0, $dw, $dh, $cw, $ch);
+                imagedestroy($tmp);
+            }
         }
     }
 }

@@ -25,6 +25,8 @@ class ShopLicenseController extends Controller
         $shop = $request->attributes->get('current_shop');
         Gate::authorize('view', $shop);
 
+        $this->licenseService->syncExpiredLicenses($shop->id);
+
         $license = License::with(['plan', 'devices'])
             ->where('shop_id', $shop->id)
             ->latest()

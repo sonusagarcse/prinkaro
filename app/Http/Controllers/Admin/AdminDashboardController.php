@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Mail\SystemNotificationMail;
 use App\Models\AuditLog;
 use App\Models\Customer;
 use App\Models\License;
@@ -15,11 +16,15 @@ use App\Models\Shop;
 use App\Models\Subscription;
 use App\Models\SystemSetting;
 use App\Services\ShopDeletionService;
+use App\Services\ShopOnlineResetService;
+use App\Services\SiteSettingsService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\View\View;
 
 class AdminDashboardController extends Controller
@@ -49,8 +54,25 @@ class AdminDashboardController extends Controller
 
     public function shops(): View
     {
-        $shops = Shop::with('owner')->withCount(['orders', 'printers'])->latest()->paginate(20);
-        return view('admin.shops.index', compact('shops'));
+        $shops = Shop::with('owner')
+            ->withCount([
+                'orders',
+                'printers',
+                'orders as online_orders_count' => fn ($q) => $q->where('payment_mode', 'online'),
+            ])
+            ->latest()
+            ->paginate(20);
+
+        $shopIds = $shops->getCollection()->pluck('id')->all();
+        $onlineRevenueMap = !empty($shopIds)
+            ? \App\Models\ShopRevenueEntry::whereIn('shop_id', $shopIds)
+                ->where('payment_mode', 'online')
+                ->groupBy('shop_id')
+                ->selectRaw('shop_id, SUM(amount) as total_amount')
+                ->pluck('total_amount', 'shop_id')
+            : collect();
+
+        return view('admin.shops.index', compact('shops', 'onlineRevenueMap'));
     }
 
     public function showShop(Shop $shop): View
@@ -128,23 +150,103 @@ class AdminDashboardController extends Controller
             ->with('success', "Shop '{$result['shop_name']}' (#{$result['shop_id']}) permanently deleted. Orders, printers, agents, and license keys were removed while {$result['preserved_revenue_entries']} shop revenue entry(ies) and {$result['preserved_platform_revenue_rows']} platform revenue record(s) were preserved.");
     }
 
+    public function sendOnlineResetOtp(Request $request, Shop $shop, ShopOnlineResetService $resetService): JsonResponse
+    {
+        try {
+            $res = $resetService->sendResetOtp($shop, $request->user());
+
+            return response()->json([
+                'success' => true,
+                'message' => "6-digit confirmation OTP sent to {$res['recipient']} (valid for {$res['expires_in_minutes']} minutes).",
+                'summary' => $res['summary'],
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+    }
+
+    public function confirmOnlineReset(Request $request, Shop $shop, ShopOnlineResetService $resetService): RedirectResponse
+    {
+        $validated = $request->validate([
+            'otp' => ['required', 'digits:6'],
+            'reset_reason' => ['required', 'string', 'min:3', 'max:300'],
+        ]);
+
+        $summary = $resetService->verifyAndResetOnlineRecords(
+            $shop,
+            $request->user(),
+            $validated['otp'],
+            trim((string) $validated['reset_reason']),
+            $request
+        );
+
+        return back()->with(
+            'success',
+            "Online transaction records reset for '{$shop->name}': {$summary['deleted_orders']} online order(s), {$summary['deleted_payments']} payment(s), {$summary['deleted_revenue_entries']} revenue entry(ies), and {$summary['deleted_settlements']} settlement(s) cleared. Cash orders and shop setup preserved."
+        );
+    }
+
     public function plans(): View
     {
         $plans = LicensePlan::orderBy('price_monthly')->get();
-        return view('admin.plans.index', compact('plans'));
+        $planDisplay = SiteSettingsService::getPlanDisplaySettings();
+
+        return view('admin.plans.index', compact('plans', 'planDisplay'));
+    }
+
+    public function updatePlanDisplaySettings(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'plan_show_monthly' => ['nullable', 'boolean'],
+            'plan_show_yearly' => ['nullable', 'boolean'],
+            'plan_show_lifetime' => ['nullable', 'boolean'],
+            'plan_yearly_save_percent' => ['required', 'integer', 'min:0', 'max:90'],
+        ]);
+
+        $showMonthly = $request->boolean('plan_show_monthly');
+        $showYearly = $request->boolean('plan_show_yearly');
+        $showLifetime = $request->boolean('plan_show_lifetime');
+
+        if (!$showMonthly && !$showYearly && !$showLifetime) {
+            return back()->withErrors([
+                'plan_show_monthly' => 'At least one billing option (Monthly, Yearly, or Lifetime) must remain enabled.',
+            ]);
+        }
+
+        SystemSetting::setValue('plan_show_monthly', $showMonthly ? '1' : '0', 'plans', false);
+        SystemSetting::setValue('plan_show_yearly', $showYearly ? '1' : '0', 'plans', false);
+        SystemSetting::setValue('plan_show_lifetime', $showLifetime ? '1' : '0', 'plans', false);
+        SystemSetting::setValue('plan_yearly_save_percent', (string) $validated['plan_yearly_save_percent'], 'plans', false);
+
+        AuditLog::record('admin.plan_display.updated', $request->user(), null, null, [
+            'monthly' => $showMonthly,
+            'yearly' => $showYearly,
+            'lifetime' => $showLifetime,
+            'yearly_save_percent' => (int) $validated['plan_yearly_save_percent'],
+        ], $request);
+
+        return back()->with('success', 'Billing cycle visibility & Yearly Save % settings updated.');
     }
 
     public function updatePlan(Request $request, LicensePlan $plan): RedirectResponse
     {
         $validated = $request->validate([
             'price_monthly' => ['required', 'numeric', 'min:0'],
+            'price_annual' => ['nullable', 'numeric', 'min:0'],
+            'price_lifetime' => ['nullable', 'numeric', 'min:0'],
             'max_devices' => ['required', 'integer', 'min:1'],
             'max_printers' => ['required', 'integer', 'min:1'],
             'max_storage_mb' => ['required', 'integer', 'min:100'],
             'max_monthly_orders' => ['required', 'integer', 'min:10'],
             'is_active' => ['nullable', 'boolean'],
             'is_demo' => ['nullable', 'boolean'],
+            'is_popular' => ['nullable', 'boolean'],
             'demo_days' => ['nullable', 'integer', 'min:1', 'max:365'],
+            'features_included_text' => ['nullable', 'string', 'max:4000'],
+            'features_excluded_text' => ['nullable', 'string', 'max:4000'],
             'max_staff' => ['nullable', 'integer', 'min:0', 'max:100'],
             'max_branches' => ['nullable', 'integer', 'min:1', 'max:50'],
             'apply_to_existing' => ['nullable', 'boolean'],
@@ -160,7 +262,14 @@ class AdminDashboardController extends Controller
             ]);
         }
 
+        $parseLines = static function (?string $raw): array {
+            $lines = preg_split('/\r\n|\r|\n/', (string) $raw) ?: [];
+
+            return array_values(array_filter(array_map('trim', $lines), static fn (string $line) => $line !== ''));
+        };
+
         $currentEnt = $plan->effectiveEntitlements();
+        $rawEnt = is_array($plan->entitlements) ? $plan->entitlements : [];
         $newEntitlements = [
             'max_staff' => $request->has('max_staff') ? (int) $validated['max_staff'] : (int) $currentEnt['max_staff'],
             'max_branches' => $request->has('max_branches') ? (int) $validated['max_branches'] : (int) $currentEnt['max_branches'],
@@ -168,17 +277,38 @@ class AdminDashboardController extends Controller
             'allow_customer_history' => $request->has('allow_customer_history') ? $request->boolean('allow_customer_history') : (bool) $currentEnt['allow_customer_history'],
             'priority_support' => $request->has('priority_support') ? $request->boolean('priority_support') : (bool) $currentEnt['priority_support'],
         ];
+        if ($request->has('features_excluded_text')) {
+            $newEntitlements['excluded_features'] = $parseLines($validated['features_excluded_text'] ?? '');
+        } elseif (array_key_exists('excluded_features', $rawEnt)) {
+            $newEntitlements['excluded_features'] = $rawEnt['excluded_features'];
+        }
+
+        $newFeatures = $request->has('features_included_text')
+            ? $parseLines($validated['features_included_text'] ?? '')
+            : ($plan->features ?? []);
+
+        $isDemo = $request->has('is_demo') ? $request->boolean('is_demo') : (bool) $plan->is_demo;
+        $demoDays = max(1, (int) ($validated['demo_days'] ?? $plan->demo_days ?? 14));
+        $updatedDescription = $plan->description;
+        if ($isDemo && is_string($updatedDescription) && $updatedDescription !== '') {
+            $updatedDescription = (string) preg_replace('/\b\d+\s*-?\s*days?\b/i', "{$demoDays}-day", $updatedDescription, 1);
+        }
 
         $plan->update([
+            'description' => $updatedDescription,
             'price_monthly' => $validated['price_monthly'],
+            'price_annual' => $request->has('price_annual') ? (float) ($validated['price_annual'] ?? 0) : $plan->price_annual,
+            'price_lifetime' => $request->has('price_lifetime') ? (float) ($validated['price_lifetime'] ?? 0) : $plan->price_lifetime,
             'max_devices' => $validated['max_devices'],
             'max_printers' => $validated['max_printers'],
             'max_storage_mb' => $validated['max_storage_mb'],
             'max_monthly_orders' => $validated['max_monthly_orders'],
+            'features' => $newFeatures,
             'entitlements' => $newEntitlements,
             'is_active' => $request->has('is_active') ? $request->boolean('is_active') : $plan->is_active,
-            'is_demo' => $request->has('is_demo') ? $request->boolean('is_demo') : $plan->is_demo,
-            'demo_days' => (int) ($validated['demo_days'] ?? $plan->demo_days ?? 14),
+            'is_demo' => $isDemo,
+            'is_popular' => $request->has('is_popular') ? $request->boolean('is_popular') : $plan->is_popular,
+            'demo_days' => $demoDays,
             'version' => $newVersion,
         ]);
 
@@ -266,6 +396,7 @@ class AdminDashboardController extends Controller
     private function platformSettingKeys(): array
     {
         return [
+            'file_retention_minutes',
             'file_retention_hours',
             'audit_log_retention_days',
             'default_currency',
@@ -277,6 +408,10 @@ class AdminDashboardController extends Controller
 
     public function settings(): View
     {
+        SystemSetting::firstOrCreate(
+            ['key' => 'file_retention_minutes'],
+            ['value' => (string) (max(1, (int) SystemSetting::getValue('file_retention_hours', 1)) * 60), 'group' => 'storage']
+        );
         SystemSetting::firstOrCreate(
             ['key' => 'file_retention_hours'],
             ['value' => '1', 'group' => 'storage']
@@ -296,9 +431,12 @@ class AdminDashboardController extends Controller
             ->sort()
             ->values();
         $pendingMigrations = $files->diff($ran)->values();
-        $site = \App\Services\SiteSettingsService::getFrontendSettings();
+        $site = SiteSettingsService::getFrontendSettings();
+        $mail = SiteSettingsService::getMailSettings();
+        $hasMailPassword = trim((string) ($mail['mail_password'] ?? '')) !== '';
+        unset($mail['mail_password']);
 
-        return view('admin.settings', compact('settings', 'pendingMigrations', 'site'));
+        return view('admin.settings', compact('settings', 'pendingMigrations', 'site', 'mail', 'hasMailPassword'));
     }
 
     public function updateSettings(Request $request): RedirectResponse
@@ -324,6 +462,7 @@ class AdminDashboardController extends Controller
             'dashboard_brand_logo' => ['nullable', 'file', 'mimes:png,jpg,jpeg,webp', 'max:2048'],
             'brand_favicon' => ['nullable', 'file', 'mimes:png,ico,jpg,jpeg', 'max:1024'],
             'remove_dashboard_logo' => ['nullable', 'boolean'],
+            'settings.file_retention_minutes' => ['nullable', 'integer', 'min:1', 'max:43200'],
             'settings.file_retention_hours' => ['nullable', 'integer', 'min:1', 'max:720'],
             'settings.audit_log_retention_days' => ['nullable', 'integer', 'min:1', 'max:90'],
             'settings.default_currency' => ['nullable', 'string', 'max:10'],
@@ -387,11 +526,11 @@ class AdminDashboardController extends Controller
                 continue;
             }
             $existing = SystemSetting::where('key', $keyStr)->first();
-            $defaultGroup = in_array($keyStr, ['file_retention_hours', 'audit_log_retention_days'], true)
+            $defaultGroup = in_array($keyStr, ['file_retention_minutes', 'file_retention_hours', 'audit_log_retention_days'], true)
                 ? 'storage'
                 : 'general';
             $group = $existing?->group ?: $defaultGroup;
-            if (in_array($keyStr, ['file_retention_hours', 'audit_log_retention_days'], true)) {
+            if (in_array($keyStr, ['file_retention_minutes', 'file_retention_hours', 'audit_log_retention_days'], true)) {
                 $value = (string) max(1, (int) $value);
             }
             SystemSetting::setValue($keyStr, $value, $group);
@@ -410,6 +549,123 @@ class AdminDashboardController extends Controller
         AuditLog::record('admin.settings.updated', $request->user(), null, null, ['keys' => $savedKeys], $request);
 
         return back()->with('success', 'Platform settings updated.');
+    }
+
+    public function updateMailSettings(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'mail_enabled' => ['nullable', 'boolean'],
+            'mail_host' => ['nullable', 'string', 'max:190'],
+            'mail_port' => ['nullable', 'integer', 'min:1', 'max:65535'],
+            'mail_encryption' => ['required', 'in:tls,ssl,none'],
+            'mail_username' => ['nullable', 'string', 'max:190'],
+            'mail_password' => ['nullable', 'string', 'max:255'],
+            'clear_mail_password' => ['nullable', 'boolean'],
+            'mail_from_address' => ['nullable', 'email', 'max:190'],
+            'mail_from_name' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        $enabled = $request->boolean('mail_enabled');
+        $host = trim((string) ($validated['mail_host'] ?? ''));
+        $port = isset($validated['mail_port']) ? (int) $validated['mail_port'] : 587;
+        $encryption = (string) $validated['mail_encryption'];
+        $username = trim((string) ($validated['mail_username'] ?? ''));
+        $password = (string) ($validated['mail_password'] ?? '');
+        $fromAddress = trim((string) ($validated['mail_from_address'] ?? ''));
+        $fromName = trim((string) ($validated['mail_from_name'] ?? '')) ?: SiteSettingsService::brandName();
+
+        if ($enabled) {
+            $missing = [];
+            if ($host === '') {
+                $missing['mail_host'] = 'SMTP Host is required when email delivery is enabled.';
+            }
+            if ($fromAddress === '') {
+                $missing['mail_from_address'] = 'From Email Address is required when email delivery is enabled.';
+            }
+            if ($missing !== []) {
+                return back()->withErrors($missing)->withInput();
+            }
+        }
+
+        SystemSetting::setValue('mail_enabled', $enabled ? '1' : '0', 'mail', false);
+        SystemSetting::setValue('mail_host', $host, 'mail', false);
+        SystemSetting::setValue('mail_port', (string) max(1, min(65535, $port)), 'mail', false);
+        SystemSetting::setValue('mail_encryption', $encryption, 'mail', false);
+        SystemSetting::setValue('mail_username', $username, 'mail', false);
+        SystemSetting::setValue('mail_from_address', $fromAddress, 'mail', false);
+        SystemSetting::setValue('mail_from_name', $fromName, 'mail', false);
+
+        if ($request->boolean('clear_mail_password')) {
+            SystemSetting::setValue('mail_password', '', 'mail', true);
+        } elseif ($password !== '') {
+            SystemSetting::setValue('mail_password', $password, 'mail', true);
+        }
+
+        SiteSettingsService::syncRuntimeMailConfig();
+
+        AuditLog::record('admin.mail_settings.updated', $request->user(), null, null, [
+            'enabled' => $enabled,
+            'host' => $host,
+            'port' => $port,
+            'encryption' => $encryption,
+            'from_address' => $fromAddress,
+            'password_updated' => $password !== '',
+            'password_cleared' => $request->boolean('clear_mail_password'),
+        ], $request);
+
+        return back()->with('success', 'SMTP & email configuration saved securely.');
+    }
+
+    public function sendTestEmail(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'test_email' => ['required', 'email', 'max:190'],
+        ]);
+
+        SiteSettingsService::syncRuntimeMailConfig(true);
+
+        if (!SiteSettingsService::isMailConfigured()) {
+            return back()->withErrors([
+                'test_email' => 'Enable SMTP and save a valid Host, Port, and From Email Address before sending a test email.',
+            ])->withInput();
+        }
+
+        $recipient = trim((string) $validated['test_email']);
+        $brandName = SiteSettingsService::brandName();
+
+        try {
+            Mail::to($recipient)->send(new SystemNotificationMail(
+                emailSubject: "{$brandName} — SMTP Test Email",
+                heading: 'SMTP Email Configuration Verified',
+                introLine: "This is a live test email from your {$brandName} Super Admin panel confirming that outbound SMTP delivery is working cleanly.",
+                details: [
+                    'SMTP Host' => (string) config('mail.mailers.smtp.host', ''),
+                    'Port & Scheme' => (string) config('mail.mailers.smtp.port', '') . ' (' . strtoupper((string) config('mail.mailers.smtp.scheme', 'smtp')) . ')',
+                    'From Address' => (string) config('mail.from.address', ''),
+                    'Sent At' => now()->format('d M Y, h:i A'),
+                ],
+                actionText: 'Open Platform Settings',
+                actionUrl: route('admin.settings'),
+                outroLine: 'No action is required. You can safely delete this test message.',
+                badgeText: 'SMTP Test',
+            ));
+        } catch (\Throwable $e) {
+            $msg = $e->getMessage();
+            if (str_contains($msg, '535-5.7.8') || str_contains($msg, 'BadCredentials')) {
+                $msg .= ' (Tip: Gmail/Google Workspace rejects regular passwords — enable 2-Step Verification and use a 16-character Google App Password, or select the Hostinger/Zoho SMTP preset if your domain mail is hosted there.)';
+            }
+
+            return back()->withErrors([
+                'test_email' => 'SMTP delivery failed: ' . $msg,
+            ])->withInput();
+        }
+
+        AuditLog::record('admin.mail.test_sent', $request->user(), null, null, [
+            'recipient' => $recipient,
+            'host' => (string) config('mail.mailers.smtp.host', ''),
+        ], $request);
+
+        return back()->with('success', "Test email sent successfully to {$recipient}. Please check inbox or spam folder.");
     }
 
     public function syncAgentRelease(Request $request, \App\Services\AgentReleaseSyncService $syncService): RedirectResponse

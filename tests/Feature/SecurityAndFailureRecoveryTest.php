@@ -197,20 +197,21 @@ class SecurityAndFailureRecoveryTest extends TestCase
         $this->assertSoftDeleted('documents', ['id' => $doc->id]);
         Storage::disk('local')->assertMissing($doc->stored_path);
 
-        // Admin Settings page exposes and updates both retention policies
+        // Admin Settings page exposes and updates both retention policies (in minutes for documents)
         $this->actingAs($admin)->get(route('admin.settings'))
             ->assertOk()
-            ->assertSee('settings[file_retention_hours]', false)
+            ->assertSee('settings[file_retention_minutes]', false)
             ->assertSee('settings[audit_log_retention_days]', false);
 
         $this->actingAs($admin)->put(route('admin.settings.update'), [
             'settings' => [
-                'file_retention_hours' => 3,
+                'file_retention_minutes' => 90,
                 'audit_log_retention_days' => 4,
             ],
         ])->assertRedirect();
 
-        $this->assertSame('3', (string) SystemSetting::getValue('file_retention_hours'));
+        $this->assertSame('90', (string) SystemSetting::getValue('file_retention_minutes'));
+        $this->assertSame(90, SystemSetting::getDocumentRetentionMinutes());
         $this->assertSame('4', (string) SystemSetting::getValue('audit_log_retention_days'));
     }
 

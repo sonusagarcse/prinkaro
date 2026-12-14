@@ -30,8 +30,6 @@ class PricingService
             ['paper_size' => 'A4', 'print_mode' => 'color', 'print_side' => 'double', 'price_per_side' => 9.00],
             ['paper_size' => 'A3', 'print_mode' => 'bw', 'print_side' => 'single', 'price_per_side' => 5.00],
             ['paper_size' => 'A3', 'print_mode' => 'color', 'print_side' => 'single', 'price_per_side' => 20.00],
-            ['paper_size' => 'Legal', 'print_mode' => 'bw', 'print_side' => 'single', 'price_per_side' => 3.00],
-            ['paper_size' => 'Letter', 'print_mode' => 'bw', 'print_side' => 'single', 'price_per_side' => 2.00],
         ];
 
         foreach ($defaults as $rule) {
@@ -74,7 +72,8 @@ class PricingService
                     $perPhotoPrice = (float) ($pCfg['price_per_photo'] ?? 5.0);
                     $unitPrice = round($perPhotoPrice * $photoCount, 2);
                 } else {
-                    $unitPrice = (float) ($pCfg['price_per_sheet'][$paperSize] ?? ($paperSize === 'A3' ? 60.0 : 30.0));
+                    $sheetPrices = array_change_key_case((array) ($pCfg['price_per_sheet'] ?? []), CASE_LOWER);
+                    $unitPrice = (float) ($sheetPrices[strtolower((string) $paperSize)] ?? (strtoupper((string) $paperSize) === 'A3' ? 60.0 : 30.0));
                 }
             }
             $subtotal = round($unitPrice * $copies, 2);
@@ -287,5 +286,160 @@ class PricingService
         }
 
         return $settings?->portrait_duplex_edge ?: 'long_edge';
+    }
+
+    /**
+     * Expand a document + config into 1 or 2 (Color + B&W) entries when mixed `color_pages` is requested.
+     *
+     * @param  array<string, mixed>  $config
+     * @return list<array{doc: Document, config: array<string, mixed>}>
+     */
+    public function buildSplitEntries(Shop $shop, Document $document, array $config): array
+    {
+        $category = $config['print_category'] ?? 'pdf';
+        $colorPagesStr = trim((string) ($config['color_pages'] ?? ''));
+
+        if ($category !== 'pdf' || $colorPagesStr === '') {
+            return [['doc' => $document, 'config' => $config]];
+        }
+
+        $split = $this->documentService->splitColorAndBwPageRanges(
+            (string) ($config['page_range'] ?? 'all'),
+            $colorPagesStr,
+            max(1, (int) $document->page_count)
+        );
+
+        $entries = [];
+        if ($split['color_pages'] > 0) {
+            $colorCfg = $config;
+            $colorCfg['print_mode'] = 'color';
+            $colorCfg['page_range'] = $split['color_range'];
+            unset($colorCfg['color_pages']);
+            $entries[] = ['doc' => $document, 'config' => $colorCfg];
+        }
+        if ($split['bw_pages'] > 0) {
+            $bwCfg = $config;
+            $bwCfg['print_mode'] = 'bw';
+            $bwCfg['page_range'] = $split['bw_range'];
+            unset($bwCfg['color_pages']);
+            $entries[] = ['doc' => $document, 'config' => $bwCfg];
+        }
+
+        return !empty($entries) ? $entries : [['doc' => $document, 'config' => $config]];
+    }
+
+    /**
+     * Calculate price for one or more entries, applying coupon/tax/minimum once on combined subtotal.
+     *
+     * @param  list<array{doc: Document, config: array<string, mixed>}>  $entries
+     * @param  array<string, mixed>  $baseConfig
+     * @return array<string, mixed>
+     */
+    public function aggregateCalculations(Shop $shop, array $entries, array $baseConfig): array
+    {
+        if (count($entries) === 1) {
+            $entry = $entries[0];
+            $single = $this->calculate($shop, $entry['doc'], $entry['config']);
+            return [
+                'summary' => $single,
+                'items' => [['doc' => $entry['doc'], 'config' => $entry['config'], 'calc' => $single]],
+            ];
+        }
+
+        $shop->loadMissing('settings');
+        $items = [];
+        $totalPages = 0;
+        $totalSides = 0;
+        $totalSheets = 0;
+        $totalService = 0.0;
+        $totalSubtotal = 0.0;
+        $currency = $shop->settings?->currency ?? 'INR';
+
+        foreach ($entries as $entry) {
+            $itemCfg = $entry['config'];
+            $itemCfgNoCoupon = $itemCfg;
+            unset($itemCfgNoCoupon['coupon_code']);
+            $calc = $this->calculate($shop, $entry['doc'], $itemCfgNoCoupon);
+
+            $items[] = ['doc' => $entry['doc'], 'config' => $itemCfg, 'calc' => $calc];
+            $totalPages += (int) $calc['selected_pages'];
+            $totalSides += (int) $calc['printed_sides_count'];
+            $totalSheets += (int) $calc['sheets_count'];
+            $totalService += (float) $calc['service_charge'];
+            $totalSubtotal += (float) $calc['subtotal'];
+            $currency = $calc['currency'] ?? $currency;
+        }
+
+        $totalSubtotal = round($totalSubtotal, 2);
+        $discountAmount = 0.0;
+        $appliedCoupon = null;
+        $couponCode = isset($baseConfig['coupon_code']) ? strtoupper(trim((string) $baseConfig['coupon_code'])) : null;
+        if ($couponCode) {
+            $coupon = Coupon::where('shop_id', $shop->id)->where('code', $couponCode)->first();
+            if (!$coupon || !$coupon->isValidForSubtotal($totalSubtotal)) {
+                throw ValidationException::withMessages(['coupon_code' => 'Invalid or inapplicable coupon code.']);
+            }
+            $discountAmount = $coupon->calculateDiscount($totalSubtotal);
+            $appliedCoupon = $coupon;
+        }
+
+        $taxableAmount = max(0.0, $totalSubtotal - $discountAmount);
+        $taxPercent = (float) ($shop->settings?->tax_percentage ?? 0);
+        $taxAmount = round($taxableAmount * ($taxPercent / 100), 2);
+        $totalAmount = round($taxableAmount + $taxAmount, 2);
+
+        $minOrder = (float) ($shop->settings?->minimum_order_amount ?? 0);
+        if ($minOrder > 0 && $totalAmount < $minOrder) {
+            $totalAmount = $minOrder;
+        }
+
+        $copies = max(1, (int) ($baseConfig['copies'] ?? 1));
+
+        return [
+            'summary' => [
+                'selected_pages' => $totalPages,
+                'copies' => $copies,
+                'printed_sides_count' => $totalSides,
+                'sheets_count' => $totalSheets,
+                'unit_price' => $items[0]['calc']['unit_price'] ?? 0.0,
+                'service_charge' => round($totalService, 2),
+                'subtotal' => $totalSubtotal,
+                'discount_amount' => round($discountAmount, 2),
+                'coupon_id' => $appliedCoupon?->id,
+                'tax_percentage' => $taxPercent,
+                'tax_amount' => $taxAmount,
+                'total_amount' => $totalAmount,
+                'currency' => $currency,
+            ],
+            'items' => $items,
+        ];
+    }
+
+    /**
+     * Authoritative price calculation supporting optional mixed `color_pages` split.
+     *
+     * @param  array<string, mixed>  $config
+     * @return array<string, mixed>
+     */
+    public function calculateWithSplit(Shop $shop, Document $document, array $config): array
+    {
+        $entries = $this->buildSplitEntries($shop, $document, $config);
+        $agg = $this->aggregateCalculations($shop, $entries, $config);
+        $summary = $agg['summary'];
+
+        if (count($agg['items']) > 1) {
+            $breakdown = [];
+            foreach ($agg['items'] as $item) {
+                $breakdown[] = [
+                    'print_mode' => $item['config']['print_mode'] ?? 'bw',
+                    'page_range' => $item['config']['page_range'] ?? 'all',
+                    'selected_pages' => $item['calc']['selected_pages'],
+                    'subtotal' => $item['calc']['subtotal'],
+                ];
+            }
+            $summary['split_breakdown'] = $breakdown;
+        }
+
+        return $summary;
     }
 }

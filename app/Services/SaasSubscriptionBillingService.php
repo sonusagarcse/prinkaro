@@ -160,7 +160,13 @@ class SaasSubscriptionBillingService
 
             $shop = Shop::findOrFail($locked->shop_id);
             $plan = LicensePlan::findOrFail($locked->plan_id);
+            $isLifetime = $locked->billing_cycle === 'lifetime';
             $days = LicensePlan::daysForCycle($locked->billing_cycle);
+            $endsAt = $isLifetime ? null : now()->addDays($days);
+
+            Subscription::where('shop_id', $shop->id)
+                ->where('status', Subscription::STATUS_ACTIVE)
+                ->update(['status' => Subscription::STATUS_EXPIRED]);
 
             $subscription = Subscription::create([
                 'shop_id' => $shop->id,
@@ -180,7 +186,7 @@ class SaasSubscriptionBillingService
                 'amount' => $locked->amount_paise / 100,
                 'status' => Subscription::STATUS_ACTIVE,
                 'starts_at' => now(),
-                'ends_at' => now()->addDays($days),
+                'ends_at' => $endsAt,
                 'auto_renew' => false,
             ]);
 
@@ -196,9 +202,9 @@ class SaasSubscriptionBillingService
                 ->latest()
                 ->first();
             if ($existingLicense) {
-                $this->licenseService->renewLicense($existingLicense, $plan, $locked->billing_cycle, null, $actor);
+                $this->licenseService->renewLicense($existingLicense, $plan, $locked->billing_cycle, null, $actor, $subscription->id);
             } else {
-                $this->licenseService->issueLicense($shop, $plan, $locked->billing_cycle, null, $actor);
+                $this->licenseService->issueLicense($shop, $plan, $locked->billing_cycle, null, $actor, $subscription);
             }
 
             PlatformRevenue::create([

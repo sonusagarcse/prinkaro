@@ -61,7 +61,7 @@ class DocumentService
                 $orientationInfo = ['summary' => 'portrait', 'orientations' => ['portrait']];
             }
 
-            $retentionHours = max(1, (int) SystemSetting::getValue('file_retention_hours', 1));
+            $retentionMinutes = SystemSetting::getDocumentRetentionMinutes();
 
             $document = Document::create([
                 'shop_id' => $shop->id,
@@ -76,7 +76,7 @@ class DocumentService
                 'orientation_summary' => $orientationInfo['summary'],
                 'page_orientations' => $orientationInfo['orientations'],
                 'status' => 'processed',
-                'expires_at' => now()->addHours($retentionHours),
+                'expires_at' => now()->addMinutes($retentionMinutes),
             ]);
 
             $quota->commitStorageReservation($reservation, $actualBytes);
@@ -206,9 +206,20 @@ class DocumentService
      */
     public function countSelectedPages(string $pageRange, int $totalPages): int
     {
+        return count($this->expandSelectedPages($pageRange, $totalPages));
+    }
+
+    /**
+     * Expand page range string into a sorted unique list of 1-based page numbers.
+     *
+     * @return list<int>
+     */
+    public function expandSelectedPages(string $pageRange, int $totalPages): array
+    {
+        $totalPages = max(1, $totalPages);
         $range = strtolower(trim($pageRange));
         if ($range === '' || $range === 'all') {
-            return max(1, $totalPages);
+            return range(1, $totalPages);
         }
 
         $pages = [];
@@ -248,7 +259,79 @@ class DocumentService
             throw ValidationException::withMessages(['page_range' => 'At least one page must be selected.']);
         }
 
-        return count($pages);
+        $result = array_keys($pages);
+        sort($result);
+        return $result;
+    }
+
+    /**
+     * Convert a sorted list of page numbers like [2, 3, 4, 5] into '2-5'.
+     *
+     * @param  list<int>  $pages
+     */
+    public static function formatCompactPageRange(array $pages): string
+    {
+        if (empty($pages)) {
+            return '';
+        }
+
+        $sorted = array_values(array_unique(array_map('intval', $pages)));
+        sort($sorted);
+
+        $parts = [];
+        $start = $sorted[0];
+        $prev = $sorted[0];
+
+        for ($i = 1, $len = count($sorted); $i < $len; $i++) {
+            $cur = $sorted[$i];
+            if ($cur === $prev + 1) {
+                $prev = $cur;
+                continue;
+            }
+            $parts[] = ($start === $prev) ? (string) $start : "{$start}-{$prev}";
+            $start = $cur;
+            $prev = $cur;
+        }
+        $parts[] = ($start === $prev) ? (string) $start : "{$start}-{$prev}";
+
+        return implode(',', $parts);
+    }
+
+    /**
+     * Split selected document pages into Color subset and remaining B&W subset.
+     *
+     * @return array{color_range: string, bw_range: string, color_pages: int, bw_pages: int}
+     */
+    public function splitColorAndBwPageRanges(string $basePageRange, string $colorPageRange, int $totalPages): array
+    {
+        $basePages = $this->expandSelectedPages($basePageRange, $totalPages);
+        $colorClean = trim($colorPageRange);
+        if ($colorClean === '') {
+            return [
+                'color_range' => '',
+                'bw_range' => self::formatCompactPageRange($basePages),
+                'color_pages' => 0,
+                'bw_pages' => count($basePages),
+            ];
+        }
+
+        try {
+            $requestedColor = $this->expandSelectedPages($colorClean, $totalPages);
+        } catch (ValidationException $e) {
+            throw ValidationException::withMessages([
+                'color_pages' => collect($e->errors())->flatten()->first() ?: 'Invalid color page selection.',
+            ]);
+        }
+
+        $colorPages = array_values(array_intersect($basePages, $requestedColor));
+        $bwPages = array_values(array_diff($basePages, $colorPages));
+
+        return [
+            'color_range' => self::formatCompactPageRange($colorPages),
+            'bw_range' => self::formatCompactPageRange($bwPages),
+            'color_pages' => count($colorPages),
+            'bw_pages' => count($bwPages),
+        ];
     }
 
     /**
@@ -307,5 +390,56 @@ class DocumentService
             'summary' => $summary,
             'orientations' => $orientations,
         ];
+    }
+
+    /**
+     * Safely delete the stored document file once all linked print & duplex jobs are completed/cancelled.
+     */
+    public function deleteIfAllPrintJobsCompleted(?Document $document): bool
+    {
+        if (!$document || $document->status === 'deleted' || !$document->stored_path) {
+            return false;
+        }
+
+        $hasPendingPrintJob = \App\Models\PrintJob::where('document_id', $document->id)
+            ->whereNotIn('status', [\App\Models\PrintJob::STATUS_COMPLETED, \App\Models\PrintJob::STATUS_CANCELLED])
+            ->exists();
+        if ($hasPendingPrintJob) {
+            return false;
+        }
+
+        $hasPendingDuplexJob = \App\Models\DuplexJob::whereHas('printJob', fn ($q) => $q->where('document_id', $document->id))
+            ->whereNotIn('current_stage', [\App\Models\DuplexJob::STAGE_COMPLETED, \App\Models\DuplexJob::STAGE_CANCELLED])
+            ->exists();
+        if ($hasPendingDuplexJob) {
+            return false;
+        }
+
+        $hasPendingOrderItem = \App\Models\OrderItem::where('document_id', $document->id)
+            ->whereHas('order', fn ($q) => $q->whereIn('status', ['pending', 'awaiting_approval'])
+                ->where('approval_status', '!=', \App\Models\Order::APPROVAL_REJECTED))
+            ->exists();
+        if ($hasPendingOrderItem) {
+            return false;
+        }
+
+        if (Storage::disk('local')->exists($document->stored_path)) {
+            Storage::disk('local')->delete($document->stored_path);
+        }
+
+        $bytes = (int) ($document->file_size_bytes ?? 0);
+        if ($bytes > 0 && $document->shop_id) {
+            $shop = Shop::find($document->shop_id);
+            if ($shop && isset($shop->storage_used_bytes)) {
+                $shop->update(['storage_used_bytes' => max(0, (int) $shop->storage_used_bytes - $bytes)]);
+            }
+        }
+
+        $document->update([
+            'status' => 'deleted',
+            'deleted_at' => now(),
+        ]);
+
+        return true;
     }
 }

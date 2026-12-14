@@ -190,5 +190,112 @@ class SmartPrintModesTest extends TestCase
             'printer_id' => $printer->id,
             'status' => PrintJob::STATUS_QUEUED,
         ]);
+
+        // Blank passport_a3_counts hides A3 sheet options on customer portal & custom dimensions update crop label
+        $this->actingAs($owner)->put(route('shop.print-settings.update'), [
+            'default_printer_id' => $printer->id,
+            'portrait_duplex_edge' => 'long_edge',
+            'landscape_duplex_edge' => 'short_edge',
+            'default_print_mode' => 'bw',
+            'passport_photo_enabled' => '1',
+            'passport_a4_counts' => '6,12',
+            'passport_a3_counts' => '',
+            'photo_width_mm' => 30,
+            'photo_height_mm' => 40,
+            'spacing_mm' => 4,
+            'margin_mm' => 10,
+            'cutting_gap_mm' => 2,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->get(route('customer.portal', $shop->slug))
+            ->assertOk()
+            ->assertSee('Passport Sheet: 6 Photos (A4)')
+            ->assertSee('Passport Sheet: 12 Photos (A4)')
+            ->assertSee('Passport (30×40mm)')
+            ->assertDontSee('Photos (A3)');
+
+        // Enable 4x6 Passport Photo counts & custom 4x6 sheet price
+        $this->actingAs($owner)->put(route('shop.print-settings.update'), [
+            'default_printer_id' => $printer->id,
+            'portrait_duplex_edge' => 'long_edge',
+            'landscape_duplex_edge' => 'short_edge',
+            'default_print_mode' => 'color',
+            'passport_photo_enabled' => '1',
+            'passport_a4_counts' => '2,4',
+            'passport_a3_counts' => '',
+            'passport_4x6_counts' => '4,6',
+            'photo_width_mm' => 35,
+            'photo_height_mm' => 45,
+            'spacing_mm' => 4,
+            'margin_mm' => 10,
+            'cutting_gap_mm' => 2,
+            'price_per_sheet_4x6' => 25,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->get(route('customer.portal', $shop->slug))
+            ->assertOk()
+            ->assertSee('Passport Sheet: 4 Photos (4x6)')
+            ->assertSee('Passport Sheet: 6 Photos (4x6)');
+    }
+
+    public function test_passport_photo_renders_name_and_dob_footer_strip(): void
+    {
+        Storage::fake('local');
+        [, $shop] = $this->createShopWithOwner();
+        ShopSetting::where('shop_id', $shop->id)->update(['cash_payment_enabled' => true]);
+        $this->seed(\Database\Seeders\LicensePlanSeeder::class);
+        $plan = \App\Models\LicensePlan::where('slug', 'starter')->firstOrFail();
+        app(\App\Services\LicenseService::class)->issueLicense($shop, $plan, 'monthly');
+
+        $im = imagecreatetruecolor(400, 500);
+        $blue = imagecolorallocate($im, 60, 120, 200);
+        imagefill($im, 0, 0, $blue);
+        ob_start();
+        imagejpeg($im, null, 90);
+        $jpegBytes = (string) ob_get_clean();
+        imagedestroy($im);
+
+        $storedPath = "private/shops/{$shop->id}/documents/portrait_caption.jpg";
+        Storage::disk('local')->put($storedPath, $jpegBytes);
+
+        $doc = Document::create([
+            'shop_id' => $shop->id,
+            'original_name' => 'portrait.jpg',
+            'stored_path' => $storedPath,
+            'mime_type' => 'image/jpeg',
+            'source_file_type' => 'image',
+            'file_size_bytes' => strlen($jpegBytes),
+            'file_hash' => hash('sha256', $jpegBytes),
+            'page_count' => 1,
+            'status' => 'processed',
+        ]);
+
+        // Place Cash Order with both Name and DOB
+        $orderResp = $this->postJson('/api/v1/orders', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
+            'print_category' => 'passport_photo',
+            'paper_size' => 'A4',
+            'print_mode' => 'color',
+            'print_side' => 'single',
+            'orientation' => 'portrait',
+            'photo_count_per_sheet' => 4,
+            'passport_name' => 'Rahul Kumar',
+            'passport_dob' => '15-08-2002',
+            'copies' => 1,
+            'payment_mode' => 'cash',
+        ])->assertCreated();
+
+        $doc->refresh();
+        $this->assertNotEmpty($doc->rendered_pdf_path);
+        $this->assertTrue(Storage::disk('local')->exists($doc->rendered_pdf_path));
+
+        $order = \App\Models\Order::with('items.settings')
+            ->where('order_number', $orderResp->json('data.order_number'))
+            ->firstOrFail();
+        $snapshot = $order->items->first()->settings->print_configuration_snapshot;
+        $this->assertSame('Rahul Kumar', $snapshot['passport_name'] ?? null);
+        $this->assertSame('15-08-2002', $snapshot['passport_dob'] ?? null);
     }
 }

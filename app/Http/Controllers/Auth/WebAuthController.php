@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
+use App\Models\LicensePlan;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
@@ -16,9 +17,11 @@ use Illuminate\View\View;
 
 class WebAuthController extends Controller
 {
-    public function showLogin(): View
+    public function showLogin(Request $request): View
     {
-        return view('auth.login');
+        $selectedPlan = $this->resolveSelectedPlan($request);
+
+        return view('auth.login', compact('selectedPlan'));
     }
 
     public function login(Request $request): RedirectResponse
@@ -72,12 +75,25 @@ class WebAuthController extends Controller
 
         AuditLog::record('auth.login_success', $user, $user, null, null, $request);
 
+        if ($user->isShopMember() && $request->session()->has('intended_plan')) {
+            if ($user->current_shop_id) {
+                $intended = $request->session()->pull('intended_plan');
+                return redirect()->route('shop.plans.index', [
+                    'plan' => $intended['slug'] ?? null,
+                    'cycle' => $intended['cycle'] ?? 'monthly',
+                ]);
+            }
+            return redirect()->route('shop.onboarding.create');
+        }
+
         return redirect()->intended($user->dashboardRoute());
     }
 
-    public function showRegister(): View
+    public function showRegister(Request $request): View
     {
-        return view('auth.register');
+        $selectedPlan = $this->resolveSelectedPlan($request);
+
+        return view('auth.register', compact('selectedPlan'));
     }
 
     public function register(Request $request): RedirectResponse
@@ -109,7 +125,68 @@ class WebAuthController extends Controller
 
         AuditLog::record('auth.register', $user, $user, null, ['role' => $roleSlug], $request);
 
+        $selectedPlan = $this->resolveSelectedPlan($request);
+        if ($roleSlug === Role::SHOP_OWNER && $selectedPlan) {
+            $request->session()->put('intended_plan', [
+                'slug' => $selectedPlan['slug'],
+                'cycle' => $selectedPlan['cycle'],
+            ]);
+            return redirect()->route('shop.onboarding.create');
+        }
+
         return redirect($user->dashboardRoute());
+    }
+
+    /**
+     * @return array{slug: string, name: string, cycle: string, cycle_label: string, price: float}|null
+     */
+    private function resolveSelectedPlan(Request $request): ?array
+    {
+        $sessionIntent = $request->session()->get('intended_plan');
+        $slug = trim((string) ($request->input('plan') ?: $request->query('plan') ?: ($sessionIntent['slug'] ?? '')));
+        if ($slug === '') {
+            return null;
+        }
+
+        $plan = LicensePlan::where('slug', $slug)
+            ->where('is_active', true)
+            ->where('is_demo', false)
+            ->first();
+
+        if (!$plan) {
+            return null;
+        }
+
+        $rawCycle = strtolower(trim((string) ($request->input('cycle') ?: $request->query('cycle') ?: ($sessionIntent['cycle'] ?? 'monthly'))));
+        $cycle = match ($rawCycle) {
+            'yearly', 'annual' => 'annual',
+            'lifetime' => 'lifetime',
+            'quarterly' => 'quarterly',
+            'half_yearly' => 'half_yearly',
+            default => 'monthly',
+        };
+        if ($cycle !== 'monthly' && $plan->priceForCycle($cycle) <= 0) {
+            $cycle = 'monthly';
+        }
+
+        $request->session()->put('intended_plan', [
+            'slug' => $plan->slug,
+            'cycle' => $cycle,
+        ]);
+
+        return [
+            'slug' => $plan->slug,
+            'name' => $plan->name,
+            'cycle' => $cycle,
+            'cycle_label' => match ($cycle) {
+                'annual' => 'Yearly',
+                'lifetime' => 'Lifetime',
+                'quarterly' => 'Quarterly',
+                'half_yearly' => 'Half-Yearly',
+                default => 'Monthly',
+            },
+            'price' => $plan->priceForCycle($cycle),
+        ];
     }
 
     public function logout(Request $request): RedirectResponse

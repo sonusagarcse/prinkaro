@@ -97,15 +97,20 @@
             <p class="text-muted small mb-3">Turn ON to show a separate <strong>Passport Photo</strong> mode to customers. Only the counts &amp; sizes configured below will appear on your customer portal.</p>
 
             <div class="row g-2 mb-3">
-                <div class="col-6">
-                    <label class="form-label small fw-semibold">A4 Photo Counts (comma-separated)</label>
-                    <input type="text" name="passport_a4_counts" class="form-control form-control-sm" value="{{ implode(',', $passportConfig['counts_by_size']['A4'] ?? [2,4,6,9]) }}">
-                    <div class="form-text" style="font-size: 0.72rem;">Photo-count buttons shown to customers for A4 (e.g. 2,4,6,9).</div>
+                <div class="col-4">
+                    <label class="form-label small fw-semibold">A4 Photo Counts</label>
+                    <input type="text" name="passport_a4_counts" class="form-control form-control-sm" value="{{ implode(',', $passportConfig['counts_by_size']['A4'] ?? []) }}">
+                    <div class="form-text" style="font-size: 0.72rem;">e.g. 2,4,6,9 (blank = hide A4).</div>
                 </div>
-                <div class="col-6">
+                <div class="col-4">
                     <label class="form-label small fw-semibold">A3 Photo Counts</label>
-                    <input type="text" name="passport_a3_counts" class="form-control form-control-sm" value="{{ implode(',', $passportConfig['counts_by_size']['A3'] ?? [8]) }}">
-                    <div class="form-text" style="font-size: 0.72rem;">Photo-count buttons shown for A3 (leave blank to hide A3).</div>
+                    <input type="text" name="passport_a3_counts" class="form-control form-control-sm" value="{{ implode(',', $passportConfig['counts_by_size']['A3'] ?? []) }}">
+                    <div class="form-text" style="font-size: 0.72rem;">e.g. 8 (blank = hide A3).</div>
+                </div>
+                <div class="col-4">
+                    <label class="form-label small fw-semibold">4x6 Photo Counts</label>
+                    <input type="text" name="passport_4x6_counts" class="form-control form-control-sm" value="{{ implode(',', $passportConfig['counts_by_size']['4x6'] ?? []) }}" placeholder="e.g. 4,6">
+                    <div class="form-text" style="font-size: 0.72rem;">e.g. 4,6,8 (blank = hide 4x6).</div>
                 </div>
                 <div class="col-6">
                     <label class="form-label small fw-semibold">Photo Width (mm)</label>

@@ -16,6 +16,8 @@ class LicensePlan extends Model
         'price_quarterly',
         'price_half_yearly',
         'price_annual',
+        'price_lifetime',
+        'yearly_save_percent',
         'max_devices',
         'max_printers',
         'max_storage_mb',
@@ -24,6 +26,7 @@ class LicensePlan extends Model
         'entitlements',
         'is_active',
         'is_demo',
+        'is_popular',
         'demo_days',
         'version',
     ];
@@ -35,10 +38,13 @@ class LicensePlan extends Model
             'price_quarterly' => 'decimal:2',
             'price_half_yearly' => 'decimal:2',
             'price_annual' => 'decimal:2',
+            'price_lifetime' => 'decimal:2',
+            'yearly_save_percent' => 'integer',
             'features' => 'array',
             'entitlements' => 'array',
             'is_active' => 'boolean',
             'is_demo' => 'boolean',
+            'is_popular' => 'boolean',
             'demo_days' => 'integer',
         ];
     }
@@ -98,9 +104,25 @@ class LicensePlan extends Model
             'quarterly' => $this->price_quarterly,
             'half_yearly' => $this->price_half_yearly,
             'annual' => $this->price_annual,
+            'lifetime' => $this->price_lifetime,
             'trial' => 0,
             default => $this->price_monthly,
         };
+    }
+
+    public function resolvedDescription(): string
+    {
+        $desc = trim((string) ($this->description ?? ''));
+        if (!$this->is_demo) {
+            return $desc;
+        }
+
+        $days = max(1, (int) ($this->demo_days ?? 14));
+        if ($desc === '') {
+            return "{$days}-day free trial for newly registered shops to test QR printing & Windows Agent.";
+        }
+
+        return (string) preg_replace('/\b\d+\s*-?\s*days?\b/i', "{$days}-day", $desc, 1);
     }
 
     public static function hasDemoSchema(): bool
@@ -141,6 +163,7 @@ class LicensePlan extends Model
             'quarterly' => 90,
             'half_yearly' => 180,
             'annual' => 365,
+            'lifetime' => 3650,
             default => 30,
         };
     }

@@ -32,6 +32,14 @@ class SiteSettingsService
             'demo_shop_name' => 'Imamganj Digital Cafe',
             'demo_file_name' => 'admit_card.pdf',
             'demo_amount' => '4',
+            'stat_1_value' => '591+',
+            'stat_1_label' => 'Shops onboarded',
+            'stat_2_value' => '15,285+',
+            'stat_2_label' => 'Documents printed',
+            'stat_3_value' => '35+',
+            'stat_3_label' => 'Government services covered',
+            'stat_4_value' => '100%',
+            'stat_4_label' => 'Files deleted after printing',
             'onboarding_video_title' => 'How to Register Your Shop',
             'onboarding_video_subtitle' => 'Watch this quick step-by-step video to register your cyber cafe, connect your printer, and start accepting QR print orders in minutes.',
             'onboarding_youtube_url' => '',
@@ -270,5 +278,163 @@ class SiteSettingsService
                 // Skip individual unreadable/corrupted encrypted setting without blocking others.
             }
         }
+    }
+
+    /**
+     * Default SMTP & sender settings resolved from framework config.
+     *
+     * @return array<string, string>
+     */
+    public static function mailDefaults(): array
+    {
+        $scheme = strtolower((string) config('mail.mailers.smtp.scheme', ''));
+        $port = (string) config('mail.mailers.smtp.port', '587');
+
+        return [
+            'mail_enabled' => '0',
+            'mail_host' => (string) config('mail.mailers.smtp.host', ''),
+            'mail_port' => $port !== '' ? $port : '587',
+            'mail_encryption' => ($scheme === 'smtps' || (int) $port === 465) ? 'ssl' : 'tls',
+            'mail_username' => (string) config('mail.mailers.smtp.username', ''),
+            'mail_password' => (string) config('mail.mailers.smtp.password', ''),
+            'mail_from_address' => (string) config('mail.from.address', ''),
+            'mail_from_name' => (string) config('mail.from.name', self::brandName()),
+        ];
+    }
+
+    /**
+     * Load stored SMTP & sender configuration with safe fallback to defaults.
+     *
+     * @return array<string, string>
+     */
+    public static function getMailSettings(): array
+    {
+        $settings = self::mailDefaults();
+
+        try {
+            if (!Schema::hasTable('system_settings')) {
+                return $settings;
+            }
+
+            foreach (array_keys($settings) as $key) {
+                try {
+                    $val = SystemSetting::getValue($key);
+                    if ($val !== null) {
+                        $settings[$key] = (string) $val;
+                    }
+                } catch (Throwable) {
+                    // Preserve fallback for unreadable/corrupted encrypted value.
+                }
+            }
+        } catch (Throwable) {
+            return $settings;
+        }
+
+        return $settings;
+    }
+
+    public static function isMailConfigured(): bool
+    {
+        $mail = self::getMailSettings();
+
+        return ($mail['mail_enabled'] ?? '0') === '1'
+            && trim((string) ($mail['mail_host'] ?? '')) !== ''
+            && trim((string) ($mail['mail_from_address'] ?? '')) !== '';
+    }
+
+    public static function syncRuntimeMailConfig(bool $forceDefaultInTests = false): void
+    {
+        try {
+            if (!Schema::hasTable('system_settings')) {
+                return;
+            }
+        } catch (Throwable) {
+            return;
+        }
+
+        $mail = self::getMailSettings();
+        if (($mail['mail_enabled'] ?? '0') !== '1') {
+            return;
+        }
+
+        $host = trim((string) ($mail['mail_host'] ?? ''));
+        if ($host === '') {
+            return;
+        }
+
+        $port = max(1, min(65535, (int) ($mail['mail_port'] ?? 587)));
+        $encryption = strtolower(trim((string) ($mail['mail_encryption'] ?? 'tls')));
+
+        $scheme = $encryption === 'ssl' ? 'smtps' : 'smtp';
+        $autoTls = $encryption !== 'none';
+
+        $username = trim((string) ($mail['mail_username'] ?? ''));
+        $password = (string) ($mail['mail_password'] ?? '');
+
+        config([
+            'mail.mailers.smtp.host' => $host,
+            'mail.mailers.smtp.port' => $port,
+            'mail.mailers.smtp.scheme' => $scheme,
+            'mail.mailers.smtp.auto_tls' => $autoTls,
+            'mail.mailers.smtp.username' => $username !== '' ? $username : null,
+            'mail.mailers.smtp.password' => ($username !== '' && $password !== '') ? $password : null,
+            'mail.mailers.smtp.timeout' => 15,
+        ]);
+
+        $fromAddress = trim((string) ($mail['mail_from_address'] ?? ''));
+        $fromName = trim((string) ($mail['mail_from_name'] ?? ''));
+        if ($fromAddress !== '') {
+            config(['mail.from.address' => $fromAddress]);
+        }
+        if ($fromName !== '') {
+            config(['mail.from.name' => $fromName]);
+        }
+
+        if (config('mail.default') !== 'array' || $forceDefaultInTests) {
+            config(['mail.default' => 'smtp']);
+        }
+
+        try {
+            if (app()->resolved('mail.manager')) {
+                $manager = app('mail.manager');
+                if (method_exists($manager, 'purge')) {
+                    $manager->purge('smtp');
+                }
+            }
+        } catch (Throwable) {
+            // Safe no-op if mail manager is mocked/faked during testing.
+        }
+    }
+
+    /**
+     * Public pricing billing-cycle visibility & yearly discount badge settings.
+     *
+     * @return array<string, string>
+     */
+    public static function getPlanDisplaySettings(): array
+    {
+        $defaults = [
+            'plan_show_monthly' => '1',
+            'plan_show_yearly' => '1',
+            'plan_show_lifetime' => '1',
+            'plan_yearly_save_percent' => '17',
+        ];
+
+        try {
+            if (!Schema::hasTable('system_settings')) {
+                return $defaults;
+            }
+
+            foreach (array_keys($defaults) as $key) {
+                $val = SystemSetting::getValue($key);
+                if ($val !== null && $val !== '') {
+                    $defaults[$key] = (string) $val;
+                }
+            }
+        } catch (Throwable) {
+            return $defaults;
+        }
+
+        return $defaults;
     }
 }

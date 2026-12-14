@@ -51,6 +51,11 @@ class Document extends Model
         return $this->hasMany(DocumentProcessingLog::class);
     }
 
+    public function orderItems(): HasMany
+    {
+        return $this->hasMany(OrderItem::class, 'document_id');
+    }
+
     /**
      * Generate a stateless HMAC proof token binding this document to its uploader session.
      */

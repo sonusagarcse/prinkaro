@@ -27,7 +27,7 @@
                     <h5 class="fw-bold mb-1">{{ $license->plan?->name ?? 'Active Plan' }}</h5>
                     <div class="small text-muted">
                         License Code: <strong class="text-dark user-select-all">{{ $license->license_code }}</strong>
-                        &middot; Valid Until: <strong>{{ $license->expires_at?->format('d M Y') ?? '—' }}</strong>
+                        &middot; Valid Until: <strong>{{ $license->isLifetime() ? 'Lifetime (Never Expires)' : ($license->expires_at?->format('d M Y') ?? '—') }}</strong>
                     </div>
                 </div>
 
@@ -65,9 +65,9 @@
         <div class="card card-pk p-4 mb-4 border-start border-4 border-success bg-success-subtle bg-opacity-25">
             <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
                 <div>
-                    <span class="badge bg-success mb-2">FREE {{ $availableDemoPlan->demo_days }}-DAY DEMO PLAN</span>
+                    <span class="badge bg-success mb-2">FREE {{ (int) ($availableDemoPlan->demo_days ?? 14) }}-DAY DEMO PLAN</span>
                     <h5 class="fw-bold mb-1">{{ $availableDemoPlan->name }}</h5>
-                    <p class="small text-muted mb-2">{{ $availableDemoPlan->description }}</p>
+                    <p class="small text-muted mb-2">{{ $availableDemoPlan->resolvedDescription() }}</p>
                     <div class="d-flex flex-wrap gap-3 small text-dark">
                         <span><i class="bi bi-pc-display text-success me-1"></i>{{ $availableDemoPlan->max_devices }} Device(s)</span>
                         <span><i class="bi bi-printer text-success me-1"></i>{{ $availableDemoPlan->max_printers }} Printer(s)</span>
@@ -94,13 +94,49 @@
 
     <div id="planPurchaseError" class="alert alert-danger d-none mb-4"></div>
 
+    @if(!empty($preselectedPlan))
+        @php
+            $prePrice = $preselectedPlan->priceForCycle($preselectedCycle);
+            $preCycleLabel = match ($preselectedCycle) {
+                'annual' => 'Yearly (365 days)',
+                'lifetime' => 'Lifetime (Never Expires)',
+                'quarterly' => 'Quarterly (90 days)',
+                'half_yearly' => 'Half-Yearly (180 days)',
+                default => 'Monthly (30 days)',
+            };
+        @endphp
+        <div class="card card-pk p-3 mb-4 border-start border-4 border-primary bg-primary-subtle bg-opacity-10">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+                <div>
+                    <span class="badge bg-primary mb-1">SELECTED PLAN READY</span>
+                    <h5 class="fw-bold mb-0">{{ $preselectedPlan->name }} &mdash; {{ $preCycleLabel }} (₹{{ number_format($prePrice, 0) }})</h5>
+                </div>
+                @if($canManage && $gatewayEnabled)
+                    <button type="button"
+                            class="btn btn-pk-primary btn-sm px-4 py-2 fw-semibold"
+                            onclick="document.querySelector('.purchase-plan-btn[data-plan-id=\'{{ $preselectedPlan->id }}\']')?.click()">
+                        <i class="bi bi-lock-fill me-1"></i>Proceed to Pay ₹{{ number_format($prePrice, 0) }}
+                    </button>
+                @endif
+            </div>
+        </div>
+    @endif
+
     <div class="row g-4">
         @forelse($plans as $plan)
+            @php
+                $isPreselectedCard = !empty($preselectedPlan) && $preselectedPlan->id === $plan->id;
+                $cardCycle = $isPreselectedCard ? ($preselectedCycle ?? 'monthly') : 'monthly';
+                $cardPrice = $plan->priceForCycle($cardCycle);
+                $isHighlighted = !empty($preselectedPlan) ? $isPreselectedCard : ($plan->is_popular || $plan->slug === 'professional');
+            @endphp
             <div class="col-md-4">
-                <div class="card card-pk p-4 h-100 d-flex flex-column {{ $plan->slug === 'professional' ? 'border border-2 border-primary' : '' }}">
+                <div class="card card-pk p-4 h-100 d-flex flex-column {{ $isHighlighted ? 'border border-2 border-primary shadow' : '' }}">
                     <div class="d-flex justify-content-between align-items-center mb-1">
                         <h5 class="fw-bold mb-0">{{ $plan->name }}</h5>
-                        @if($plan->slug === 'professional')
+                        @if($isPreselectedCard)
+                            <span class="badge bg-primary">SELECTED</span>
+                        @elseif($plan->is_popular || $plan->slug === 'professional')
                             <span class="badge bg-primary">POPULAR</span>
                         @endif
                     </div>
@@ -109,15 +145,24 @@
                     <div class="mb-3">
                         <label class="form-label small fw-semibold">Billing Cycle</label>
                         <select class="form-select form-select-sm plan-cycle-select" data-plan-id="{{ $plan->id }}">
-                            <option value="monthly" data-price="{{ (float) $plan->price_monthly }}">Monthly &mdash; ₹{{ number_format((float) $plan->price_monthly, 0) }}</option>
-                            <option value="quarterly" data-price="{{ (float) $plan->price_quarterly }}">Quarterly (90 days) &mdash; ₹{{ number_format((float) $plan->price_quarterly, 0) }}</option>
-                            <option value="half_yearly" data-price="{{ (float) $plan->price_half_yearly }}">Half-Yearly (180 days) &mdash; ₹{{ number_format((float) $plan->price_half_yearly, 0) }}</option>
-                            <option value="annual" data-price="{{ (float) $plan->price_annual }}">Annual (365 days) &mdash; ₹{{ number_format((float) $plan->price_annual, 0) }}</option>
+                            <option value="monthly" data-price="{{ (float) $plan->price_monthly }}" @selected($cardCycle === 'monthly')>Monthly &mdash; ₹{{ number_format((float) $plan->price_monthly, 0) }}</option>
+                            @if((float) $plan->price_quarterly > 0)
+                                <option value="quarterly" data-price="{{ (float) $plan->price_quarterly }}" @selected($cardCycle === 'quarterly')>Quarterly (90 days) &mdash; ₹{{ number_format((float) $plan->price_quarterly, 0) }}</option>
+                            @endif
+                            @if((float) $plan->price_half_yearly > 0)
+                                <option value="half_yearly" data-price="{{ (float) $plan->price_half_yearly }}" @selected($cardCycle === 'half_yearly')>Half-Yearly (180 days) &mdash; ₹{{ number_format((float) $plan->price_half_yearly, 0) }}</option>
+                            @endif
+                            @if((float) $plan->price_annual > 0)
+                                <option value="annual" data-price="{{ (float) $plan->price_annual }}" @selected($cardCycle === 'annual')>Annual (365 days) &mdash; ₹{{ number_format((float) $plan->price_annual, 0) }}</option>
+                            @endif
+                            @if((float) ($plan->price_lifetime ?? 0) > 0)
+                                <option value="lifetime" data-price="{{ (float) $plan->price_lifetime }}" @selected($cardCycle === 'lifetime')>Lifetime (Never Expires) &mdash; ₹{{ number_format((float) $plan->price_lifetime, 0) }}</option>
+                            @endif
                         </select>
                     </div>
 
                     <div class="fs-3 fw-bold mb-3">
-                        ₹<span id="planPrice-{{ $plan->id }}">{{ number_format((float) $plan->price_monthly, 0) }}</span>
+                        ₹<span id="planPrice-{{ $plan->id }}">{{ number_format($cardPrice, 0) }}</span>
                     </div>
 
                     <ul class="list-unstyled small d-grid gap-2 mb-4">

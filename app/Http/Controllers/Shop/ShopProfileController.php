@@ -39,6 +39,11 @@ class ShopProfileController extends Controller
             'pin_code' => ['required', 'string', 'max:15'],
             'gst_number' => ['nullable', 'string', 'max:30'],
             'opening_hours_text' => ['nullable', 'string', 'max:255'],
+            'schedule_enabled' => ['nullable', 'boolean'],
+            'sunday_open' => ['nullable', 'boolean'],
+            'open_time' => ['nullable', 'date_format:H:i'],
+            'close_time' => ['nullable', 'date_format:H:i'],
+            'closed_note' => ['nullable', 'string', 'max:300'],
             'auto_approve_jobs' => ['nullable', 'boolean'],
             'auto_print_enabled' => ['nullable', 'boolean'],
             'max_file_size_mb' => ['required', 'integer', 'min:1', 'max:100'],
@@ -47,6 +52,12 @@ class ShopProfileController extends Controller
         ]);
 
         $old = $shop->only(['name', 'mobile', 'address', 'city', 'state']);
+
+        $existingSchedule = $shop->getScheduleSettings();
+        $openTime = $validated['open_time'] ?? $existingSchedule['open_time'];
+        $closeTime = $validated['close_time'] ?? $existingSchedule['close_time'];
+        $closedNote = trim((string) ($validated['closed_note'] ?? '')) ?: $existingSchedule['closed_note'];
+        $displayHours = $validated['opening_hours_text'] ?? (Shop::formatTime12h($openTime) . ' - ' . Shop::formatTime12h($closeTime));
 
         $shop->update([
             'name' => $validated['name'],
@@ -58,7 +69,14 @@ class ShopProfileController extends Controller
             'state' => $validated['state'],
             'pin_code' => $validated['pin_code'],
             'gst_number' => $validated['gst_number'] ?? null,
-            'opening_hours' => ['display' => $validated['opening_hours_text'] ?? '9:00 AM - 9:00 PM'],
+            'opening_hours' => [
+                'display' => $displayHours,
+                'schedule_enabled' => $request->boolean('schedule_enabled'),
+                'sunday_open' => $request->boolean('sunday_open'),
+                'open_time' => $openTime,
+                'close_time' => $closeTime,
+                'closed_note' => $closedNote,
+            ],
         ]);
 
         $shop->settings()->updateOrCreate(

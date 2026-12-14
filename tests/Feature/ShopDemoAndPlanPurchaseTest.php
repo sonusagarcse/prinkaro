@@ -8,6 +8,7 @@ use App\Models\Role;
 use App\Models\Shop;
 use App\Models\ShopSetting;
 use App\Models\ShopStaff;
+use App\Models\Subscription;
 use App\Models\SubscriptionPayment;
 use App\Models\User;
 use Database\Seeders\LicensePlanSeeder;
@@ -205,5 +206,172 @@ class ShopDemoAndPlanPurchaseTest extends TestCase
         $license->refresh();
         $this->assertSame(License::STATUS_ACTIVE, $license->status);
         $this->assertEquals($originalExpiry->addDays(15)->timestamp, $license->expires_at->timestamp);
+    }
+
+    public function test_homepage_plan_selection_flows_through_register_and_onboarding_to_preselected_checkout(): void
+    {
+        $pro = LicensePlan::updateOrCreate(['slug' => 'professional'], [
+            'name' => 'Professional',
+            'description' => 'For growing cyber cafes',
+            'price_monthly' => 499,
+            'price_quarterly' => 1399,
+            'price_half_yearly' => 2699,
+            'price_annual' => 4999,
+            'price_lifetime' => 11999,
+            'max_devices' => 2,
+            'max_printers' => 5,
+            'max_storage_mb' => 2048,
+            'max_monthly_orders' => 5000,
+            'is_active' => true,
+            'is_demo' => false,
+        ]);
+
+        // 1. Guest clicks Yearly CTA from homepage
+        $this->get(route('plans.select', ['slug' => 'professional', 'cycle' => 'yearly']))
+            ->assertRedirect(route('register', ['plan' => 'professional', 'cycle' => 'annual']));
+
+        $this->get(route('register', ['plan' => 'professional', 'cycle' => 'annual']))
+            ->assertOk()
+            ->assertSee('Selected Plan:')
+            ->assertSee('Professional')
+            ->assertSee('Yearly');
+
+        // 2. Registering as shop owner routes straight to onboarding keeping intent
+        $this->post(route('register.submit'), [
+            'name' => 'Rohan Cyber Cafe',
+            'email' => 'rohan@cybercafe.in',
+            'phone' => '9876543210',
+            'account_type' => 'shop_owner',
+            'password' => 'SecretPass@123',
+            'password_confirmation' => 'SecretPass@123',
+            'plan' => 'professional',
+            'cycle' => 'annual',
+        ])->assertRedirect(route('shop.onboarding.create'));
+
+        // 3. Completing shop onboarding routes straight to preselected /shop/plans checkout
+        $this->post(route('shop.onboarding.store'), [
+            'name' => 'Rohan Digital Cafe',
+            'mobile' => '9876543210',
+            'email' => 'rohan@cybercafe.in',
+            'address' => 'Main Road',
+            'city' => 'Gaya',
+            'district' => 'Gaya',
+            'state' => 'Bihar',
+            'pin_code' => '823001',
+        ])->assertRedirect(route('shop.plans.index', ['plan' => 'professional', 'cycle' => 'annual']));
+
+        $this->get(route('shop.plans.index', ['plan' => 'professional', 'cycle' => 'annual']))
+            ->assertOk()
+            ->assertSee('SELECTED PLAN READY')
+            ->assertSee('Yearly (365 days)')
+            ->assertSee('4,999');
+
+        // 4. Logged-in shop owner selecting Lifetime goes directly to checkout with Lifetime preselected
+        $this->get(route('plans.select', ['slug' => $pro->slug, 'cycle' => 'lifetime']))
+            ->assertRedirect(route('shop.plans.index', ['plan' => 'professional', 'cycle' => 'lifetime']));
+    }
+
+    public function test_lifetime_purchase_links_subscription_cleanly_and_scheduled_expiry_marks_overdue_licenses(): void
+    {
+        $ownerRole = Role::where('slug', Role::SHOP_OWNER)->firstOrFail();
+        $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+        $shop = Shop::create([
+            'owner_id' => $owner->id,
+            'name' => 'Expiry & Lifetime Cafe',
+            'slug' => 'expiry-lifetime-cafe',
+            'mobile' => '9998887776',
+            'email' => 'expiry@cafe.in',
+            'address' => 'Station Road',
+            'city' => 'Patna',
+            'district' => 'Patna',
+            'state' => 'Bihar',
+            'pin_code' => '800001',
+            'status' => Shop::STATUS_ACTIVE,
+        ]);
+        ShopSetting::create(['shop_id' => $shop->id]);
+        $owner->forceFill(['current_shop_id' => $shop->id])->save();
+
+        $pro = LicensePlan::updateOrCreate(['slug' => 'professional'], [
+            'name' => 'Professional',
+            'description' => 'Pro plan',
+            'price_monthly' => 499,
+            'price_quarterly' => 1399,
+            'price_half_yearly' => 2699,
+            'price_annual' => 4999,
+            'price_lifetime' => 11999,
+            'max_devices' => 2,
+            'max_printers' => 5,
+            'max_storage_mb' => 2048,
+            'max_monthly_orders' => 5000,
+            'is_active' => true,
+            'is_demo' => false,
+        ]);
+
+        // 1. Issue a monthly license and backdate expiry to test auto-expiration
+        $licenseService = app(\App\Services\LicenseService::class);
+        $issued = $licenseService->issueLicense($shop, $pro, 'monthly', null, $owner);
+        /** @var License $monthlyLicense */
+        $monthlyLicense = $issued['license'];
+        $monthlyLicense->update([
+            'status' => License::STATUS_ACTIVE,
+            'expires_at' => now()->subMinute(),
+        ]);
+        Subscription::where('id', $monthlyLicense->subscription_id)->update([
+            'ends_at' => now()->subMinute(),
+        ]);
+
+        $this->artisan('licenses:security-maintenance')->assertExitCode(0);
+
+        $monthlyLicense->refresh();
+        $this->assertSame(License::STATUS_EXPIRED, $monthlyLicense->status);
+        $this->assertTrue($monthlyLicense->isExpired());
+        $this->assertFalse($monthlyLicense->isValidForUse());
+        $this->assertSame(Subscription::STATUS_EXPIRED, $monthlyLicense->subscription->fresh()->status);
+
+        // 2. Purchase Lifetime upgrade via Razorpay checkout verification
+        config([
+            'services.razorpay.key_id' => 'rzp_test_key',
+            'services.razorpay.key_secret' => 'rzp_test_secret',
+        ]);
+        \Illuminate\Support\Facades\Http::fake([
+            'https://api.razorpay.com/v1/orders' => \Illuminate\Support\Facades\Http::response([
+                'id' => 'order_lifetime_123',
+                'amount' => 1199900,
+            ], 200),
+        ]);
+
+        $this->actingAs($owner)
+            ->postJson(route('shop.plans.order'), [
+                'plan_id' => $pro->id,
+                'billing_cycle' => 'lifetime',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.billing_cycle', 'lifetime')
+            ->assertJsonPath('data.amount_paise', 1199900);
+
+        $sig = hash_hmac('sha256', 'order_lifetime_123|pay_lifetime_999', 'rzp_test_secret');
+        $this->actingAs($owner)
+            ->postJson(route('shop.plans.verify'), [
+                'razorpay_order_id' => 'order_lifetime_123',
+                'razorpay_payment_id' => 'pay_lifetime_999',
+                'razorpay_signature' => $sig,
+            ])
+            ->assertOk();
+
+        $monthlyLicense->refresh();
+        $this->assertSame('lifetime', $monthlyLicense->type);
+        $this->assertNull($monthlyLicense->expires_at);
+        $this->assertTrue($monthlyLicense->isLifetime());
+        $this->assertFalse($monthlyLicense->isExpired());
+        $this->assertTrue($monthlyLicense->isValidForUse());
+
+        $activeSub = Subscription::findOrFail($monthlyLicense->subscription_id);
+        $this->assertSame('lifetime', $activeSub->billing_cycle);
+        $this->assertSame(Subscription::STATUS_ACTIVE, $activeSub->status);
+        $this->assertNull($activeSub->ends_at);
+
+        // 3. Running maintenance again never expires a Lifetime license
+        $this->artisan('licenses:security-maintenance')->assertExitCode(0);
+        $this->assertSame(License::STATUS_ACTIVE, $monthlyLicense->fresh()->status);
     }
 }

@@ -82,6 +82,69 @@ class CustomerPortalAndPricingTest extends TestCase
             ->assertSee('<svg', false);
     }
 
+    public function test_shop_owner_open_time_duration_shows_closed_shop_page_outside_hours(): void
+    {
+        $shop = $this->createShopWithSettings();
+        $owner = $shop->owner;
+
+        $this->actingAs($owner)
+            ->get(route('shop.profile.edit'))
+            ->assertOk()
+            ->assertSee('Shop Open &amp; Close Timing', false);
+
+        $this->actingAs($owner)
+            ->put(route('shop.profile.update'), [
+                'name' => $shop->name,
+                'mobile' => $shop->mobile,
+                'email' => $shop->email,
+                'address' => $shop->address,
+                'city' => $shop->city,
+                'district' => $shop->district,
+                'state' => $shop->state,
+                'pin_code' => $shop->pin_code,
+                'max_file_size_mb' => 25,
+                'minimum_order_amount' => 0,
+                'tax_percentage' => 0,
+                'schedule_enabled' => '1',
+                'sunday_open' => '0',
+                'open_time' => '09:00',
+                'close_time' => '21:00',
+                'closed_note' => 'Counter reopens at 9:00 AM sharp.',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        try {
+            // Monday 11:30 PM IST -> Closed
+            \Carbon\Carbon::setTestNow(\Carbon\Carbon::create(2026, 12, 14, 23, 30, 0, 'Asia/Kolkata'));
+            $this->get('/shop/' . $shop->slug)
+                ->assertOk()
+                ->assertSee('This Shop is Currently')
+                ->assertSee('CLOSED')
+                ->assertSee('Imamganj Print Point')
+                ->assertSee('09:00 AM')
+                ->assertSee('09:00 PM')
+                ->assertSee('Counter reopens at 9:00 AM sharp.')
+                ->assertSee('Our Services');
+
+            // Sunday 02:00 PM IST with sunday_open=0 -> Closed all day Sunday
+            \Carbon\Carbon::setTestNow(\Carbon\Carbon::create(2026, 12, 13, 14, 0, 0, 'Asia/Kolkata'));
+            $this->get('/shop/' . $shop->slug)
+                ->assertOk()
+                ->assertSee('This Shop is Currently')
+                ->assertSee('Sunday Closed');
+
+            // Monday 02:00 PM IST -> Open (normal customer portal)
+            \Carbon\Carbon::setTestNow(\Carbon\Carbon::create(2026, 12, 14, 14, 0, 0, 'Asia/Kolkata'));
+            $this->get('/shop/' . $shop->slug)
+                ->assertOk()
+                ->assertSee('Imamganj Print Point')
+                ->assertDontSee('This Shop is Currently');
+        } finally {
+            \Carbon\Carbon::setTestNow();
+        }
+    }
+
     public function test_document_upload_rejects_executables_and_stores_pdf_privately_with_page_count(): void
     {
         Storage::fake('local');
@@ -280,5 +343,80 @@ class CustomerPortalAndPricingTest extends TestCase
                 'file' => $webpFile,
             ])->assertStatus(201)->assertJsonPath('data.page_count', 1);
         }
+    }
+
+    public function test_mixed_color_and_bw_pdf_splits_order_items_and_pricing(): void
+    {
+        Storage::fake('local');
+        $shop = $this->createShopWithSettings();
+        ShopSetting::where('shop_id', $shop->id)->update([
+            'cash_payment_enabled' => true,
+            'online_payment_enabled' => true,
+            'tax_percentage' => 0,
+        ]);
+
+        // Issue active license so cash order creation passes PlanQuotaService
+        $this->seed(\Database\Seeders\LicensePlanSeeder::class);
+        $plan = \App\Models\LicensePlan::where('slug', 'starter')->firstOrFail();
+        app(\App\Services\LicenseService::class)->issueLicense($shop, $plan, 'monthly');
+
+        $doc = Document::create([
+            'shop_id' => $shop->id,
+            'original_name' => 'assignment.pdf',
+            'stored_path' => 'documents/test/assignment.pdf',
+            'mime_type' => 'application/pdf',
+            'source_file_type' => 'pdf',
+            'file_size_bytes' => 2048,
+            'file_hash' => hash('sha256', 'assignment'),
+            'page_count' => 5,
+            'status' => 'processed',
+        ]);
+
+        // Page 1 Color (10.00) + Pages 2-5 B&W (4 * 2.00 = 8.00) => Total 18.00
+        $calcResp = $this->postJson('/api/v1/orders/calculate', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'page_range' => 'all',
+            'color_pages' => '1',
+            'copies' => 1,
+        ])->assertOk()
+            ->assertJsonPath('data.selected_pages', 5)
+            ->assertJsonPath('data.total_amount', 18)
+            ->assertJsonCount(2, 'data.split_breakdown');
+
+        $this->assertSame('color', $calcResp->json('data.split_breakdown.0.print_mode'));
+        $this->assertSame('1', $calcResp->json('data.split_breakdown.0.page_range'));
+        $this->assertSame('bw', $calcResp->json('data.split_breakdown.1.print_mode'));
+        $this->assertSame('2-5', $calcResp->json('data.split_breakdown.1.page_range'));
+
+        $orderResp = $this->postJson('/api/v1/orders', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'page_range' => 'all',
+            'color_pages' => '1',
+            'copies' => 1,
+            'payment_mode' => 'cash',
+        ])->assertCreated();
+
+        $order = \App\Models\Order::with('items.settings')
+            ->where('order_number', $orderResp->json('data.order_number'))
+            ->firstOrFail();
+
+        $this->assertSame('18.00', (string) $order->total_amount);
+        $this->assertCount(2, $order->items);
+        $this->assertSame('color', $order->items[0]->settings->print_mode);
+        $this->assertSame('1', $order->items[0]->settings->page_range);
+        $this->assertSame(1, $order->items[0]->pages_count);
+        $this->assertSame('bw', $order->items[1]->settings->print_mode);
+        $this->assertSame('2-5', $order->items[1]->settings->page_range);
+        $this->assertSame(4, $order->items[1]->pages_count);
     }
 }

@@ -17,13 +17,24 @@
                             </p>
                         </div>
                         <div class="small text-white-50">
-                            Already have an account? <a href="{{ route('login') }}" class="text-white fw-semibold">Sign in here</a>.
+                            Already have an account?
+                            <a href="{{ !empty($selectedPlan) ? route('login', ['plan' => $selectedPlan['slug'], 'cycle' => $selectedPlan['cycle']]) : route('login') }}" class="text-white fw-semibold">Sign in here</a>.
                         </div>
                     </div>
 
                     <div class="col-lg-7 p-4 p-lg-5 bg-white">
                         <h3 class="fw-bold mb-1">Create {{ $brandName ?? "EazyPrynt" }} Account</h3>
                         <p class="text-muted small mb-4">Register as a Cyber Cafe Shop Owner or Customer</p>
+
+                        @if(!empty($selectedPlan))
+                            <div class="alert alert-primary border-0 small d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                                <div>
+                                    <i class="bi bi-bag-check-fill me-1"></i>
+                                    <strong>Selected Plan:</strong> {{ $selectedPlan['name'] }} ({{ $selectedPlan['cycle_label'] }} &mdash; ₹{{ number_format((float) $selectedPlan['price'], 0) }})
+                                </div>
+                                <span class="badge bg-primary">Checkout Next</span>
+                            </div>
+                        @endif
 
                         @if($errors->any())
                             <div class="alert alert-danger small">
@@ -37,11 +48,16 @@
 
                         <form method="POST" action="{{ route('register.submit') }}">
                             @csrf
+                            @if(!empty($selectedPlan))
+                                <input type="hidden" name="plan" value="{{ $selectedPlan['slug'] }}">
+                                <input type="hidden" name="cycle" value="{{ $selectedPlan['cycle'] }}">
+                            @endif
                             <div class="mb-3">
                                 <label for="account_type" class="form-label small fw-semibold">Account Type</label>
+                                @php $defaultType = old('account_type', !empty($selectedPlan) ? 'shop_owner' : 'shop_owner'); @endphp
                                 <select class="form-select" id="account_type" name="account_type" required>
-                                    <option value="shop_owner" @selected(old('account_type') === 'shop_owner')>Shop Owner (Cyber Cafe / Print Shop)</option>
-                                    <option value="customer" @selected(old('account_type') === 'customer')>Customer</option>
+                                    <option value="shop_owner" @selected($defaultType === 'shop_owner')>Shop Owner (Cyber Cafe / Print Shop)</option>
+                                    <option value="customer" @selected($defaultType === 'customer')>Customer</option>
                                 </select>
                             </div>
                             <div class="row g-3 mb-3">

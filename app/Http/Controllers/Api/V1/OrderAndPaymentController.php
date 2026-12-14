@@ -26,8 +26,11 @@ class OrderAndPaymentController extends Controller
     {
         $validated = $request->validate([
             'shop_slug' => ['required', 'string', 'exists:shops,slug'],
-            'document_id' => ['required', 'integer', 'exists:documents,id'],
-            'upload_token' => ['required', 'string', 'size:64'],
+            'document_id' => ['required_without:documents', 'nullable', 'integer', 'exists:documents,id'],
+            'upload_token' => ['required_without:documents', 'nullable', 'string', 'size:64'],
+            'documents' => ['nullable', 'array', 'min:1', 'max:24'],
+            'documents.*.document_id' => ['required', 'integer', 'exists:documents,id'],
+            'documents.*.upload_token' => ['required', 'string', 'size:64'],
             'printer_id' => ['nullable', 'integer'],
             'print_category' => ['nullable', 'in:pdf,passport_photo,id_card'],
             'paper_size' => ['required', \App\Models\PricingRule::paperSizeValidationRule()],
@@ -35,10 +38,13 @@ class OrderAndPaymentController extends Controller
             'print_side' => ['required', 'in:single,double,double_long,double_short'],
             'duplex_edge' => ['nullable', 'in:long_edge,short_edge'],
             'page_range' => ['nullable', 'string', 'max:120'],
+            'color_pages' => ['nullable', 'string', 'max:120'],
             'orientation' => ['nullable', 'in:portrait,landscape,auto'],
             'scaling' => ['nullable', 'in:fit_to_page,actual_size,fit_printable_area'],
             'copies' => ['required', 'integer', 'min:1', 'max:200'],
             'photo_count_per_sheet' => ['nullable', 'integer', 'min:1', 'max:36'],
+            'passport_name' => ['nullable', 'string', 'max:40'],
+            'passport_dob' => ['nullable', 'string', 'max:25'],
             'photo_dimensions' => ['nullable', 'array'],
             'service_id' => ['nullable', 'integer'],
             'coupon_code' => ['nullable', 'string', 'max:50'],
@@ -85,23 +91,36 @@ class OrderAndPaymentController extends Controller
             return response()->json(['success' => false, 'message' => 'Cash payment is disabled for this shop.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        $document = Document::where('id', $validated['document_id'])
-            ->where('shop_id', $shop->id)
-            ->firstOrFail();
+        $docPairs = !empty($validated['documents'])
+            ? $validated['documents']
+            : [['document_id' => $validated['document_id'], 'upload_token' => $validated['upload_token']]];
 
-        if (!$document->verifyUploadToken($validated['upload_token'])) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Invalid document upload token. Please re-upload your document.',
-            ], Response::HTTP_FORBIDDEN);
+        $documentsList = [];
+        foreach ($docPairs as $pair) {
+            $doc = Document::where('id', $pair['document_id'])
+                ->where('shop_id', $shop->id)
+                ->firstOrFail();
+            if (!$doc->verifyUploadToken($pair['upload_token'])) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Invalid document upload token. Please re-upload your document.',
+                ], Response::HTTP_FORBIDDEN);
+            }
+            $documentsList[] = $doc;
         }
+        $document = $documentsList[0];
 
         if (($validated['print_category'] ?? 'pdf') === 'passport_photo' && !empty($validated['photo_count_per_sheet'])) {
             app(\App\Services\PassportPhotoService::class)->generateSheet(
                 $shop,
                 $document,
                 (string) $validated['paper_size'],
-                (int) $validated['photo_count_per_sheet']
+                (int) $validated['photo_count_per_sheet'],
+                (string) ($validated['orientation'] ?? 'portrait'),
+                [
+                    'name' => $validated['passport_name'] ?? null,
+                    'dob' => $validated['passport_dob'] ?? null,
+                ]
             );
             $pCfg = $shop->settings ? $shop->settings->effectivePassportConfig() : [];
             if (!empty($pCfg['passport_printer_id']) && empty($validated['printer_id'])) {
@@ -120,8 +139,22 @@ class OrderAndPaymentController extends Controller
         $idempotencyKey = $validated['idempotency_key'] ?? ($request->header('X-Idempotency-Key') ?: null);
         $safeIdem = $idempotencyKey ? mb_substr((string) $idempotencyKey, 0, 100) : null;
 
+        $orderEntries = [];
+        $pricingService = app(\App\Services\PricingService::class);
+        foreach ($documentsList as $docItem) {
+            foreach ($pricingService->buildSplitEntries($shop, $docItem, $validated) as $splitEntry) {
+                $orderEntries[] = $splitEntry;
+            }
+        }
+
         if ($paymentMode === Order::MODE_CASH) {
-            $order = $this->cashOrderService->createCashOrder($shop, $document, $validated, $customer, $safeIdem);
+            $order = $this->cashOrderService->createCashOrder(
+                $shop,
+                count($orderEntries) > 1 ? $orderEntries : ($orderEntries[0] ?? $document),
+                $validated,
+                $customer,
+                $safeIdem
+            );
 
             return response()->json([
                 'success' => true,
@@ -144,7 +177,7 @@ class OrderAndPaymentController extends Controller
         try {
             $result = $this->paymentService->createOrderAndRazorpayOrder(
                 $shop,
-                $document,
+                count($orderEntries) > 1 ? $orderEntries : ($orderEntries[0] ?? $document),
                 $validated,
                 $customer,
                 'qr_portal',

@@ -18,17 +18,6 @@
     @endif
 </div>
 
-@if($errors->any())
-    <div class="alert alert-danger border-0 glass-card mb-4">
-        <div class="fw-semibold mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i>Settlement could not be completed:</div>
-        <ul class="mb-0 small">
-            @foreach($errors->all() as $error)
-                <li>{{ $error }}</li>
-            @endforeach
-        </ul>
-    </div>
-@endif
-
 <div class="row g-4">
     <div class="col-lg-5">
         <div class="glass-card p-4 mb-4">

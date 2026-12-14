@@ -254,30 +254,30 @@
         </div>
     </div>
 
-    <!-- Macro Print Studio (Separate Module: Multi-Photo Auto A4 Page Packing) -->
+    <!-- Macro Print Studio (Separate Module: Multi-Photo / PDF Pages Auto A4 Page Packing) -->
     <div class="md-card mb-3 d-none" id="macroPrintStudioCard">
         <div class="d-flex align-items-center justify-content-between mb-2">
             <div class="d-flex align-items-center gap-2">
                 <span class="badge bg-primary rounded-circle" style="width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;">1</span>
-                <span class="fw-bold">Macro Print (Multiple Photos Auto-Fit on A4)</span>
+                <span class="fw-bold">Macro Print (Photos / PDF Pages Auto-Fit on A4)</span>
             </div>
-            <span class="badge bg-primary-subtle text-primary" id="macroPageEstimateBadge">0 photos</span>
+            <span class="badge bg-primary-subtle text-primary" id="macroPageEstimateBadge">0 items</span>
         </div>
-        <p class="small text-muted mb-3">Ek saath 4–5 (ya zyada) photos select karein — sabhi A4 sheet par automatically adjust hongi aur extra photos next A4 page par chali jayengi.</p>
+        <p class="small text-muted mb-3">Multiple photos ya multi-page PDF (e.g. 5 pages) select karein — sabhi selected items dropdown count ke hisaab se A4 pages par compactly fit ho jayenge.</p>
         <div class="row g-2 mb-3 align-items-end">
             <div class="col-md-7">
-                <label class="form-label small fw-semibold">Select Multiple Photos (JPG, PNG, WEBP, HEIC)</label>
-                <input type="file" id="macroPrintImagesInput" class="form-control form-control-sm" multiple accept=".jpg,.jpeg,.png,.webp,.heic,.heif">
+                <label class="form-label small fw-semibold">Select Photos or PDF (PDF, JPG, PNG, WEBP, HEIC)</label>
+                <input type="file" id="macroPrintImagesInput" class="form-control form-control-sm" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif">
             </div>
             <div class="col-md-5">
-                <label class="form-label small fw-semibold">Photos per A4 Page</label>
+                <label class="form-label small fw-semibold">Items per A4 Page</label>
                 <select id="macroPerPageSelect" class="form-select form-select-sm">
-                    <option value="2">Large Layout (2 Photos / A4 Page)</option>
-                    <option value="4" selected>Auto Grid (4 Photos / A4 Page)</option>
-                    <option value="6">Compact Grid (6 Photos / A4 Page)</option>
-                    <option value="8">Dense Grid (8 Photos / A4 Page)</option>
-                    <option value="10">Mini Grid (10 Photos / A4 Page)</option>
-                    <option value="12">Micro Grid (12 Photos / A4 Page)</option>
+                    <option value="2">Large Layout (2 / A4 Page)</option>
+                    <option value="4" selected>Auto Grid (4 / A4 Page)</option>
+                    <option value="6">Compact Grid (6 / A4 Page)</option>
+                    <option value="8">Dense Grid (8 / A4 Page)</option>
+                    <option value="10">Mini Grid (10 / A4 Page)</option>
+                    <option value="12">Micro Grid (12 / A4 Page)</option>
                 </select>
             </div>
         </div>
@@ -304,17 +304,60 @@
                 <span class="fw-bold">Aadhar / PAN Card (Front &amp; Back on 1 A4 Sheet)</span>
             </div>
         </div>
-        <p class="small text-muted mb-3">Upload Front and Back images one by one. Both will be placed horizontally side-by-side on a single A4 sheet.</p>
+        <p class="small text-muted mb-3">1. Upload Front image &amp; crop it, then 2. Upload Back image &amp; crop it. Both will be placed horizontally on a single A4 sheet.</p>
         <div class="row g-2 mb-3">
-            <div class="col-6">
-                <label class="form-label small fw-semibold">1. Front Side</label>
+            <div class="col-12 col-sm-6">
+                <label class="form-label small fw-semibold d-flex justify-content-between align-items-center">
+                    <span>1. Front Side</span>
+                    <button type="button" id="idCardRecropFrontBtn" class="btn btn-outline-primary btn-sm py-0 px-2 d-none" style="font-size: 0.7rem;">
+                        <i class="bi bi-crop me-1"></i>Crop Front
+                    </button>
+                </label>
                 <input type="file" id="idCardFrontInput" class="form-control form-control-sm" accept=".jpg,.jpeg,.png,.webp,.heic,.heif">
+                <div id="idCardFrontStatus" class="small text-muted mt-1"></div>
             </div>
-            <div class="col-6">
-                <label class="form-label small fw-semibold">2. Back Side</label>
+            <div class="col-12 col-sm-6">
+                <label class="form-label small fw-semibold d-flex justify-content-between align-items-center">
+                    <span>2. Back Side</span>
+                    <button type="button" id="idCardRecropBackBtn" class="btn btn-outline-primary btn-sm py-0 px-2 d-none" style="font-size: 0.7rem;">
+                        <i class="bi bi-crop me-1"></i>Crop Back
+                    </button>
+                </label>
                 <input type="file" id="idCardBackInput" class="form-control form-control-sm" accept=".jpg,.jpeg,.png,.webp,.heic,.heif">
+                <div id="idCardBackStatus" class="small text-muted mt-1"></div>
             </div>
         </div>
+
+        <!-- Inline Front / Back Cropper -->
+        <div id="idCardCropBox" class="d-none border rounded-3 p-3 bg-light mb-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <span class="small fw-bold text-primary" id="idCardCropTitle">
+                    <i class="bi bi-crop me-1"></i>Crop Front Side
+                </span>
+                <div class="d-flex flex-wrap gap-1 align-items-center">
+                    <select id="idCardCropRatio" class="form-select form-select-sm" style="width: auto; font-size: 0.74rem;">
+                        <option value="card" selected>ID Card (85.6:54)</option>
+                        <option value="free">Free Crop</option>
+                    </select>
+                    <button type="button" id="idCardRotateBtn" class="btn btn-outline-secondary btn-sm py-1 px-2" style="font-size: 0.74rem;">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Rotate
+                    </button>
+                </div>
+            </div>
+            <div class="text-center bg-white border rounded p-2 mb-2">
+                <canvas id="idCardCropCanvas" class="img-fluid rounded" style="max-height: 300px; touch-action: none; cursor: crosshair;"></canvas>
+                <div class="text-muted mt-1" style="font-size: 0.72rem;">Drag inside box to move, drag corners to resize, or drag outside to draw new crop.</div>
+            </div>
+            <div class="d-flex gap-2">
+                <button type="button" id="idCardCropApplyBtn" class="btn btn-primary btn-sm flex-grow-1 fw-semibold">
+                    <i class="bi bi-check2-circle me-1"></i>Apply Crop
+                </button>
+                <button type="button" id="idCardCropSkipBtn" class="btn btn-outline-secondary btn-sm">
+                    Use Full Image
+                </button>
+            </div>
+        </div>
+
         <div id="idCardPreviewWrap" class="d-none text-center border rounded p-2 bg-light mb-2">
             <div class="small fw-semibold text-success mb-1"><i class="bi bi-check-circle me-1"></i>A4 Horizontal Sheet Preview (Front + Back)</div>
             <img id="idCardPreviewImg" src="" alt="A4 ID Card Preview" class="img-fluid rounded shadow-sm" style="max-height: 260px;">
@@ -334,9 +377,9 @@
 
         <label for="docFile" class="upload-zone d-block mb-0">
             <i class="bi bi-cloud-arrow-up fs-1 text-primary d-block mb-1"></i>
-            <div class="fw-semibold">Tap to choose PDF or Photo</div>
-            <div class="small text-muted">Private storage &bull; Auto-deleted after printing</div>
-            <input type="file" id="docFile" class="d-none" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif">
+            <div class="fw-semibold">Tap to choose PDF(s) or Photo(s)</div>
+            <div class="small text-muted">Select 1 or multiple files &bull; Private storage &bull; Auto-deleted after printing</div>
+            <input type="file" id="docFile" class="d-none" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif">
         </label>
 
         <div id="uploadStatus" class="small mt-2"></div>
@@ -350,6 +393,7 @@
                 <i class="bi bi-eye me-1"></i>Preview
             </a>
         </div>
+        <div id="multiDocList" class="mt-2 d-none d-grid gap-2"></div>
     </div>
 
     <!-- Step 1.5: Photo & Passport Auto-Fill Studio (for JPG/PNG) -->
@@ -376,7 +420,7 @@
                     <span class="small fw-semibold text-muted">Ratio:</span>
                     <select id="cropAspectSelect" class="form-select form-select-sm" style="width: auto;" onchange="onCropAspectChange()">
                         <option value="free" selected>Free Crop</option>
-                        <option value="passport">Passport (3.5×4.5)</option>
+                        <option value="passport">Passport ({{ (float) ($passportCfg['photo_width_mm'] ?? 35) }}×{{ (float) ($passportCfg['photo_height_mm'] ?? 45) }}mm)</option>
                         <option value="square">Square (1:1)</option>
                         <option value="photo46">Photo (4×6)</option>
                     </select>
@@ -411,6 +455,34 @@
                 <button type="button" class="btn btn-outline-dark btn-sm w-100 studio-toolbar-btn" onclick="flipImage()">
                     <i class="bi bi-symmetry-vertical"></i><span>Flip</span>
                 </button>
+            </div>
+        </div>
+
+        <div id="passportBgToolRow" class="mb-3 p-2 px-3 rounded-3 bg-light border">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <span class="small fw-semibold text-muted"><i class="bi bi-person-bounding-box me-1 text-primary"></i>Photo Background</span>
+                <span id="passportBgStatus" class="small text-muted">Original</span>
+            </div>
+            <div class="d-flex flex-wrap gap-2 align-items-center">
+                <button type="button" class="btn btn-dark btn-sm rounded-pill px-3 passport-bg-btn active" data-bg="" onclick="applyPassportBg('')">
+                    Original
+                </button>
+                <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 d-inline-flex align-items-center gap-1 passport-bg-btn" data-bg="#ffffff" onclick="applyPassportBg('#ffffff')">
+                    <span class="rounded-circle border d-inline-block" style="width:12px;height:12px;background:#ffffff;"></span>
+                    White
+                </button>
+                <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 d-inline-flex align-items-center gap-1 passport-bg-btn" data-bg="#1d6fd6" onclick="applyPassportBg('#1d6fd6')">
+                    <span class="rounded-circle border d-inline-block" style="width:12px;height:12px;background:#1d6fd6;"></span>
+                    Passport Blue
+                </button>
+                <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 d-inline-flex align-items-center gap-1 passport-bg-btn" data-bg="#60a5fa" onclick="applyPassportBg('#60a5fa')">
+                    <span class="rounded-circle border d-inline-block" style="width:12px;height:12px;background:#60a5fa;"></span>
+                    Light Blue
+                </button>
+                <label class="btn btn-outline-secondary btn-sm rounded-pill px-2 mb-0 d-inline-flex align-items-center gap-1" title="Custom Background Color" style="cursor:pointer;">
+                    <input type="color" id="passportBgCustomColor" value="#1d6fd6" class="border-0 p-0 bg-transparent" style="width:18px;height:18px;cursor:pointer;" onchange="applyPassportBg(this.value)">
+                    <span class="small">Custom</span>
+                </label>
             </div>
         </div>
 
@@ -452,6 +524,17 @@
                     <input class="form-check-input m-0" type="checkbox" id="passportCutBorder" checked onchange="drawStudioPreview()">
                     <label class="form-check-label fw-semibold" for="passportCutBorder" style="font-size: 0.73rem;">Cut Border</label>
                 </div>
+            </div>
+            <div class="col-12 mt-2 pt-2 border-top">
+                <div class="row g-2">
+                    <div class="col-sm-6">
+                        <input type="text" id="passportNameInput" maxlength="40" class="form-control form-control-sm" placeholder="Name on Photo (Optional)" oninput="drawStudioPreview()">
+                    </div>
+                    <div class="col-sm-6">
+                        <input type="text" id="passportDobInput" maxlength="25" class="form-control form-control-sm" placeholder="DOB e.g. 15-08-2002 (Optional)" oninput="drawStudioPreview()">
+                    </div>
+                </div>
+                <div class="text-muted mt-1" style="font-size: 0.7rem;">Add Name, DOB, or both to print in a clean white strip at the bottom of each photo.</div>
             </div>
         </div>
 
@@ -553,6 +636,28 @@
             <div class="col-6" id="pdfOnlyPageRange">
                 <label class="form-label small fw-semibold text-muted">Pages</label>
                 <input type="text" id="pageRange" class="form-control config-input" value="all" placeholder="all or 1-3">
+            </div>
+            <div class="col-12 mt-2" id="mixedColorSplitWrap">
+                <div class="p-2 rounded-3 bg-light border">
+                    <div class="form-check form-switch mb-0 d-flex align-items-center justify-content-between">
+                        <div>
+                            <input class="form-check-input" type="checkbox" id="mixedColorToggle" onchange="onMixedColorToggle()">
+                            <label class="form-check-label small fw-semibold ms-1" for="mixedColorToggle">
+                                Mix Color &amp; B&amp;W Pages <span class="text-muted fw-normal">(e.g. Page 1 Color, rest B&amp;W)</span>
+                            </label>
+                        </div>
+                    </div>
+                    <div id="mixedColorBox" class="d-none mt-2 pt-2 border-top">
+                        <div class="d-flex flex-wrap gap-2 align-items-center">
+                            <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" onclick="setMixedColorPreset('1')">
+                                1st Page Color
+                            </button>
+                            <input type="text" id="colorPagesInput" class="form-control form-control-sm config-input flex-grow-1" style="min-width: 140px;" placeholder="Color pages e.g. 1 or 1,3-4">
+                        </div>
+                        <div class="form-text mt-1 mb-0" style="font-size: 0.72rem;">Selected pages will print in <strong>Color</strong> and remaining pages in <strong>B&amp;W</strong>.</div>
+                        <div id="mixedColorSummary" class="small text-primary fw-semibold mt-1 d-none"></div>
+                    </div>
+                </div>
             </div>
             <div class="col-12 mt-2">
                 <input type="text" id="couponCode" class="form-control form-control-sm config-input" placeholder="Coupon Code (Optional)">
@@ -679,6 +784,16 @@ let manualCropNorm = null; // {x, y, w, h} normalized 0..1 on transformed image
 let cropMode = false;
 let draftCrop = null; // {x, y, w, h} normalized 0..1 while editing crop
 let cropInteraction = null; // { type: 'move'|'new'|'nw'|'n'|'ne'|'e'|'se'|'s'|'sw'|'w', startX, startY, orig }
+let passportBgColor = '';
+let bgForegroundCanvas = null;
+let bgMaskKey = '';
+let bgSegInstance = null;
+let bgSegQueue = Promise.resolve();
+let bgSegPendingResolve = null;
+let studioEditsDirty = false;
+let rmbgModuleCache = null;
+let rmbgModelCache = null;
+let rmbgProcessorCache = null;
 
 function onPrintSideChange() {
     const side = document.getElementById('printSide')?.value || 'single';
@@ -704,7 +819,7 @@ document.addEventListener('DOMContentLoaded', onPrintSideChange);
 
 function selectMode(mode) {
     document.getElementById('printMode').value = mode;
-    document.querySelectorAll('.mode-btn').forEach(btn => {
+    document.querySelectorAll('.mode-btn[data-mode]').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.mode === mode);
     });
     calculatePrice();
@@ -718,7 +833,7 @@ function stepCopies(delta) {
     calculatePrice();
 }
 
-function getTransformedBaseCanvas() {
+function getRawOrientedCanvas() {
     const tmp = document.createElement('canvas');
     const ctx = tmp.getContext('2d');
     const w = originalImage.width;
@@ -728,6 +843,35 @@ function getTransformedBaseCanvas() {
     tmp.height = rotated ? w : h;
 
     ctx.save();
+    ctx.translate(tmp.width / 2, tmp.height / 2);
+    ctx.rotate((rotationDeg * Math.PI) / 180);
+    if (flipH) ctx.scale(-1, 1);
+    ctx.drawImage(originalImage, -w / 2, -h / 2);
+    ctx.restore();
+    return tmp;
+}
+
+function getTransformedBaseCanvas() {
+    const tmp = document.createElement('canvas');
+    const ctx = tmp.getContext('2d');
+    const w = originalImage.width;
+    const h = originalImage.height;
+    const rotated = (rotationDeg % 180 !== 0);
+    tmp.width = rotated ? h : w;
+    tmp.height = rotated ? w : h;
+
+    if (passportBgColor && bgForegroundCanvas) {
+        // Fill crisp solid passport background and draw clean cutout foreground on top
+        ctx.fillStyle = passportBgColor;
+        ctx.fillRect(0, 0, tmp.width, tmp.height);
+        ctx.save();
+        ctx.filter = `brightness(${brightnessPct}%) contrast(${contrastPct}%)`;
+        ctx.drawImage(bgForegroundCanvas, 0, 0, tmp.width, tmp.height);
+        ctx.restore();
+        return tmp;
+    }
+
+    ctx.save();
     ctx.filter = `brightness(${brightnessPct}%) contrast(${contrastPct}%)`;
     ctx.translate(tmp.width / 2, tmp.height / 2);
     ctx.rotate((rotationDeg * Math.PI) / 180);
@@ -735,6 +879,211 @@ function getTransformedBaseCanvas() {
     ctx.drawImage(originalImage, -w / 2, -h / 2);
     ctx.restore();
     return tmp;
+}
+
+async function ensureSelfieSegmentationLoaded() {
+    if (bgSegInstance) return bgSegInstance;
+    if (!window.SelfieSegmentation) {
+        await new Promise((resolve, reject) => {
+            const s = document.createElement('script');
+            s.src = 'https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js';
+            s.crossOrigin = 'anonymous';
+            s.onload = resolve;
+            s.onerror = () => reject(new Error('Could not load background AI model.'));
+            document.head.appendChild(s);
+        });
+    }
+    const seg = new window.SelfieSegmentation({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/${file}`,
+    });
+    seg.setOptions({ modelSelection: 1 });
+    seg.onResults((results) => {
+        if (bgSegPendingResolve) {
+            const r = bgSegPendingResolve;
+            bgSegPendingResolve = null;
+            r(results);
+        }
+    });
+    bgSegInstance = seg;
+    return bgSegInstance;
+}
+
+function updatePassportBgButtonsUI(colorHex) {
+    document.querySelectorAll('.passport-bg-btn').forEach((btn) => {
+        const isMatch = (btn.dataset.bg || '').toLowerCase() === String(colorHex || '').toLowerCase();
+        btn.classList.toggle('btn-dark', isMatch);
+        btn.classList.toggle('active', isMatch);
+        btn.classList.toggle('btn-outline-secondary', !isMatch);
+    });
+}
+
+async function computeForegroundViaRmbg14(rawCanvas, statusEl) {
+    if (!rmbgModuleCache) {
+        if (statusEl) {
+            statusEl.innerHTML = '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Loading RMBG-1.4 engine...</span>';
+        }
+        rmbgModuleCache = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.4.0/+esm');
+        rmbgModuleCache.env.allowLocalModels = false;
+    }
+
+    const { AutoModel, AutoProcessor, RawImage } = rmbgModuleCache;
+
+    if (!rmbgModelCache || !rmbgProcessorCache) {
+        const progressMap = new Map();
+        const [model, processor] = await Promise.all([
+            AutoModel.from_pretrained('briaai/RMBG-1.4', {
+                config: { model_type: 'custom' },
+                dtype: 'q8',
+                progress_callback: (info) => {
+                    if (!statusEl || !info) return;
+                    if (info.status === 'progress' && typeof info.progress === 'number') {
+                        progressMap.set(info.file || 'model', info.progress);
+                        const vals = Array.from(progressMap.values());
+                        const avgPct = Math.min(99, Math.round(vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length)));
+                        statusEl.innerHTML = `<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Downloading RMBG-1.4 AI (${avgPct}%)...</span>`;
+                    }
+                },
+            }),
+            AutoProcessor.from_pretrained('briaai/RMBG-1.4', {
+                config: {
+                    do_normalize: true,
+                    do_pad: false,
+                    do_rescale: true,
+                    do_resize: true,
+                    image_mean: [0.5, 0.5, 0.5],
+                    feature_extractor_type: 'ImageFeatureExtractor',
+                    image_std: [1, 1, 1],
+                    resample: 2,
+                    rescale_factor: 0.00392156862745098,
+                    size: { width: 1024, height: 1024 },
+                },
+            }),
+        ]);
+        rmbgModelCache = model;
+        rmbgProcessorCache = processor;
+    }
+
+    if (statusEl) {
+        statusEl.innerHTML = '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Cutting out portrait (RMBG-1.4)...</span>';
+    }
+
+    // Feed capped 1024px canvas to processor for fast inference, then apply alpha onto full-resolution original canvas
+    const maxDim = 1024;
+    const scale = Math.min(1, maxDim / Math.max(rawCanvas.width, rawCanvas.height));
+    const inCanvas = document.createElement('canvas');
+    inCanvas.width = Math.max(1, Math.round(rawCanvas.width * scale));
+    inCanvas.height = Math.max(1, Math.round(rawCanvas.height * scale));
+    inCanvas.getContext('2d').drawImage(rawCanvas, 0, 0, inCanvas.width, inCanvas.height);
+
+    const rawImg = RawImage.fromCanvas(inCanvas);
+    const { pixel_values } = await rmbgProcessorCache(rawImg);
+    const { output } = await rmbgModelCache({ input: pixel_values });
+    const mask = await RawImage.fromTensor(output[0].mul(255).to('uint8')).resize(rawCanvas.width, rawCanvas.height);
+
+    const fgCanvas = document.createElement('canvas');
+    fgCanvas.width = rawCanvas.width;
+    fgCanvas.height = rawCanvas.height;
+    const fCtx = fgCanvas.getContext('2d');
+    fCtx.drawImage(rawCanvas, 0, 0);
+    const imgData = fCtx.getImageData(0, 0, fgCanvas.width, fgCanvas.height);
+    const d = imgData.data;
+    const mData = mask.data;
+    const mChannels = mask.channels || Math.max(1, Math.round(mData.length / (fgCanvas.width * fgCanvas.height)));
+    for (let i = 0, p = 0; i < d.length; i += 4, p += mChannels) {
+        d[i + 3] = mData[p];
+    }
+    fCtx.putImageData(imgData, 0, 0);
+    return fgCanvas;
+}
+
+async function computeForegroundViaMediaPipeFallback(rawCanvas) {
+    const seg = await ensureSelfieSegmentationLoaded();
+    const maxDim = 960;
+    const scale = Math.min(1, maxDim / Math.max(rawCanvas.width, rawCanvas.height));
+    const inputCanvas = document.createElement('canvas');
+    inputCanvas.width = Math.max(1, Math.round(rawCanvas.width * scale));
+    inputCanvas.height = Math.max(1, Math.round(rawCanvas.height * scale));
+    inputCanvas.getContext('2d').drawImage(rawCanvas, 0, 0, inputCanvas.width, inputCanvas.height);
+
+    const results = await (bgSegQueue = bgSegQueue.then(() => new Promise((resolve, reject) => {
+        bgSegPendingResolve = resolve;
+        Promise.resolve(seg.send({ image: inputCanvas })).catch((err) => {
+            bgSegPendingResolve = null;
+            reject(err);
+        });
+    })));
+
+    const maskSrc = results?.segmentationMask;
+    if (!maskSrc) throw new Error('Mask generation failed.');
+
+    const mCanvas = document.createElement('canvas');
+    mCanvas.width = rawCanvas.width;
+    mCanvas.height = rawCanvas.height;
+    const mCtx = mCanvas.getContext('2d');
+    mCtx.drawImage(maskSrc, 0, 0, mCanvas.width, mCanvas.height);
+
+    // High confidence threshold eliminates grey wall halo on fallback
+    const imgData = mCtx.getImageData(0, 0, mCanvas.width, mCanvas.height);
+    const d = imgData.data;
+    for (let i = 0; i < d.length; i += 4) {
+        const conf = d[i];
+        const alpha = conf <= 170 ? 0 : (conf >= 230 ? 255 : Math.round(((conf - 170) / 60) * 255));
+        d[i] = 255;
+        d[i + 1] = 255;
+        d[i + 2] = 255;
+        d[i + 3] = alpha;
+    }
+    mCtx.putImageData(imgData, 0, 0);
+
+    const fgCanvas = document.createElement('canvas');
+    fgCanvas.width = rawCanvas.width;
+    fgCanvas.height = rawCanvas.height;
+    const fCtx = fgCanvas.getContext('2d');
+    fCtx.drawImage(mCanvas, 0, 0);
+    fCtx.globalCompositeOperation = 'source-in';
+    fCtx.drawImage(rawCanvas, 0, 0);
+    return fgCanvas;
+}
+
+async function applyPassportBg(colorHex) {
+    passportBgColor = String(colorHex || '').trim();
+    updatePassportBgButtonsUI(passportBgColor);
+    const statusEl = document.getElementById('passportBgStatus');
+
+    if (!originalImage) return;
+    if (!passportBgColor) {
+        if (statusEl) statusEl.innerHTML = 'Original';
+        studioEditsDirty = (rotationDeg !== 0 || flipH || brightnessPct !== 100 || contrastPct !== 100 || !!manualCropNorm);
+        drawStudioPreview();
+        return;
+    }
+
+    const currentKey = `${originalImage.width}x${originalImage.height}|${rotationDeg}|${flipH ? 1 : 0}|${(originalImage.src || '').length}`;
+    if (bgForegroundCanvas && bgMaskKey === currentKey) {
+        studioEditsDirty = true;
+        if (statusEl) statusEl.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>Background updated</span>';
+        drawStudioPreview();
+        return;
+    }
+
+    if (statusEl) statusEl.innerHTML = '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Precision AI removing background...</span>';
+
+    try {
+        const raw = getRawOrientedCanvas();
+        try {
+            bgForegroundCanvas = await computeForegroundViaRmbg14(raw, statusEl);
+        } catch (rmbgErr) {
+            bgForegroundCanvas = await computeForegroundViaMediaPipeFallback(raw);
+        }
+        bgMaskKey = currentKey;
+        studioEditsDirty = true;
+        if (statusEl) statusEl.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>Background applied</span>';
+        drawStudioPreview();
+    } catch (err) {
+        passportBgColor = '';
+        updatePassportBgButtonsUI('');
+        if (statusEl) statusEl.innerHTML = `<span class="text-danger">${err?.message || 'Background change failed.'}</span>`;
+    }
 }
 
 function getWorkingImageCanvas() {
@@ -774,7 +1123,7 @@ function getWorkingImageCanvas() {
 
 function getCropTargetRatio() {
     const val = document.getElementById('cropAspectSelect')?.value || 'passport';
-    if (val === 'passport') return 3.5 / 4.5;
+    if (val === 'passport') return {{ ((float) ($passportCfg['photo_width_mm'] ?? 35)) / max(1, (float) ($passportCfg['photo_height_mm'] ?? 45)) }};
     if (val === 'square') return 1;
     if (val === 'photo46') return 4 / 6;
     return null; // free
@@ -799,7 +1148,7 @@ function makeCenteredCropBox(imgW, imgH, ratio) {
     return { x: (1 - w) / 2, y: (1 - h) / 2, w, h };
 }
 
-function drawCoverImage(ctx, src, dx, dy, dw, dh) {
+function drawCoverImage(ctx, src, dx, dy, dw, dh, topBias = 0.12) {
     const srcRatio = src.width / src.height;
     const dstRatio = dw / dh;
     let sx = 0, sy = 0, sw = src.width, sh = src.height;
@@ -808,9 +1157,15 @@ function drawCoverImage(ctx, src, dx, dy, dw, dh) {
         sx = Math.round((src.width - sw) / 2);
     } else {
         sh = Math.round(src.width / dstRatio);
-        sy = Math.round((src.height - sh) / 2);
+        // Anchor near top (head intact) while adjusting lower chest edge when Name/DOB footer is shown
+        sy = Math.round((src.height - sh) * topBias);
     }
     ctx.drawImage(src, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
+function drawPassportCellImage(ctx, src, dx, dy, dw, dh, hasFooter) {
+    // Keep full cell width without shrinking/side borders; anchor near top (0.04) when footer is present so head is never cut
+    drawCoverImage(ctx, src, dx, dy, dw, dh, hasFooter ? 0.04 : 0.12);
 }
 
 function drawStudioPreview() {
@@ -886,13 +1241,6 @@ function drawStudioPreview() {
     const src = getWorkingImageCanvas();
     const sel = document.getElementById('passportCount');
     const count = parseInt(sel?.value || '0', 10);
-    const optPaper = sel?.options[sel.selectedIndex]?.dataset?.paper;
-    if (count > 0 && optPaper) {
-        const paperSelect = document.getElementById('paperSize');
-        if (paperSelect) {
-            paperSelect.value = optPaper;
-        }
-    }
     if (count === 0) {
         canvas.width = src.width;
         canvas.height = src.height;
@@ -902,8 +1250,10 @@ function drawStudioPreview() {
 
     const orient = document.getElementById('orientation')?.value || 'portrait';
     const isLandscape = orient === 'landscape';
-    const A4_W = isLandscape ? 1754 : 1240;
-    const A4_H = isLandscape ? 1240 : 1754;
+    const paperSelVal = (document.getElementById('paperSize')?.value || 'A4').trim().toLowerCase();
+    const is4x6 = paperSelVal === '4x6';
+    const A4_W = is4x6 ? (isLandscape ? 1500 : 1000) : (isLandscape ? 1754 : 1240);
+    const A4_H = is4x6 ? (isLandscape ? 1000 : 1500) : (isLandscape ? 1240 : 1754);
     canvas.width = A4_W;
     canvas.height = A4_H;
     ctx.fillStyle = '#ffffff';
@@ -911,10 +1261,23 @@ function drawStudioPreview() {
 
     const shopPhotosPerRow = {{ (int) ($passportCfg['photos_per_row'] ?? 0) }};
     const cols = shopPhotosPerRow > 0 ? shopPhotosPerRow : (isLandscape ? 7 : 5);
-    const marginX = 48, marginY = 48, gap = 24;
-    const cellW = Math.floor((A4_W - marginX * 2 - gap * (cols - 1)) / cols);
-    const cellH = Math.round(cellW * (4.5 / 3.5));
+    const marginX = is4x6 ? 40 : 48, marginY = is4x6 ? 40 : 48, gap = is4x6 ? 20 : 24;
+    let cellW = Math.floor((A4_W - marginX * 2 - gap * (cols - 1)) / cols);
+    let cellH = Math.round(cellW * (4.5 / 3.5));
+    const rowsNeeded = Math.max(1, Math.ceil(count / cols));
+    const maxCellH = Math.floor((A4_H - marginY * 2 - gap * (rowsNeeded - 1)) / rowsNeeded);
+    if (cellH > maxCellH && maxCellH > 20) {
+        cellH = maxCellH;
+        cellW = Math.round(cellH * (3.5 / 4.5));
+    }
     const drawBorder = document.getElementById('passportCutBorder')?.checked ?? true;
+    const pName = (document.getElementById('passportNameInput')?.value || '').trim().slice(0, 40);
+    const pDobRaw = (document.getElementById('passportDobInput')?.value || '').trim().slice(0, 25);
+    const captionLines = [];
+    if (pName) captionLines.push({ text: pName.toUpperCase(), kind: 'name' });
+    if (pDobRaw) captionLines.push({ text: pDobRaw.toUpperCase(), kind: 'dob' });
+    const footerH = captionLines.length >= 2 ? Math.max(18, Math.round(cellH * 0.19)) : (captionLines.length === 1 ? Math.max(15, Math.round(cellH * 0.14)) : 0);
+    const photoDrawH = Math.max(20, cellH - footerH);
 
     for (let i = 0; i < count; i++) {
         const r = Math.floor(i / cols);
@@ -923,7 +1286,42 @@ function drawStudioPreview() {
         const y = marginY + r * (cellH + gap);
         if (y + cellH > A4_H - 24) break;
 
-        drawCoverImage(ctx, src, x, y, cellW, cellH);
+        drawPassportCellImage(ctx, src, x, y, cellW, photoDrawH, footerH > 0);
+        if (footerH > 0) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(x, y + photoDrawH, cellW, footerH);
+            ctx.strokeStyle = '#cbd5e1';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(x, y + photoDrawH);
+            ctx.lineTo(x + cellW, y + photoDrawH);
+            ctx.stroke();
+
+            ctx.fillStyle = '#0f172a';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            const gapY = captionLines.length >= 2 ? Math.max(4, Math.round(footerH * 0.14)) : 0;
+            const sized = captionLines.map((entry) => {
+                const targetRatio = captionLines.length >= 2
+                    ? (entry.kind === 'name' ? 0.36 : 0.27)
+                    : (entry.kind === 'name' ? 0.56 : 0.46);
+                let fSize = Math.max(8, Math.min(20, Math.round(footerH * targetRatio)));
+                if (entry.kind === 'name' && fSize > 10) fSize -= 2;
+                ctx.font = `bold ${fSize}px Arial, sans-serif`;
+                while (fSize > 6 && ctx.measureText(entry.text).width > (cellW - 8)) {
+                    fSize -= 1;
+                    ctx.font = `bold ${fSize}px Arial, sans-serif`;
+                }
+                return { text: entry.text, fSize };
+            });
+            const totalBlockH = sized.reduce((acc, s) => acc + s.fSize, 0) + gapY * Math.max(0, sized.length - 1);
+            let curY = y + photoDrawH + Math.max(1, (footerH - totalBlockH) / 2);
+            sized.forEach((s) => {
+                ctx.font = `bold ${s.fSize}px Arial, sans-serif`;
+                ctx.fillText(s.text, x + cellW / 2, curY + s.fSize / 2);
+                curY += s.fSize + gapY;
+            });
+        }
         if (drawBorder) {
             ctx.strokeStyle = '#94a3b8';
             ctx.lineWidth = 2;
@@ -950,6 +1348,7 @@ function startManualCrop() {
 function cancelManualCrop() {
     draftCrop = null;
     cropInteraction = null;
+    studioEditsDirty = true;
     setCropUiActive(false);
     drawStudioPreview();
 }
@@ -973,11 +1372,12 @@ function applyManualCrop() {
     }
     draftCrop = null;
     cropInteraction = null;
+    studioEditsDirty = true;
     setCropUiActive(false);
     drawStudioPreview();
 }
 
-function onPassportCountChange() {
+function onPassportCountChange(preserveOrientation = false) {
     setCropUiActive(false);
     const sel = document.getElementById('passportCount');
     const count = parseInt(sel?.value || '0', 10);
@@ -985,7 +1385,21 @@ function onPassportCountChange() {
     if (count > 0 && optPaper) {
         const paperSelect = document.getElementById('paperSize');
         if (paperSelect) {
-            paperSelect.value = optPaper;
+            let opt = Array.from(paperSelect.options).find(o => o.value.toUpperCase() === optPaper.toUpperCase());
+            if (!opt) {
+                opt = document.createElement('option');
+                opt.value = optPaper;
+                opt.textContent = optPaper;
+                opt.dataset.tempPassport = '1';
+                paperSelect.appendChild(opt);
+            }
+            paperSelect.value = opt.value;
+        }
+        if (!preserveOrientation) {
+            const orientSelect = document.getElementById('orientation');
+            if (orientSelect) {
+                orientSelect.value = optPaper.trim().toLowerCase() === '4x6' ? 'landscape' : 'portrait';
+            }
         }
     }
     if (count > 0) {
@@ -1007,6 +1421,12 @@ function rotateImage() {
     setCropUiActive(false);
     rotationDeg = (rotationDeg + 90) % 360;
     manualCropNorm = null;
+    bgForegroundCanvas = null;
+    studioEditsDirty = true;
+    if (passportBgColor) {
+        applyPassportBg(passportBgColor);
+        return;
+    }
     drawStudioPreview();
 }
 
@@ -1014,6 +1434,12 @@ function flipImage() {
     setCropUiActive(false);
     flipH = !flipH;
     manualCropNorm = null;
+    bgForegroundCanvas = null;
+    studioEditsDirty = true;
+    if (passportBgColor) {
+        applyPassportBg(passportBgColor);
+        return;
+    }
     drawStudioPreview();
 }
 
@@ -1022,6 +1448,7 @@ function onAdjustmentChange() {
     contrastPct = parseInt(document.getElementById('studioContrast').value || '100', 10);
     document.getElementById('brightnessVal').textContent = brightnessPct + '%';
     document.getElementById('contrastVal').textContent = contrastPct + '%';
+    studioEditsDirty = true;
     drawStudioPreview();
 }
 
@@ -1034,15 +1461,30 @@ function resetStudio() {
     manualCropNorm = null;
     draftCrop = null;
     cropInteraction = null;
+    passportBgColor = '';
+    bgForegroundCanvas = null;
+    bgMaskKey = '';
+    studioEditsDirty = false;
+    updatePassportBgButtonsUI('');
+    const bgSt = document.getElementById('passportBgStatus');
+    if (bgSt) bgSt.textContent = 'Original';
     document.getElementById('studioBrightness').value = '100';
     document.getElementById('studioContrast').value = '100';
     document.getElementById('brightnessVal').textContent = '100%';
     document.getElementById('contrastVal').textContent = '100%';
     const pSel = document.getElementById('passportCount');
     if (window.activeTopPrintMode === 'passport_photo' && pSel && pSel.options.length > 1) {
-        const twoOpt = Array.from(pSel.options).find(o => o.value === '2');
-        pSel.value = twoOpt ? '2' : pSel.options[1].value;
-        autoCropped = true;
+        const currentVal = parseInt(pSel.value || '0', 10);
+        if (!currentVal || currentVal <= 0) {
+            const twoOpt = Array.from(pSel.options).find(o => o.value === '2');
+            pSel.value = twoOpt ? '2' : pSel.options[1].value;
+            onPassportCountChange(false);
+        } else {
+            autoCropped = true;
+            onPassportCountChange(true);
+        }
+        setCropUiActive(false);
+        return;
     } else if (pSel) {
         pSel.value = '0';
     }
@@ -1183,46 +1625,59 @@ function resetStudio() {
 
 async function saveEditedImage() {
     const canvas = document.getElementById('studioCanvas');
+    const isPassportGrid = window.activeTopPrintMode === 'passport_photo' && parseInt(document.getElementById('passportCount')?.value || '0', 10) > 0;
+    const exportCanvas = (isPassportGrid && originalImage) ? getWorkingImageCanvas() : canvas;
     const btn = document.getElementById('applyEditBtn');
     const st = document.getElementById('studioStatus');
     btn.disabled = true;
     st.innerHTML = '<span class="text-primary">Saving edited print sheet...</span>';
 
-    canvas.toBlob(async (blob) => {
-        try {
-            const formData = new FormData();
-            formData.append('shop_slug', shopSlug);
-            formData.append('file', blob, 'edited-print-sheet.png');
-
-            const res = await fetch(`${API_BASE}/documents/upload`, {
-                method: 'POST',
-                headers: { 'Accept': 'application/json' },
-                body: formData,
-            });
-            const data = await res.json();
-            if (!res.ok || !data.success) {
-                const errSpan = document.createElement('span');
-                errSpan.className = 'text-danger';
-                errSpan.textContent = data.message || 'Save failed';
-                st.replaceChildren(errSpan);
+    return new Promise((resolve) => {
+        exportCanvas.toBlob(async (blob) => {
+            if (!blob) {
                 btn.disabled = false;
+                resolve(false);
                 return;
             }
-            uploadedDocId = data.data.id;
-            uploadedDocToken = data.data.upload_token || null;
-            document.getElementById('docName').textContent = data.data.original_name;
-            document.getElementById('docPreviewLink').href = data.data.preview_url;
-            st.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>Edited file ready for Pay &amp; Print!</span>';
-            await calculatePrice();
-        } catch (err) {
-            const errSpan = document.createElement('span');
-            errSpan.className = 'text-danger';
-            errSpan.textContent = `Error: ${err.message || 'Network error'}`;
-            st.replaceChildren(errSpan);
-        } finally {
-            btn.disabled = false;
-        }
-    }, 'image/png');
+            try {
+                const formData = new FormData();
+                formData.append('shop_slug', shopSlug);
+                formData.append('file', blob, 'edited-print-sheet.png');
+
+                const res = await fetch(`${API_BASE}/documents/upload`, {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json' },
+                    body: formData,
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    const errSpan = document.createElement('span');
+                    errSpan.className = 'text-danger';
+                    errSpan.textContent = data.message || 'Save failed';
+                    st.replaceChildren(errSpan);
+                    btn.disabled = false;
+                    resolve(false);
+                    return;
+                }
+                uploadedDocId = data.data.id;
+                uploadedDocToken = data.data.upload_token || null;
+                studioEditsDirty = false;
+                document.getElementById('docName').textContent = data.data.original_name;
+                document.getElementById('docPreviewLink').href = data.data.preview_url;
+                st.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>Edited file ready for Pay &amp; Print!</span>';
+                await calculatePrice();
+                resolve(true);
+            } catch (err) {
+                const errSpan = document.createElement('span');
+                errSpan.className = 'text-danger';
+                errSpan.textContent = `Error: ${err.message || 'Network error'}`;
+                st.replaceChildren(errSpan);
+                resolve(false);
+            } finally {
+                btn.disabled = false;
+            }
+        }, 'image/png');
+    });
 }
 
 // Convert browser .webp / .heic / .heif images cleanly to .jpg before upload
@@ -1295,79 +1750,204 @@ window.normalizeUploadImageFile = async function (rawFile) {
     }
 };
 
-document.getElementById('docFile').addEventListener('change', async (e) => {
-    const rawFile = e.target.files[0];
-    if (!rawFile) return;
+window.uploadedDocs = window.uploadedDocs || [];
 
-    const status = document.getElementById('uploadStatus');
-    const isNeedsConvert = /\.(webp|heic|heif)$/i.test(rawFile.name || '') || ['image/webp', 'image/heic', 'image/heif'].includes((rawFile.type || '').toLowerCase());
-    status.innerHTML = isNeedsConvert
-        ? '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Converting photo &amp; uploading...</span>'
-        : '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Uploading &amp; inspecting document...</span>';
-
-    let file = rawFile;
-    try {
-        file = await window.normalizeUploadImageFile(rawFile);
-    } catch (convErr) {
-        const errSpan = document.createElement('span');
-        errSpan.className = 'text-danger';
-        errSpan.textContent = convErr.message || 'Could not convert this photo. Please choose JPG or PNG.';
-        status.replaceChildren(errSpan);
+function renderMultiDocList() {
+    const box = document.getElementById('docPreviewBox');
+    const listEl = document.getElementById('multiDocList');
+    if (!listEl) return;
+    if (window.uploadedDocs.length <= 1) {
+        listEl.classList.add('d-none');
+        listEl.innerHTML = '';
+        if (window.uploadedDocs.length === 1) {
+            const d = window.uploadedDocs[0];
+            uploadedDocId = d.id;
+            uploadedDocToken = d.upload_token;
+            document.getElementById('docName').textContent = d.original_name;
+            document.getElementById('docPages').textContent = d.page_count;
+            document.getElementById('docPreviewLink').href = d.preview_url;
+            box?.classList.remove('d-none');
+        } else {
+            uploadedDocId = null;
+            uploadedDocToken = null;
+            box?.classList.add('d-none');
+        }
         return;
     }
 
-    // Load into Photo Studio if image
-    if (file.type.startsWith('image/')) {
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-            const img = new Image();
-            img.onload = () => {
-                originalImage = img;
-                document.getElementById('editStudioCard').classList.remove('d-none');
-                resetStudio();
-            };
-            img.src = ev.target.result;
-        };
-        reader.readAsDataURL(file);
-    } else {
-        document.getElementById('editStudioCard').classList.add('d-none');
-        originalImage = null;
-    }
-
-    const formData = new FormData();
-    formData.append('shop_slug', shopSlug);
-    formData.append('file', file);
-
-    try {
-        const res = await fetch(`${API_BASE}/documents/upload`, {
-            method: 'POST',
-            headers: { 'Accept': 'application/json' },
-            body: formData,
+    box?.classList.add('d-none');
+    listEl.classList.remove('d-none');
+    listEl.innerHTML = '';
+    window.uploadedDocs.forEach((docItem, idx) => {
+        const row = document.createElement('div');
+        row.className = 'p-2 rounded-3 bg-light border d-flex justify-content-between align-items-center gap-2';
+        row.innerHTML = `
+            <div class="text-truncate">
+                <div class="small fw-semibold text-truncate">${docItem.original_name}</div>
+                <div class="text-muted" style="font-size: 0.72rem;">Pages: <strong>${docItem.page_count}</strong></div>
+            </div>
+            <div class="d-flex align-items-center gap-1 flex-shrink-0">
+                <a href="${docItem.preview_url}" target="_blank" class="btn btn-outline-primary btn-sm py-0 px-2 rounded-pill">Preview</a>
+                <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 rounded-pill" data-idx="${idx}" title="Remove">&times;</button>
+            </div>
+        `;
+        row.querySelector('button')?.addEventListener('click', async () => {
+            window.uploadedDocs.splice(idx, 1);
+            renderMultiDocList();
+            if (window.uploadedDocs.length > 0) {
+                await calculatePrice();
+            } else {
+                document.getElementById('uploadStatus').textContent = '';
+                document.getElementById('payNowBtn').disabled = true;
+            }
         });
-        const data = await res.json();
+        listEl.appendChild(row);
+    });
+}
 
-        if (!res.ok || !data.success) {
+document.getElementById('docFile').addEventListener('change', async (e) => {
+    const rawFiles = Array.from(e.target.files || []);
+    if (!rawFiles.length) return;
+
+    const status = document.getElementById('uploadStatus');
+    const isStandardMulti = window.activeTopPrintMode === 'standard' || window.activeTopPrintMode === 'pdf';
+
+    if (!isStandardMulti || (rawFiles.length === 1 && window.uploadedDocs.length === 0)) {
+        // Single-file path (preserves Photo Studio & Passport Photo flow)
+        const rawFile = rawFiles[0];
+        const isNeedsConvert = /\.(webp|heic|heif)$/i.test(rawFile.name || '') || ['image/webp', 'image/heic', 'image/heif'].includes((rawFile.type || '').toLowerCase());
+        status.innerHTML = isNeedsConvert
+            ? '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Converting photo &amp; uploading...</span>'
+            : '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Uploading &amp; inspecting document...</span>';
+
+        let file = rawFile;
+        try {
+            file = await window.normalizeUploadImageFile(rawFile);
+        } catch (convErr) {
             const errSpan = document.createElement('span');
             errSpan.className = 'text-danger';
-            errSpan.textContent = data.message || 'Upload failed';
+            errSpan.textContent = convErr.message || 'Could not convert this photo. Please choose JPG or PNG.';
             status.replaceChildren(errSpan);
             return;
         }
 
-        uploadedDocId = data.data.id;
-        uploadedDocToken = data.data.upload_token || null;
-        status.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>Document ready!</span>';
-        document.getElementById('docName').textContent = data.data.original_name;
-        document.getElementById('docPages').textContent = data.data.page_count;
-        document.getElementById('docPreviewLink').href = data.data.preview_url;
-        document.getElementById('docPreviewBox').classList.remove('d-none');
+        if (file.type.startsWith('image/')) {
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const img = new Image();
+                img.onload = () => {
+                    originalImage = img;
+                    document.getElementById('editStudioCard').classList.remove('d-none');
+                    resetStudio();
+                };
+                img.src = ev.target.result;
+            };
+            reader.readAsDataURL(file);
+        } else {
+            document.getElementById('editStudioCard').classList.add('d-none');
+            originalImage = null;
+        }
 
+        const formData = new FormData();
+        formData.append('shop_slug', shopSlug);
+        formData.append('file', file);
+
+        try {
+            const res = await fetch(`${API_BASE}/documents/upload`, {
+                method: 'POST',
+                headers: { 'Accept': 'application/json' },
+                body: formData,
+            });
+            const data = await res.json();
+
+            if (!res.ok || !data.success) {
+                const errSpan = document.createElement('span');
+                errSpan.className = 'text-danger';
+                errSpan.textContent = data.message || 'Upload failed';
+                status.replaceChildren(errSpan);
+                return;
+            }
+
+            uploadedDocId = data.data.id;
+            uploadedDocToken = data.data.upload_token || null;
+            if (isStandardMulti) {
+                window.uploadedDocs = [data.data];
+                renderMultiDocList();
+            } else {
+                window.uploadedDocs = [];
+                const listEl = document.getElementById('multiDocList');
+                if (listEl) {
+                    listEl.classList.add('d-none');
+                    listEl.innerHTML = '';
+                }
+                const previewBox = document.getElementById('docPreviewBox');
+                document.getElementById('docName').textContent = data.data.original_name || 'Uploaded photo';
+                document.getElementById('docPages').textContent = data.data.page_count || 1;
+                document.getElementById('docPreviewLink').href = data.data.preview_url || '#';
+                previewBox?.classList.remove('d-none');
+            }
+            status.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>Document ready!</span>';
+            if (window.activeTopPrintMode === 'passport_photo' && typeof onPassportCountChange === 'function') {
+                const pSelNow = document.getElementById('passportCount');
+                if (pSelNow && (!pSelNow.value || pSelNow.value === '0') && pSelNow.options.length > 1) {
+                    const twoOpt = Array.from(pSelNow.options).find(o => o.value === '2');
+                    pSelNow.value = twoOpt ? '2' : pSelNow.options[1].value;
+                    onPassportCountChange(false);
+                } else {
+                    onPassportCountChange(true);
+                }
+            }
+            await calculatePrice();
+        } catch (err) {
+            const errSpan = document.createElement('span');
+            errSpan.className = 'text-danger';
+            errSpan.textContent = `Upload error: ${err.message || 'Network error'}`;
+            status.replaceChildren(errSpan);
+        }
+        return;
+    }
+
+    // Multi-file upload in PDF / Image mode
+    document.getElementById('editStudioCard').classList.add('d-none');
+    originalImage = null;
+    status.innerHTML = `<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Uploading ${rawFiles.length} file(s)...</span>`;
+
+    let uploadedCount = 0;
+    for (const rawFile of rawFiles) {
+        let file = rawFile;
+        try {
+            file = await window.normalizeUploadImageFile(rawFile);
+        } catch {
+            continue;
+        }
+        const formData = new FormData();
+        formData.append('shop_slug', shopSlug);
+        formData.append('file', file);
+        try {
+            const res = await fetch(`${API_BASE}/documents/upload`, {
+                method: 'POST',
+                headers: { 'Accept': 'application/json' },
+                body: formData,
+            });
+            const data = await res.json();
+            if (res.ok && data.success && data.data) {
+                window.uploadedDocs.push(data.data);
+                uploadedCount++;
+            }
+        } catch {
+            // continue remaining files
+        }
+    }
+
+    e.target.value = '';
+    if (window.uploadedDocs.length > 0) {
+        uploadedDocId = window.uploadedDocs[0].id;
+        uploadedDocToken = window.uploadedDocs[0].upload_token || null;
+        renderMultiDocList();
+        status.innerHTML = `<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>${window.uploadedDocs.length} document(s) ready!</span>`;
         await calculatePrice();
-    } catch (err) {
-        const errSpan = document.createElement('span');
-        errSpan.className = 'text-danger';
-        errSpan.textContent = `Upload error: ${err.message || 'Network error'}`;
-        status.replaceChildren(errSpan);
+    } else if (uploadedCount === 0) {
+        status.innerHTML = '<span class="text-danger">Could not upload selected files.</span>';
     }
 });
 
@@ -1375,46 +1955,116 @@ document.querySelectorAll('.config-input').forEach(el => {
     el.addEventListener('change', calculatePrice);
 });
 
+function getMixedColorPagesValue() {
+    const toggle = document.getElementById('mixedColorToggle');
+    const isPdfMode = window.activeTopPrintMode === 'standard' || window.activeTopPrintMode === 'pdf';
+    if (!isPdfMode || !toggle?.checked) return null;
+    const val = (document.getElementById('colorPagesInput')?.value || '').trim();
+    return val !== '' ? val : null;
+}
+
+function onMixedColorToggle() {
+    const toggle = document.getElementById('mixedColorToggle');
+    const box = document.getElementById('mixedColorBox');
+    const input = document.getElementById('colorPagesInput');
+    const summaryEl = document.getElementById('mixedColorSummary');
+    if (toggle?.checked) {
+        box?.classList.remove('d-none');
+        if (input && !input.value.trim()) {
+            input.value = '1';
+        }
+    } else {
+        box?.classList.add('d-none');
+        if (input) input.value = '';
+        if (summaryEl) {
+            summaryEl.textContent = '';
+            summaryEl.classList.add('d-none');
+        }
+    }
+    calculatePrice();
+}
+
+function setMixedColorPreset(pagesStr) {
+    const toggle = document.getElementById('mixedColorToggle');
+    const input = document.getElementById('colorPagesInput');
+    if (toggle && !toggle.checked) toggle.checked = true;
+    document.getElementById('mixedColorBox')?.classList.remove('d-none');
+    if (input) input.value = pagesStr;
+    calculatePrice();
+}
+
 async function calculatePrice() {
     if (!uploadedDocId) return;
     const errBox = document.getElementById('priceError');
     errBox.classList.add('d-none');
 
+    const mixedColorPages = getMixedColorPagesValue();
     const payload = {
         shop_slug: shopSlug,
         document_id: uploadedDocId,
         upload_token: uploadedDocToken,
-        paper_size: document.getElementById('paperSize').value,
+        paper_size: document.getElementById('paperSize').value || (window.activeTopPrintMode === 'passport_photo' ? (document.getElementById('passportCount')?.selectedOptions?.[0]?.dataset?.paper || 'A4') : ''),
         print_mode: document.getElementById('printMode').value,
         print_side: document.getElementById('printSide').value,
         duplex_edge: document.getElementById('duplexEdgeSelect')?.value || null,
         print_category: window.activeTopPrintMode === 'id_card' ? 'id_card' : (window.activeTopPrintMode === 'passport_photo' ? 'passport_photo' : 'pdf'),
         photo_count_per_sheet: window.activeTopPrintMode === 'passport_photo' ? (parseInt(document.getElementById('passportCount')?.value || '0', 10) || null) : null,
+        passport_name: window.activeTopPrintMode === 'passport_photo' ? ((document.getElementById('passportNameInput')?.value || '').trim() || null) : null,
+        passport_dob: window.activeTopPrintMode === 'passport_photo' ? ((document.getElementById('passportDobInput')?.value || '').trim() || null) : null,
         orientation: document.getElementById('orientation').value,
         copies: parseInt(document.getElementById('copies').value || '1', 10),
         page_range: document.getElementById('pageRange').value || 'all',
+        color_pages: mixedColorPages,
         coupon_code: document.getElementById('couponCode').value || null,
     };
 
-    try {
-        const res = await fetch(`${API_BASE}/orders/calculate`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-            body: JSON.stringify(payload),
-        });
-        const data = await res.json();
+    const docsToCalc = (window.activeTopPrintMode === 'standard' || window.activeTopPrintMode === 'pdf') && window.uploadedDocs.length > 1
+        ? window.uploadedDocs
+        : [{ id: uploadedDocId, upload_token: uploadedDocToken }];
 
-        if (!res.ok || !data.success) {
-            errBox.textContent = data.message || 'Unable to calculate price.';
-            errBox.classList.remove('d-none');
-            return;
+    const mixSummaryEl = document.getElementById('mixedColorSummary');
+    try {
+        let totalPages = 0, totalSides = 0, totalSheets = 0, totalDiscount = 0, totalTax = 0, grandTotal = 0, copiesVal = 1;
+        let splitParts = [];
+        for (const docItem of docsToCalc) {
+            const res = await fetch(`${API_BASE}/orders/calculate`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify({ ...payload, document_id: docItem.id, upload_token: docItem.upload_token }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                errBox.textContent = data.message || 'Unable to calculate price.';
+                errBox.classList.remove('d-none');
+                return;
+            }
+            const d = data.data;
+            totalPages += Number(d.selected_pages || 0);
+            totalSides += Number(d.printed_sides_count || 0);
+            totalSheets += Number(d.sheets_count || 0);
+            totalDiscount += Number(d.discount_amount || 0);
+            totalTax += Number(d.tax_amount || 0);
+            grandTotal += Number(d.total_amount || 0);
+            copiesVal = d.copies;
+            if (Array.isArray(d.split_breakdown) && d.split_breakdown.length > 0) {
+                splitParts = d.split_breakdown;
+            }
         }
 
-        const d = data.data;
-        document.getElementById('summarySides').textContent = `${d.selected_pages}p × ${d.copies} (${d.printed_sides_count} sides)`;
-        document.getElementById('summarySheets').textContent = `${d.sheets_count} sheet(s)`;
-        document.getElementById('summaryExtras').textContent = `-₹${d.discount_amount.toFixed(2)} / +₹${d.tax_amount.toFixed(2)} tax`;
-        document.getElementById('summaryTotal').textContent = `₹${d.total_amount.toFixed(2)}`;
+        if (mixSummaryEl) {
+            if (splitParts.length > 1) {
+                mixSummaryEl.textContent = splitParts.map(s => `${String(s.print_mode).toUpperCase()} (p.${s.page_range}): ₹${Number(s.subtotal).toFixed(2)}`).join(' + ');
+                mixSummaryEl.classList.remove('d-none');
+            } else {
+                mixSummaryEl.textContent = '';
+                mixSummaryEl.classList.add('d-none');
+            }
+        }
+
+        document.getElementById('summarySides').textContent = `${totalPages}p × ${copiesVal} (${totalSides} sides)`;
+        document.getElementById('summarySheets').textContent = `${totalSheets} sheet(s)`;
+        document.getElementById('summaryExtras').textContent = `-₹${totalDiscount.toFixed(2)} / +₹${totalTax.toFixed(2)} tax`;
+        document.getElementById('summaryTotal').textContent = `₹${grandTotal.toFixed(2)}`;
         const payBtn = document.getElementById('payNowBtn');
         if (payBtn) {
             payBtn.disabled = false;
@@ -1462,27 +2112,48 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
     btn.disabled = true;
     errBox.classList.add('d-none');
 
+    if (originalImage && studioEditsDirty) {
+        const saved = await saveEditedImage();
+        if (!saved) {
+            errBox.textContent = 'Could not save edited photo before placing order. Please try again.';
+            errBox.classList.remove('d-none');
+            btn.disabled = false;
+            return;
+        }
+    }
+
     const payload = {
         shop_slug: shopSlug,
         document_id: uploadedDocId,
         upload_token: uploadedDocToken,
-        paper_size: document.getElementById('paperSize').value,
+        paper_size: document.getElementById('paperSize').value || (window.activeTopPrintMode === 'passport_photo' ? (document.getElementById('passportCount')?.selectedOptions?.[0]?.dataset?.paper || 'A4') : ''),
         print_mode: document.getElementById('printMode').value,
         print_side: document.getElementById('printSide').value,
         duplex_edge: document.getElementById('duplexEdgeSelect')?.value || null,
         print_category: window.activeTopPrintMode === 'id_card' ? 'id_card' : (window.activeTopPrintMode === 'passport_photo' ? 'passport_photo' : 'pdf'),
         photo_count_per_sheet: window.activeTopPrintMode === 'passport_photo' ? (parseInt(document.getElementById('passportCount')?.value || '0', 10) || null) : null,
+        passport_name: window.activeTopPrintMode === 'passport_photo' ? ((document.getElementById('passportNameInput')?.value || '').trim() || null) : null,
+        passport_dob: window.activeTopPrintMode === 'passport_photo' ? ((document.getElementById('passportDobInput')?.value || '').trim() || null) : null,
         orientation: document.getElementById('orientation').value,
         copies: parseInt(document.getElementById('copies').value || '1', 10),
         page_range: document.getElementById('pageRange').value || 'all',
+        color_pages: getMixedColorPagesValue(),
         coupon_code: document.getElementById('couponCode').value || null,
         payment_mode: paymentMode,
     };
 
+    const isMultiStandard = (window.activeTopPrintMode === 'standard' || window.activeTopPrintMode === 'pdf') && window.uploadedDocs.length > 1;
+    const orderPayload = isMultiStandard
+        ? {
+            ...payload,
+            documents: window.uploadedDocs.map((d) => ({ document_id: d.id, upload_token: d.upload_token })),
+        }
+        : payload;
+
     const res = await fetch(`${API_BASE}/orders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(orderPayload),
     });
     const json = await res.json();
 
@@ -1578,6 +2249,39 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
 
             const mode = btn.dataset.mode;
             window.activeTopPrintMode = mode;
+
+            // Reset shared print settings to clean defaults when switching sections
+            const defaultPaperSel = document.getElementById('paperSize');
+            if (defaultPaperSel) {
+                defaultPaperSel.querySelectorAll('option[data-temp-passport="1"]').forEach(o => o.remove());
+            }
+            if (defaultPaperSel && defaultPaperSel.options.length > 0) {
+                const a4Opt = Array.from(defaultPaperSel.options).find(o => o.value.toUpperCase() === 'A4');
+                defaultPaperSel.value = a4Opt ? a4Opt.value : defaultPaperSel.options[0].value;
+            }
+            const defaultOrientSel = document.getElementById('orientation');
+            if (defaultOrientSel) {
+                defaultOrientSel.value = (defaultPaperSel?.value || '').trim().toLowerCase() === '4x6' ? 'landscape' : 'portrait';
+            }
+            const copiesEl = document.getElementById('copies');
+            if (copiesEl) copiesEl.value = '1';
+            const pageRangeEl = document.getElementById('pageRange');
+            if (pageRangeEl) pageRangeEl.value = 'all';
+            const printSideSel = document.getElementById('printSide');
+            if (printSideSel) printSideSel.value = 'single';
+            const mixedColorToggleEl = document.getElementById('mixedColorToggle');
+            if (mixedColorToggleEl) mixedColorToggleEl.checked = false;
+            document.getElementById('mixedColorBox')?.classList.add('d-none');
+            const colorPagesIn = document.getElementById('colorPagesInput');
+            if (colorPagesIn) colorPagesIn.value = '';
+            const mixSumEl = document.getElementById('mixedColorSummary');
+            if (mixSumEl) {
+                mixSumEl.textContent = '';
+                mixSumEl.classList.add('d-none');
+            }
+            document.getElementById('mixedColorSplitWrap')?.classList.toggle('d-none', mode !== 'standard');
+            if (typeof selectMode === 'function') selectMode('bw');
+
             const macroStudio = document.getElementById('macroPrintStudioCard');
             const editStudio = document.getElementById('editStudioCard');
             const pageRangeWrap = document.getElementById('pdfOnlyPageRange');
@@ -1595,18 +2299,23 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
             } else if (mode === 'id_card') {
                 macroStudio?.classList.add('d-none');
                 standardCard?.classList.add('d-none');
+                editStudio?.classList.add('d-none');
                 idCardStudio?.classList.remove('d-none');
                 if (pageRangeWrap) pageRangeWrap.classList.add('d-none');
                 if (printSideEl) printSideEl.classList.add('d-none');
                 const paperSel = document.getElementById('paperSize');
                 if (paperSel) paperSel.value = 'A4';
-                if (typeof calculatePrice === 'function' && uploadedDocId) calculatePrice();
+                if (typeof window.resetIdCardFlow === 'function') window.resetIdCardFlow();
             } else {
                 macroStudio?.classList.add('d-none');
                 idCardStudio?.classList.add('d-none');
                 standardCard?.classList.remove('d-none');
                 if (fileInputEl) {
+                    fileInputEl.multiple = (mode === 'standard');
                     fileInputEl.setAttribute('accept', mode === 'passport_photo' ? '.jpg,.jpeg,.png,.webp,.heic,.heif' : '.pdf,.jpg,.jpeg,.png,.webp,.heic,.heif');
+                }
+                if (mode !== 'standard') {
+                    window.uploadedDocs = [];
                 }
                 if (pageRangeWrap) pageRangeWrap.classList.toggle('d-none', mode === 'passport_photo');
                 if (printSideEl) printSideEl.classList.toggle('d-none', mode === 'passport_photo');
@@ -1626,6 +2335,10 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
                     }
                 } else if (passportSelect) {
                     passportSelect.value = '0';
+                    const pn = document.getElementById('passportNameInput');
+                    const pd = document.getElementById('passportDobInput');
+                    if (pn) pn.value = '';
+                    if (pd) pd.value = '';
                     if (typeof setAspectRatio === 'function') setAspectRatio(0);
                     if (typeof onPassportCountChange === 'function') onPassportCountChange();
                 }
@@ -1633,23 +2346,192 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
         });
     });
 
+    const frontStatusEl = document.getElementById('idCardFrontStatus');
+    const backStatusEl = document.getElementById('idCardBackStatus');
+    const recropFrontBtn = document.getElementById('idCardRecropFrontBtn');
+    const recropBackBtn = document.getElementById('idCardRecropBackBtn');
+    const cropBox = document.getElementById('idCardCropBox');
+    const cropTitleEl = document.getElementById('idCardCropTitle');
+    const cropRatioSel = document.getElementById('idCardCropRatio');
+    const cropRotateBtn = document.getElementById('idCardRotateBtn');
+    const cropCanvas = document.getElementById('idCardCropCanvas');
+    const cropApplyBtn = document.getElementById('idCardCropApplyBtn');
+    const cropSkipBtn = document.getElementById('idCardCropSkipBtn');
+
+    const idCardState = {
+        front: { img: null, rot: 0, file: null, cropNorm: null },
+        back: { img: null, rot: 0, file: null, cropNorm: null },
+        activeSide: null, // 'front' | 'back'
+        draftNorm: null,
+        interaction: null,
+    };
+
+    function clearSharedOrderAndSummary() {
+        uploadedDocId = null;
+        uploadedDocToken = null;
+        window.uploadedDocs = [];
+        if (fileInputEl) fileInputEl.value = '';
+        originalImage = null;
+        const upStatus = document.getElementById('uploadStatus');
+        if (upStatus) upStatus.textContent = '';
+        const docBox = document.getElementById('docPreviewBox');
+        if (docBox) docBox.classList.add('d-none');
+        const mList = document.getElementById('multiDocList');
+        if (mList) {
+            mList.classList.add('d-none');
+            mList.innerHTML = '';
+        }
+        const errBox = document.getElementById('priceError');
+        if (errBox) {
+            errBox.textContent = '';
+            errBox.classList.add('d-none');
+        }
+        const sSides = document.getElementById('summarySides');
+        const sSheets = document.getElementById('summarySheets');
+        const sExtras = document.getElementById('summaryExtras');
+        const sTotal = document.getElementById('summaryTotal');
+        if (sSides) sSides.textContent = '-';
+        if (sSheets) sSheets.textContent = '-';
+        if (sExtras) sExtras.textContent = '-';
+        if (sTotal) sTotal.textContent = '₹0.00';
+        const payBtn = document.getElementById('payNowBtn');
+        if (payBtn) payBtn.disabled = true;
+    }
+
+    window.resetIdCardFlow = function () {
+        clearSharedOrderAndSummary();
+        idCardState.front = { img: null, rot: 0, file: null, cropNorm: null };
+        idCardState.back = { img: null, rot: 0, file: null, cropNorm: null };
+        idCardState.activeSide = null;
+        idCardState.draftNorm = null;
+        idCardState.interaction = null;
+        if (frontInput) frontInput.value = '';
+        if (backInput) backInput.value = '';
+        if (frontStatusEl) frontStatusEl.textContent = '';
+        if (backStatusEl) backStatusEl.textContent = '';
+        recropFrontBtn?.classList.add('d-none');
+        recropBackBtn?.classList.add('d-none');
+        cropBox?.classList.add('d-none');
+        idPreviewWrap?.classList.add('d-none');
+        if (idPreviewImg) idPreviewImg.src = '';
+        if (idPreviewStatus) idPreviewStatus.textContent = '';
+        if (cropRatioSel) cropRatioSel.value = 'card';
+    };
+
+    function getRotatedIdSideCanvas(sideKey) {
+        const slot = idCardState[sideKey];
+        const tmp = document.createElement('canvas');
+        if (!slot?.img) return tmp;
+        const rot = slot.rot % 360;
+        const swapped = rot === 90 || rot === 270;
+        tmp.width = swapped ? slot.img.height : slot.img.width;
+        tmp.height = swapped ? slot.img.width : slot.img.height;
+        const ctx = tmp.getContext('2d');
+        ctx.translate(tmp.width / 2, tmp.height / 2);
+        ctx.rotate((rot * Math.PI) / 180);
+        ctx.drawImage(slot.img, -slot.img.width / 2, -slot.img.height / 2);
+        return tmp;
+    }
+
+    function getIdCropTargetRatio() {
+        return cropRatioSel?.value === 'free' ? 0 : (85.6 / 54.0);
+    }
+
+    function makeDefaultIdCropNorm(w, h) {
+        const ratio = getIdCropTargetRatio();
+        if (!ratio) return { x: 0.05, y: 0.05, w: 0.9, h: 0.9 };
+        let cw = w * 0.88;
+        let ch = cw / ratio;
+        if (ch > h * 0.88) {
+            ch = h * 0.88;
+            cw = ch * ratio;
+        }
+        const nw = cw / w;
+        const nh = ch / h;
+        return { x: (1 - nw) / 2, y: (1 - nh) / 2, w: nw, h: nh };
+    }
+
+    function drawIdCropCanvas() {
+        const sideKey = idCardState.activeSide;
+        if (!sideKey || !cropCanvas || !idCardState[sideKey]?.img) return;
+        const base = getRotatedIdSideCanvas(sideKey);
+        const maxDim = 900;
+        const scale = Math.min(1, maxDim / Math.max(base.width, base.height));
+        const cw = Math.max(1, Math.round(base.width * scale));
+        const ch = Math.max(1, Math.round(base.height * scale));
+        cropCanvas.width = cw;
+        cropCanvas.height = ch;
+        const ctx = cropCanvas.getContext('2d');
+        ctx.drawImage(base, 0, 0, cw, ch);
+
+        const box = idCardState.draftNorm || makeDefaultIdCropNorm(cw, ch);
+        idCardState.draftNorm = box;
+        const rx = box.x * cw;
+        const ry = box.y * ch;
+        const rw = box.w * cw;
+        const rh = box.h * ch;
+
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.48)';
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.drawImage(base, box.x * base.width, box.y * base.height, box.w * base.width, box.h * base.height, rx, ry, rw, rh);
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(rx, ry, rw, rh);
+
+        const hs = 10;
+        ctx.fillStyle = '#0d6efd';
+        [[rx, ry], [rx + rw, ry], [rx, ry + rh], [rx + rw, ry + rh]].forEach(([hx, hy]) => {
+            ctx.fillRect(hx - hs / 2, hy - hs / 2, hs, hs);
+            ctx.strokeRect(hx - hs / 2, hy - hs / 2, hs, hs);
+        });
+    }
+
+    function openIdCropperFor(sideKey) {
+        const slot = idCardState[sideKey];
+        if (!slot?.img) return;
+        idCardState.activeSide = sideKey;
+        const base = getRotatedIdSideCanvas(sideKey);
+        idCardState.draftNorm = slot.cropNorm ? { ...slot.cropNorm } : makeDefaultIdCropNorm(base.width, base.height);
+        if (cropTitleEl) {
+            cropTitleEl.innerHTML = `<i class="bi bi-crop me-1"></i>Crop ${sideKey === 'front' ? '1. Front Side' : '2. Back Side'}`;
+        }
+        cropBox?.classList.remove('d-none');
+        drawIdCropCanvas();
+        cropBox?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    async function exportCroppedIdFile(sideKey, fullImage = false) {
+        const slot = idCardState[sideKey];
+        if (!slot?.img) return null;
+        const base = getRotatedIdSideCanvas(sideKey);
+        const norm = (!fullImage && slot.cropNorm) ? slot.cropNorm : { x: 0, y: 0, w: 1, h: 1 };
+        const sx = Math.max(0, Math.round(norm.x * base.width));
+        const sy = Math.max(0, Math.round(norm.y * base.height));
+        const sw = Math.max(10, Math.min(base.width - sx, Math.round(norm.w * base.width)));
+        const sh = Math.max(10, Math.min(base.height - sy, Math.round(norm.h * base.height)));
+
+        const out = document.createElement('canvas');
+        out.width = sw;
+        out.height = sh;
+        out.getContext('2d').drawImage(base, sx, sy, sw, sh, 0, 0, sw, sh);
+
+        return new Promise((resolve) => {
+            out.toBlob((blob) => {
+                resolve(new File([blob], `${sideKey}-id-card.jpg`, { type: 'image/jpeg' }));
+            }, 'image/jpeg', 0.94);
+        });
+    }
+
     async function refreshIdCardPreview() {
-        if (!frontInput?.files?.[0] || !backInput?.files?.[0]) return;
-        idPreviewStatus.textContent = 'Preparing images, generating horizontal A4 sheet & calculating price...';
-        let frontFile, backFile;
-        try {
-            [frontFile, backFile] = await Promise.all([
-                window.normalizeUploadImageFile(frontInput.files[0]),
-                window.normalizeUploadImageFile(backInput.files[0]),
-            ]);
-        } catch (convErr) {
-            idPreviewStatus.textContent = convErr.message || 'Could not convert HEIC/WEBP photo. Please use JPG or PNG.';
-            return;
+        if (!idCardState.front.file || !idCardState.back.file) return;
+        if (idPreviewStatus) {
+            idPreviewStatus.textContent = 'Generating horizontal A4 sheet & calculating price...';
         }
         const fd = new FormData();
         fd.append('shop_slug', shopSlug);
-        fd.append('front_image', frontFile);
-        fd.append('back_image', backFile);
+        fd.append('front_image', idCardState.front.file);
+        fd.append('back_image', idCardState.back.file);
         try {
             const res = await fetch(`${API_BASE}/documents/upload-id-card`, {
                 method: 'POST',
@@ -1674,10 +2556,157 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
         }
     }
 
-    frontInput?.addEventListener('change', refreshIdCardPreview);
-    backInput?.addEventListener('change', refreshIdCardPreview);
+    async function handleIdSideUpload(sideKey, inputEl) {
+        const raw = inputEl?.files?.[0];
+        if (!raw) return;
+        const statusTarget = sideKey === 'front' ? frontStatusEl : backStatusEl;
+        if (statusTarget) statusTarget.textContent = 'Loading image...';
+
+        let file;
+        try {
+            file = await window.normalizeUploadImageFile(raw);
+        } catch (convErr) {
+            if (statusTarget) statusTarget.innerHTML = `<span class="text-danger">${convErr.message || 'Invalid image.'}</span>`;
+            return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            const img = new Image();
+            img.onload = () => {
+                idCardState[sideKey] = { img, rot: 0, file: null, cropNorm: null };
+                (sideKey === 'front' ? recropFrontBtn : recropBackBtn)?.classList.remove('d-none');
+                if (statusTarget) statusTarget.innerHTML = '<span class="text-primary fw-semibold">Ready to crop below</span>';
+                openIdCropperFor(sideKey);
+            };
+            img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+    }
+
+    async function commitIdCrop(fullImage) {
+        const sideKey = idCardState.activeSide;
+        if (!sideKey) return;
+        if (fullImage) {
+            idCardState[sideKey].cropNorm = null;
+        } else if (idCardState.draftNorm) {
+            idCardState[sideKey].cropNorm = { ...idCardState.draftNorm };
+        }
+        idCardState[sideKey].file = await exportCroppedIdFile(sideKey, fullImage);
+        cropBox?.classList.add('d-none');
+        idCardState.activeSide = null;
+
+        const statusTarget = sideKey === 'front' ? frontStatusEl : backStatusEl;
+        if (statusTarget) {
+            statusTarget.innerHTML = `<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>${fullImage ? 'Full image ready' : 'Cropped & ready'}</span>`;
+        }
+
+        if (idCardState.front.file && idCardState.back.file) {
+            await refreshIdCardPreview();
+        } else if (sideKey === 'front' && !idCardState.back.img && idPreviewStatus) {
+            idPreviewStatus.innerHTML = '<span class="text-primary">Front cropped! Now upload <strong>2. Back Side</strong>.</span>';
+        }
+    }
+
+    // Pointer drag & corner-resize events for ID Card cropper
+    if (cropCanvas) {
+        const getCanvasNorm = (e) => {
+            const r = cropCanvas.getBoundingClientRect();
+            return {
+                x: Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width))),
+                y: Math.max(0, Math.min(1, (e.clientY - r.top) / Math.max(1, r.height))),
+            };
+        };
+
+        cropCanvas.addEventListener('pointerdown', (e) => {
+            if (!idCardState.activeSide || !idCardState.draftNorm) return;
+            cropCanvas.setPointerCapture(e.pointerId);
+            const p = getCanvasNorm(e);
+            const b = idCardState.draftNorm;
+            const tol = 0.05;
+            let mode = 'new';
+            if (Math.abs(p.x - b.x) < tol && Math.abs(p.y - b.y) < tol) mode = 'nw';
+            else if (Math.abs(p.x - (b.x + b.w)) < tol && Math.abs(p.y - b.y) < tol) mode = 'ne';
+            else if (Math.abs(p.x - b.x) < tol && Math.abs(p.y - (b.y + b.h)) < tol) mode = 'sw';
+            else if (Math.abs(p.x - (b.x + b.w)) < tol && Math.abs(p.y - (b.y + b.h)) < tol) mode = 'se';
+            else if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) mode = 'move';
+            idCardState.interaction = { mode, startX: p.x, startY: p.y, orig: { ...b } };
+        });
+
+        cropCanvas.addEventListener('pointermove', (e) => {
+            if (!idCardState.interaction) return;
+            const p = getCanvasNorm(e);
+            const it = idCardState.interaction;
+            const o = it.orig;
+            const minSz = 0.06;
+            let b = { ...o };
+
+            if (it.mode === 'move') {
+                b.x = Math.max(0, Math.min(1 - o.w, o.x + (p.x - it.startX)));
+                b.y = Math.max(0, Math.min(1 - o.h, o.y + (p.y - it.startY)));
+            } else if (it.mode === 'new') {
+                const x1 = Math.min(it.startX, p.x);
+                const y1 = Math.min(it.startY, p.y);
+                const x2 = Math.max(it.startX, p.x);
+                const y2 = Math.max(it.startY, p.y);
+                b = { x: x1, y: y1, w: Math.max(minSz, x2 - x1), h: Math.max(minSz, y2 - y1) };
+                if (b.x + b.w > 1) b.x = 1 - b.w;
+                if (b.y + b.h > 1) b.y = 1 - b.h;
+            } else {
+                let x1 = o.x, y1 = o.y, x2 = o.x + o.w, y2 = o.y + o.h;
+                if (it.mode.includes('w')) x1 = Math.min(x2 - minSz, Math.max(0, p.x));
+                if (it.mode.includes('e')) x2 = Math.max(x1 + minSz, Math.min(1, p.x));
+                if (it.mode.includes('n')) y1 = Math.min(y2 - minSz, Math.max(0, p.y));
+                if (it.mode.includes('s')) y2 = Math.max(y1 + minSz, Math.min(1, p.y));
+                b = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+            }
+            idCardState.draftNorm = b;
+            drawIdCropCanvas();
+        });
+
+        cropCanvas.addEventListener('pointerup', () => {
+            idCardState.interaction = null;
+        });
+        cropCanvas.addEventListener('pointercancel', () => {
+            idCardState.interaction = null;
+        });
+    }
+
+    cropRatioSel?.addEventListener('change', () => {
+        if (!idCardState.activeSide) return;
+        const base = getRotatedIdSideCanvas(idCardState.activeSide);
+        idCardState.draftNorm = makeDefaultIdCropNorm(base.width, base.height);
+        drawIdCropCanvas();
+    });
+    cropRotateBtn?.addEventListener('click', () => {
+        if (!idCardState.activeSide) return;
+        idCardState[idCardState.activeSide].rot = (idCardState[idCardState.activeSide].rot + 90) % 360;
+        const base = getRotatedIdSideCanvas(idCardState.activeSide);
+        idCardState.draftNorm = makeDefaultIdCropNorm(base.width, base.height);
+        drawIdCropCanvas();
+    });
+    cropApplyBtn?.addEventListener('click', () => commitIdCrop(false));
+    cropSkipBtn?.addEventListener('click', () => commitIdCrop(true));
+    recropFrontBtn?.addEventListener('click', () => openIdCropperFor('front'));
+    recropBackBtn?.addEventListener('click', () => openIdCropperFor('back'));
+
+    frontInput?.addEventListener('change', () => handleIdSideUpload('front', frontInput));
+    backInput?.addEventListener('change', () => handleIdSideUpload('back', backInput));
+
+    function syncOrientationForPaperSize() {
+        const paperEl = document.getElementById('paperSize');
+        const orientEl = document.getElementById('orientation');
+        if (!paperEl || !orientEl) return;
+        const size = (paperEl.value || '').trim().toLowerCase();
+        if (size === '4x6') {
+            orientEl.value = 'landscape';
+        }
+    }
+
+    syncOrientationForPaperSize();
 
     document.getElementById('paperSize')?.addEventListener('change', () => {
+        syncOrientationForPaperSize();
         if (typeof drawStudioPreview === 'function') drawStudioPreview();
     });
     document.getElementById('orientation')?.addEventListener('change', () => {
@@ -1705,7 +2734,7 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
         const count = selectedFiles.length;
         const estPages = count > 0 ? Math.ceil(count / perPage) : 0;
         if (estimateBadge) {
-            estimateBadge.textContent = count > 0 ? `${count} photo(s) → ${estPages} A4 page(s)` : '0 photos';
+            estimateBadge.textContent = count > 0 ? `${count} item(s) → ${estPages} A4 page(s)` : '0 items';
         }
         if (thumbsRow) {
             thumbsRow.innerHTML = '';
@@ -1801,13 +2830,80 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
         }
     }
 
+    async function ensurePdfJsLoaded() {
+        if (window.pdfjsLib) return window.pdfjsLib;
+        await new Promise((resolve, reject) => {
+            const s = document.createElement('script');
+            s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+            s.onload = resolve;
+            s.onerror = () => reject(new Error('Could not load PDF renderer library.'));
+            document.head.appendChild(s);
+        });
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        return window.pdfjsLib;
+    }
+
+    async function extractPdfPagesAsImages(pdfFile, maxRemaining) {
+        const pdfjsLib = await ensurePdfJsLoaded();
+        const buf = await pdfFile.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+        const total = Math.min(pdf.numPages, Math.max(1, maxRemaining));
+        const baseName = (pdfFile.name || 'document').replace(/\.pdf$/i, '');
+        const pageFiles = [];
+
+        for (let p = 1; p <= total; p++) {
+            if (statusEl) {
+                statusEl.innerHTML = `<span class="text-primary">Rendering PDF page ${p} of ${total}...</span>`;
+            }
+            const page = await pdf.getPage(p);
+            const baseVp = page.getViewport({ scale: 1 });
+            const scale = Math.min(2.2, Math.max(1.4, 1400 / Math.max(1, baseVp.width)));
+            const vp = page.getViewport({ scale });
+
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(vp.width));
+            canvas.height = Math.max(1, Math.round(vp.height));
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+            const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+            if (blob) {
+                pageFiles.push(new File([blob], `${baseName}-p${p}.jpg`, { type: 'image/jpeg' }));
+            }
+        }
+        return pageFiles;
+    }
+
     inputEl.addEventListener('change', async () => {
         const picked = Array.from(inputEl.files || []);
         if (!picked.length) return;
-        selectedFiles = selectedFiles.concat(picked).slice(0, 24);
         inputEl.value = '';
+
+        const maxMacroItems = 48;
+        try {
+            for (const f of picked) {
+                if (selectedFiles.length >= maxMacroItems) break;
+                const isPdf = (f.type || '').toLowerCase() === 'application/pdf' || /\.pdf$/i.test(f.name || '');
+                if (isPdf) {
+                    const remaining = maxMacroItems - selectedFiles.length;
+                    const pageImgs = await extractPdfPagesAsImages(f, remaining);
+                    selectedFiles = selectedFiles.concat(pageImgs).slice(0, maxMacroItems);
+                } else {
+                    selectedFiles.push(f);
+                }
+            }
+        } catch (err) {
+            if (statusEl) {
+                statusEl.innerHTML = `<span class="text-danger">${err?.message || 'Could not read selected PDF/image.'}</span>`;
+            }
+        }
+
         renderSelectedState();
-        await buildAndUploadMacroPdf();
+        if (selectedFiles.length > 0) {
+            await buildAndUploadMacroPdf();
+        }
     });
 
     perPageEl?.addEventListener('change', async () => {

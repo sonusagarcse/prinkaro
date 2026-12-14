@@ -711,6 +711,183 @@
     </div>
 </section>
 
+<!-- Platform Impact Stats Strip -->
+<style>
+    .ep-stats-strip {
+        background: transparent;
+        padding: 2.5rem 0;
+        font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+    }
+    .ep-stats-grid {
+        display: grid;
+        grid-template-columns: repeat(var(--ep-stat-cols, 4), minmax(0, 1fr));
+        border-top: 1px solid var(--slate-200);
+        border-bottom: 1px solid var(--slate-200);
+    }
+    .ep-stat-cell {
+        position: relative;
+        padding: 1.5rem 1.75rem 1.65rem;
+        border-right: 1px solid var(--slate-200);
+        text-align: left;
+    }
+    .ep-stat-cell:last-child {
+        border-right: none;
+    }
+    .ep-stat-value {
+        font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+        font-size: clamp(1.75rem, 2.6vw, 2.35rem);
+        font-weight: 800;
+        line-height: 1.1;
+        letter-spacing: -0.02em;
+        margin-bottom: 0.35rem;
+        font-variant-numeric: tabular-nums;
+        background: linear-gradient(90deg, var(--brand-primary-blue) 0%, var(--brand-primary-orange) 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+        display: inline-block;
+    }
+    .ep-stat-label {
+        font-size: 0.85rem;
+        color: var(--slate-600);
+        font-weight: 500;
+        margin: 0;
+    }
+    .ep-stat-accent {
+        position: absolute;
+        left: 1.75rem;
+        bottom: 0;
+        width: 28px;
+        height: 2px;
+        background: linear-gradient(90deg, var(--brand-primary-blue) 0%, var(--brand-primary-orange) 100%);
+    }
+    @media (max-width: 991.98px) {
+        .ep-stats-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .ep-stat-cell:nth-child(2n) {
+            border-right: none;
+        }
+        .ep-stat-cell:nth-child(1),
+        .ep-stat-cell:nth-child(2) {
+            border-bottom: 1px solid var(--slate-200);
+        }
+    }
+    @media (max-width: 575.98px) {
+        .ep-stat-cell {
+            padding: 1.2rem 1.15rem 1.35rem;
+        }
+        .ep-stat-accent {
+            left: 1.15rem;
+        }
+    }
+</style>
+@php
+    $homeStats = collect([1, 2, 3, 4])->map(fn ($idx) => [
+        'value' => trim((string) ($site["stat_{$idx}_value"] ?? '')),
+        'label' => trim((string) ($site["stat_{$idx}_label"] ?? '')),
+    ])->filter(fn ($item) => $item['value'] !== '' || $item['label'] !== '')->values();
+@endphp
+@if($homeStats->isNotEmpty())
+<section id="platform-stats" class="ep-stats-strip ep-reveal">
+    <div class="container">
+        <div class="ep-stats-grid" style="--ep-stat-cols: {{ $homeStats->count() }};">
+            @foreach($homeStats as $stat)
+                <div class="ep-stat-cell">
+                    <div class="ep-stat-value" data-stat-target="{{ $stat['value'] }}">{{ $stat['value'] }}</div>
+                    <p class="ep-stat-label">{{ $stat['label'] }}</p>
+                    <span class="ep-stat-accent"></span>
+                </div>
+            @endforeach
+        </div>
+    </div>
+</section>
+<script>
+    (function () {
+        const section = document.getElementById('platform-stats');
+        if (!section) return;
+
+        const nodes = Array.from(section.querySelectorAll('.ep-stat-value[data-stat-target]'));
+        if (!nodes.length) return;
+
+        const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reducedMotion) return;
+
+        const parsed = nodes.map((el) => {
+            const raw = (el.getAttribute('data-stat-target') || el.textContent || '').trim();
+            const match = raw.match(/^([^\d-]*)([\d,]+(?:\.\d+)?)(.*)$/);
+            if (!match) return { el, raw, animatable: false };
+            const numPart = match[2];
+            const target = parseFloat(numPart.replace(/,/g, ''));
+            if (!Number.isFinite(target)) return { el, raw, animatable: false };
+            const decimals = (numPart.split('.')[1] || '').length;
+            return {
+                el,
+                raw,
+                animatable: true,
+                prefix: match[1] || '',
+                suffix: match[3] || '',
+                target,
+                decimals,
+                useCommas: numPart.includes(','),
+            };
+        });
+
+        parsed.forEach((item) => {
+            if (item.animatable) {
+                item.el.textContent = item.prefix + (0).toFixed(item.decimals) + item.suffix;
+            }
+        });
+
+        let started = false;
+        const startAnimation = () => {
+            if (started) return;
+            started = true;
+            const duration = 1400;
+            const startTime = performance.now();
+
+            const formatVal = (val, item) => {
+                const fixed = item.decimals > 0 ? val.toFixed(item.decimals) : String(Math.round(val));
+                if (!item.useCommas) return fixed;
+                const parts = fixed.split('.');
+                parts[0] = Number(parts[0]).toLocaleString('en-US');
+                return parts.join('.');
+            };
+
+            const tick = (now) => {
+                const progress = Math.min(1, (now - startTime) / duration);
+                const eased = 1 - Math.pow(1 - progress, 3);
+                parsed.forEach((item) => {
+                    if (!item.animatable) return;
+                    if (progress >= 1) {
+                        item.el.textContent = item.raw;
+                    } else {
+                        item.el.textContent = item.prefix + formatVal(item.target * eased, item) + item.suffix;
+                    }
+                });
+                if (progress < 1) {
+                    requestAnimationFrame(tick);
+                }
+            };
+
+            requestAnimationFrame(tick);
+        };
+
+        if ('IntersectionObserver' in window) {
+            const observer = new IntersectionObserver((entries) => {
+                if (entries.some((e) => e.isIntersecting)) {
+                    observer.disconnect();
+                    startAnimation();
+                }
+            }, { threshold: 0.2 });
+            observer.observe(section);
+        } else {
+            startAnimation();
+        }
+    })();
+</script>
+@endif
+
 <!-- Large-Screen YouTube Walkthrough: How to Register Your Shop -->
 @php
     $onboardingEmbedUrl = \App\Services\SiteSettingsService::youtubeEmbedUrl($site['onboarding_youtube_url'] ?? null);
@@ -909,44 +1086,406 @@
     </div>
 </section>
 
-<section id="pricing" class="ep-section-band bg-white border-top border-bottom">
+<style>
+    .ep-pricing-section {
+        font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+    }
+    .ep-billing-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+        padding: 0.3rem;
+        border-radius: 999px;
+        background: #ffffff;
+        border: 1px solid var(--slate-200);
+        box-shadow: 0 6px 18px rgba(11, 59, 140, 0.06);
+    }
+    .ep-billing-btn {
+        border: none;
+        background: transparent;
+        color: var(--slate-600);
+        font-size: 0.85rem;
+        font-weight: 600;
+        padding: 0.45rem 1.05rem;
+        border-radius: 999px;
+        cursor: pointer;
+        transition: all 0.2s ease;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+    }
+    .ep-billing-btn.is-active {
+        background: var(--brand-primary-blue);
+        color: #ffffff;
+        box-shadow: 0 4px 12px rgba(11, 59, 140, 0.22);
+    }
+    .ep-save-pill {
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 0.14rem 0.45rem;
+        border-radius: 999px;
+        background: rgba(255, 106, 0, 0.14);
+        color: var(--brand-primary-orange);
+    }
+    .ep-billing-btn.is-active .ep-save-pill {
+        background: var(--brand-primary-orange);
+        color: #ffffff;
+    }
+    .ep-plan-card {
+        position: relative;
+        background: #ffffff;
+        border: 1px solid var(--slate-200);
+        border-radius: 20px;
+        padding: 2rem 1.65rem 1.65rem;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.04);
+        transition: transform 0.25s ease, box-shadow 0.25s ease;
+    }
+    .ep-plan-card:hover {
+        transform: translateY(-4px);
+        box-shadow: 0 16px 36px rgba(11, 59, 140, 0.09);
+    }
+    .ep-plan-card.is-popular {
+        background: linear-gradient(165deg, #07265c 0%, var(--brand-primary-blue) 100%);
+        border: 1.5px solid rgba(255, 106, 0, 0.78);
+        color: #ffffff;
+        box-shadow: 0 22px 46px rgba(11, 59, 140, 0.24), 0 0 0 1px rgba(255, 106, 0, 0.15);
+    }
+    .ep-popular-badge {
+        position: absolute;
+        top: -13px;
+        left: 24px;
+        background: linear-gradient(90deg, var(--brand-primary-orange) 0%, var(--brand-orange) 100%);
+        color: #ffffff;
+        font-size: 0.68rem;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        padding: 0.3rem 0.85rem;
+        border-radius: 999px;
+        box-shadow: 0 6px 16px rgba(255, 106, 0, 0.35);
+    }
+    .ep-plan-name {
+        font-size: 1.12rem;
+        font-weight: 700;
+        color: var(--brand-primary-blue);
+        margin-bottom: 0.25rem;
+    }
+    .ep-plan-card.is-popular .ep-plan-name {
+        color: #ffffff;
+    }
+    .ep-plan-desc {
+        font-size: 0.82rem;
+        color: var(--slate-600);
+        min-height: 2.3em;
+        margin-bottom: 1.15rem;
+    }
+    .ep-plan-card.is-popular .ep-plan-desc {
+        color: rgba(232, 241, 255, 0.78);
+    }
+    .ep-plan-price {
+        font-size: 2.35rem;
+        font-weight: 800;
+        line-height: 1.05;
+        color: var(--brand-primary-blue);
+        letter-spacing: -0.03em;
+    }
+    .ep-plan-card.is-popular .ep-plan-price {
+        color: #ffffff;
+    }
+    .ep-plan-cycle {
+        font-size: 0.86rem;
+        font-weight: 500;
+        color: var(--slate-600);
+        margin-left: 0.15rem;
+    }
+    .ep-plan-card.is-popular .ep-plan-cycle {
+        color: rgba(232, 241, 255, 0.75);
+    }
+    .ep-plan-alt {
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--brand-primary-orange);
+        margin-top: 0.3rem;
+        margin-bottom: 1.35rem;
+    }
+    .ep-plan-card.is-popular .ep-plan-alt {
+        color: #ffb074;
+    }
+    .ep-plan-features {
+        list-style: none;
+        padding: 0;
+        margin: 0 0 1.65rem 0;
+        display: grid;
+        gap: 0.58rem;
+        font-size: 0.83rem;
+        text-align: left;
+    }
+    .ep-plan-features li {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.5rem;
+        color: var(--brand-text);
+        line-height: 1.38;
+    }
+    .ep-plan-card.is-popular .ep-plan-features li {
+        color: rgba(255, 255, 255, 0.92);
+    }
+    .ep-plan-features li .ep-fi-check {
+        color: var(--brand-primary-orange);
+        font-size: 0.95rem;
+        line-height: 1.25;
+        flex-shrink: 0;
+    }
+    .ep-plan-card.is-popular .ep-plan-features li .ep-fi-check {
+        color: var(--brand-orange);
+    }
+    .ep-plan-features li.is-disabled {
+        color: #94a3b8;
+        text-decoration: line-through;
+    }
+    .ep-plan-card.is-popular .ep-plan-features li.is-disabled {
+        color: rgba(232, 241, 255, 0.38);
+    }
+    .ep-plan-features li.is-disabled .ep-fi-x {
+        color: #94a3b8;
+        font-size: 0.95rem;
+        line-height: 1.25;
+        flex-shrink: 0;
+        text-decoration: none;
+    }
+    .ep-plan-card.is-popular .ep-plan-features li.is-disabled .ep-fi-x {
+        color: rgba(232, 241, 255, 0.38);
+    }
+    .ep-plan-cta {
+        margin-top: auto;
+        width: 100%;
+        border-radius: 999px;
+        padding: 0.65rem 1.2rem;
+        font-size: 0.88rem;
+        font-weight: 700;
+        text-align: center;
+        text-decoration: none;
+        transition: all 0.2s ease;
+        border: 1.5px solid var(--slate-200);
+        background: #ffffff;
+        color: var(--brand-primary-blue);
+    }
+    .ep-plan-cta:hover {
+        background: var(--brand-primary-blue);
+        border-color: var(--brand-primary-blue);
+        color: #ffffff;
+    }
+    .ep-plan-card.is-popular .ep-plan-cta {
+        background: #ffffff;
+        border-color: #ffffff;
+        color: var(--brand-primary-blue);
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.16);
+    }
+    .ep-plan-card.is-popular .ep-plan-cta:hover {
+        background: var(--brand-primary-orange);
+        border-color: var(--brand-primary-orange);
+        color: #ffffff;
+    }
+</style>
+@php
+    $planDisplay = \App\Services\SiteSettingsService::getPlanDisplaySettings();
+    $showMonthly = ($planDisplay['plan_show_monthly'] ?? '1') === '1';
+    $showYearly = ($planDisplay['plan_show_yearly'] ?? '1') === '1';
+    $showLifetime = ($planDisplay['plan_show_lifetime'] ?? '1') === '1';
+    $yearlySavePercent = max(0, min(90, (int) ($planDisplay['plan_yearly_save_percent'] ?? 0)));
+    $defaultCycle = $showMonthly ? 'monthly' : ($showYearly ? 'yearly' : 'lifetime');
+    $hasAnyPopularFlag = $plans->contains(fn ($p) => !empty($p->is_popular));
+    $planColClass = match (true) {
+        $plans->count() >= 4 => 'col-md-6 col-lg-3',
+        $plans->count() === 3 => 'col-md-6 col-lg-4',
+        $plans->count() === 2 => 'col-md-6',
+        default => 'col-md-6 col-lg-4',
+    };
+@endphp
+<section id="pricing" class="ep-section-band ep-pricing-section bg-white border-top border-bottom">
     <div class="container">
         <div class="mb-5 text-center ep-reveal">
-            <h2 class="fw-bold mb-1" style="color: var(--brand-primary-blue);">
+            <span class="d-inline-block rounded-pill px-3 py-1 mb-2 small fw-bold" style="background: var(--brand-light-blue); color: var(--brand-primary-blue); letter-spacing: 0.06em; font-size: 0.72rem;">FOR MERCHANTS</span>
+            <h2 class="fw-bold mb-2" style="color: var(--brand-primary-blue);">
                 Simple, Flat Pricing — <span class="ep-wave-word">0% Commission<svg class="ep-wave-svg" viewBox="0 0 180 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 10 Q 30 2, 60 8 T 120 8 T 178 6"/></svg></span>
             </h2>
-            <p class="text-muted mb-0">You keep 100% of your printing earnings. Upgrade or cancel anytime.</p>
-        </div>
-        <div class="row g-4">
-            @foreach($plans as $plan)
-                <div class="col-md-4 ep-reveal">
-                    <div class="stone-card p-4 h-100 d-flex flex-column text-center text-md-start {{ $plan->slug === 'professional' ? 'pricing-featured' : '' }}">
-                        <div class="d-flex justify-content-between align-items-center mb-2 gap-2 flex-wrap justify-content-center justify-content-md-between">
-                            <h5 class="fw-bold mb-0">{{ $plan->name }}</h5>
-                            @if($plan->slug === 'professional')
-                                <span class="badge rounded-pill" style="background: var(--brand-primary-orange);">MOST POPULAR</span>
+            <p class="text-muted mb-4 pb-1">You keep 100% of your printing earnings. Upgrade or cancel anytime.</p>
+
+            @if(($showMonthly ? 1 : 0) + ($showYearly ? 1 : 0) + ($showLifetime ? 1 : 0) > 1)
+                <div class="ep-billing-toggle mt-1" role="tablist" aria-label="Billing cycle">
+                    @if($showMonthly)
+                        <button type="button" class="ep-billing-btn {{ $defaultCycle === 'monthly' ? 'is-active' : '' }}" data-billing-cycle="monthly">Monthly</button>
+                    @endif
+                    @if($showYearly)
+                        <button type="button" class="ep-billing-btn {{ $defaultCycle === 'yearly' ? 'is-active' : '' }}" data-billing-cycle="yearly">
+                            Yearly
+                            @if($yearlySavePercent > 0)
+                                <span class="ep-save-pill">Save {{ $yearlySavePercent }}%</span>
                             @endif
+                        </button>
+                    @endif
+                    @if($showLifetime)
+                        <button type="button" class="ep-billing-btn {{ $defaultCycle === 'lifetime' ? 'is-active' : '' }}" data-billing-cycle="lifetime">Lifetime</button>
+                    @endif
+                </div>
+            @endif
+        </div>
+
+        <div class="row g-4 justify-content-center align-items-stretch mt-4 pt-2">
+            @foreach($plans as $plan)
+                @php
+                    $isPopular = $hasAnyPopularFlag
+                        ? (bool) $plan->is_popular
+                        : in_array(strtolower((string) $plan->slug), ['professional', 'growth'], true);
+                    $monthlyPrice = (float) ($plan->price_monthly ?? 0);
+                    $annualPrice = (float) ($plan->price_annual ?? 0);
+                    $lifetimePrice = (float) ($plan->price_lifetime ?? 0);
+                    $resolvedAnnual = $annualPrice > 0 ? $annualPrice : $monthlyPrice;
+                    $resolvedLifetime = $lifetimePrice > 0 ? $lifetimePrice : ($annualPrice > 0 ? $annualPrice * 3 : $monthlyPrice * 24);
+                    $initialPrice = match ($defaultCycle) {
+                        'yearly' => $resolvedAnnual,
+                        'lifetime' => $resolvedLifetime,
+                        default => $monthlyPrice,
+                    };
+                    $initialCycleText = match ($defaultCycle) {
+                        'yearly' => '/year',
+                        'lifetime' => '/lifetime',
+                        default => '/month',
+                    };
+                    $monthlyAlt = $showYearly && $annualPrice > 0
+                        ? 'or ₹' . number_format($annualPrice, 0) . '/year'
+                        : ($showLifetime && $lifetimePrice > 0 ? 'or ₹' . number_format($lifetimePrice, 0) . ' lifetime' : 'Flat monthly plan');
+                    $yearlyAlt = $showMonthly
+                        ? 'or ₹' . number_format($monthlyPrice, 0) . '/month'
+                        : 'Billed annually';
+                    $lifetimeAlt = 'One-time payment';
+                    $initialAlt = match ($defaultCycle) {
+                        'yearly' => $yearlyAlt,
+                        'lifetime' => $lifetimeAlt,
+                        default => $monthlyAlt,
+                    };
+                    $entitlements = $plan->effectiveEntitlements();
+                    $maxStaff = (int) ($entitlements['max_staff'] ?? 0);
+                    $maxBranches = (int) ($entitlements['max_branches'] ?? 1);
+                    $advReports = (bool) ($entitlements['allow_advanced_reports'] ?? false);
+                    $custHistory = (bool) ($entitlements['allow_customer_history'] ?? false);
+                    $prioSupport = (bool) ($entitlements['priority_support'] ?? false);
+                    $orderQuotaLabel = (int) ($plan->max_monthly_orders ?? 0) > 0
+                        ? number_format((int) $plan->max_monthly_orders) . ' orders / month'
+                        : 'Unlimited orders';
+                @endphp
+                <div class="{{ $planColClass }} ep-reveal">
+                    <div class="ep-plan-card {{ $isPopular ? 'is-popular' : '' }}">
+                        @if($isPopular)
+                            <span class="ep-popular-badge">MOST POPULAR</span>
+                        @endif
+
+                        <div class="ep-plan-name">{{ $plan->name }}</div>
+                        <p class="ep-plan-desc">{{ $plan->description }}</p>
+
+                        <div class="d-flex align-items-baseline flex-wrap">
+                            <span class="ep-plan-price"
+                                  data-monthly="₹{{ number_format($monthlyPrice, 0) }}"
+                                  data-yearly="₹{{ number_format($resolvedAnnual, 0) }}"
+                                  data-lifetime="₹{{ number_format($resolvedLifetime, 0) }}">₹{{ number_format($initialPrice, 0) }}</span>
+                            <span class="ep-plan-cycle"
+                                  data-monthly="/month"
+                                  data-yearly="/year"
+                                  data-lifetime="/lifetime">{{ $initialCycleText }}</span>
                         </div>
-                        <p class="small text-muted">{{ $plan->description }}</p>
-                        <div class="fs-2 fw-extrabold mb-3" style="font-weight: 800; color: var(--brand-primary-blue);">
-                            ₹{{ number_format((float) $plan->price_monthly, 0) }}<span class="fs-6 fw-normal text-muted">/month</span>
+                        <div class="ep-plan-alt"
+                             data-monthly="{{ $monthlyAlt }}"
+                             data-yearly="{{ $yearlyAlt }}"
+                             data-lifetime="{{ $lifetimeAlt }}">
+                            {{ $initialAlt }}
                         </div>
-                        <ul class="list-unstyled small d-grid gap-2 mb-4 text-start">
-                            <li><i class="bi bi-check2-circle me-1" style="color: var(--brand-blue);"></i> {{ $plan->max_devices }} Windows Print Agent(s)</li>
-                            <li><i class="bi bi-check2-circle me-1" style="color: var(--brand-blue);"></i> Up to {{ $plan->max_printers }} Printer(s)</li>
+
+                        @php
+                            $rawEnt = is_array($plan->entitlements) ? $plan->entitlements : [];
+                            $hasCustomExcluded = array_key_exists('excluded_features', $rawEnt);
+                            $customExcludedList = $hasCustomExcluded && is_array($rawEnt['excluded_features'])
+                                ? $rawEnt['excluded_features']
+                                : [];
+                        @endphp
+                        <ul class="ep-plan-features">
+                            <li><i class="bi bi-check2 ep-fi-check"></i><span>{{ $plan->max_printers }} Printer(s) &amp; {{ $plan->max_devices }} Print Agent(s)</span></li>
+                            <li><i class="bi bi-check2 ep-fi-check"></i><span>{{ $orderQuotaLabel }}</span></li>
                             @foreach($plan->features ?? [] as $feat)
-                                <li><i class="bi bi-check2-circle me-1" style="color: var(--brand-blue);"></i> {{ $feat }}</li>
+                                <li><i class="bi bi-check2 ep-fi-check"></i><span>{{ $feat }}</span></li>
                             @endforeach
+                            @if($hasCustomExcluded)
+                                @foreach($customExcludedList as $exFeat)
+                                    <li class="is-disabled">
+                                        <i class="bi bi-x ep-fi-x"></i>
+                                        <span>{{ $exFeat }}</span>
+                                    </li>
+                                @endforeach
+                            @else
+                                <li class="{{ $maxStaff > 0 ? '' : 'is-disabled' }}">
+                                    <i class="bi {{ $maxStaff > 0 ? 'bi-check2 ep-fi-check' : 'bi-x ep-fi-x' }}"></i>
+                                    <span>{{ $maxStaff > 0 ? "Up to {$maxStaff} Staff Accounts" : 'Staff Accounts' }}</span>
+                                </li>
+                                <li class="{{ $maxBranches > 1 ? '' : 'is-disabled' }}">
+                                    <i class="bi {{ $maxBranches > 1 ? 'bi-check2 ep-fi-check' : 'bi-x ep-fi-x' }}"></i>
+                                    <span>{{ $maxBranches > 1 ? "Up to {$maxBranches} Branches" : 'Multi-Branch Support' }}</span>
+                                </li>
+                                <li class="{{ $advReports ? '' : 'is-disabled' }}">
+                                    <i class="bi {{ $advReports ? 'bi-check2 ep-fi-check' : 'bi-x ep-fi-x' }}"></i>
+                                    <span>Advanced CSV &amp; Revenue Reports</span>
+                                </li>
+                                <li class="{{ $custHistory ? '' : 'is-disabled' }}">
+                                    <i class="bi {{ $custHistory ? 'bi-check2 ep-fi-check' : 'bi-x ep-fi-x' }}"></i>
+                                    <span>Customer Order History</span>
+                                </li>
+                                <li class="{{ $prioSupport ? '' : 'is-disabled' }}">
+                                    <i class="bi {{ $prioSupport ? 'bi-check2 ep-fi-check' : 'bi-x ep-fi-x' }}"></i>
+                                    <span>Priority WhatsApp &amp; Remote Support</span>
+                                </li>
+                            @endif
                         </ul>
-                        <a href="{{ route('register') }}" class="btn {{ $plan->slug === 'professional' ? 'btn-rose' : 'btn-stone-outline' }} mt-auto w-100">
-                            Get Started
+
+                        <a href="{{ route('plans.select', ['slug' => $plan->slug, 'cycle' => $defaultCycle]) }}"
+                           class="ep-plan-cta"
+                           data-base-url="{{ route('plans.select', ['slug' => $plan->slug]) }}">
+                            Choose {{ $plan->name }}
                         </a>
                     </div>
                 </div>
             @endforeach
         </div>
+
+        <p class="text-center text-muted small mt-4 mb-0">
+            Upgrade or switch anytime. Pricing is for shop owners only — customers pay only for their prints.
+        </p>
     </div>
 </section>
+@if(($showMonthly ? 1 : 0) + ($showYearly ? 1 : 0) + ($showLifetime ? 1 : 0) > 1)
+<script>
+    (function () {
+        const pricing = document.getElementById('pricing');
+        if (!pricing) return;
+        const buttons = pricing.querySelectorAll('.ep-billing-btn[data-billing-cycle]');
+        const priceNodes = pricing.querySelectorAll('[data-monthly][data-yearly]');
+        const ctaNodes = pricing.querySelectorAll('.ep-plan-cta[data-base-url]');
+        buttons.forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const cycle = btn.getAttribute('data-billing-cycle');
+                buttons.forEach((b) => b.classList.toggle('is-active', b === btn));
+                priceNodes.forEach((node) => {
+                    const next = node.getAttribute('data-' + cycle);
+                    if (next !== null) node.textContent = next;
+                });
+                ctaNodes.forEach((cta) => {
+                    const base = cta.getAttribute('data-base-url');
+                    if (base) cta.setAttribute('href', base + '?cycle=' + encodeURIComponent(cycle));
+                });
+            });
+        });
+    })();
+</script>
+@endif
 
 <section id="reviews" class="ep-section-band border-top bg-white">
     <div class="container mb-5">

@@ -93,6 +93,49 @@
             </div>
         </div>
 
+        @php
+            $schedule = $shop->getScheduleSettings();
+            $isClosedNow = $shop->isCurrentlyClosed();
+        @endphp
+        <hr class="my-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div>
+                <h5 class="fw-bold mb-0"><i class="bi bi-clock text-primary me-2"></i>Shop Open &amp; Close Timing (QR Portal)</h5>
+                <p class="small text-muted mb-0">Display a Closed Shop page automatically when customers scan your QR outside working hours (IST).</p>
+            </div>
+            <span class="badge {{ !$schedule['schedule_enabled'] ? 'bg-secondary' : ($isClosedNow ? 'bg-danger' : 'bg-success') }}">
+                {{ !$schedule['schedule_enabled'] ? 'Always Open' : ($isClosedNow ? 'Closed Now' : 'Open Now') }}
+            </span>
+        </div>
+        <div class="row g-3 mb-4">
+            <div class="col-md-6">
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" name="schedule_enabled" value="1" id="scheduleEnabled" @checked(old('schedule_enabled', $schedule['schedule_enabled']))>
+                    <label class="form-check-label fw-semibold" for="scheduleEnabled">Enforce Shop Open / Close Timing on QR Scan</label>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" name="sunday_open" value="1" id="sundayOpen" @checked(old('sunday_open', $schedule['sunday_open']))>
+                    <label class="form-check-label fw-semibold" for="sundayOpen">
+                        Open on Sundays <span class="text-muted small fw-normal">(Turn OFF to close shop all day Sunday)</span>
+                    </label>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label fw-semibold">Opening Time</label>
+                <input type="time" class="form-control" name="open_time" value="{{ old('open_time', $schedule['open_time']) }}">
+            </div>
+            <div class="col-md-3">
+                <label class="form-label fw-semibold">Closing Time</label>
+                <input type="time" class="form-control" name="close_time" value="{{ old('close_time', $schedule['close_time']) }}">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label fw-semibold">Closed Notice Message</label>
+                <input type="text" class="form-control" name="closed_note" value="{{ old('closed_note', $schedule['closed_note']) }}" placeholder="Please visit again during our working hours.">
+            </div>
+        </div>
+
         <div class="d-flex justify-content-end">
             <button type="submit" class="btn btn-pk-primary px-4 fw-semibold">Save Changes</button>
         </div>

@@ -40,7 +40,7 @@ class PaymentService
      */
     public function createOrderAndRazorpayOrder(
         Shop $shop,
-        Document $document,
+        Document|array $documents,
         array $config,
         ?Customer $customer = null,
         string $source = 'qr_portal',
@@ -73,7 +73,18 @@ class PaymentService
             }
         }
 
-        $calc = $this->pricingService->calculate($shop, $document, $config);
+        $rawDocs = is_array($documents) ? array_values($documents) : [$documents];
+        $entries = [];
+        foreach ($rawDocs as $entry) {
+            if ($entry instanceof Document) {
+                $entries[] = ['doc' => $entry, 'config' => $config];
+            } elseif (is_array($entry) && isset($entry['doc']) && $entry['doc'] instanceof Document) {
+                $entries[] = ['doc' => $entry['doc'], 'config' => array_merge($config, $entry['config'] ?? [])];
+            }
+        }
+        $agg = $this->pricingService->aggregateCalculations($shop, $entries, $config);
+        $calc = $agg['summary'];
+        $itemCalcs = $agg['items'];
         if (!SiteSettingsService::isGatewayEnabled()) {
             throw new RuntimeException('Online payment gateway is currently disabled. Please choose Cash Payment or try again later.');
         }
@@ -93,7 +104,7 @@ class PaymentService
             }
         }
 
-        [$order, $payment] = DB::transaction(function () use ($shop, $document, $config, $customer, $calc, $source, $idempotencyKey, $activeGateway) {
+        [$order, $payment] = DB::transaction(function () use ($shop, $itemCalcs, $customer, $calc, $source, $idempotencyKey, $activeGateway) {
             app(PlanQuotaService::class)->reserveMonthlyOrderSlot($shop);
 
             $orderNumber = 'PKO-' . date('Ymd') . '-' . strtoupper(Str::random(6));
@@ -118,40 +129,46 @@ class PaymentService
                 'idempotency_key' => $idempotencyKey,
             ]);
 
-            $item = OrderItem::create([
-                'order_id' => $order->id,
-                'document_id' => $document->id,
-                'printer_id' => $config['printer_id'] ?? null,
-                'service_id' => $config['service_id'] ?? null,
-                'pages_count' => $calc['selected_pages'],
-                'copies' => $calc['copies'],
-                'sheets_count' => $calc['sheets_count'],
-                'printed_sides_count' => $calc['printed_sides_count'],
-                'unit_price' => $calc['unit_price'],
-                'total_price' => $calc['subtotal'],
-            ]);
+            foreach ($itemCalcs as $entry) {
+                $entryDoc = $entry['doc'];
+                $entryCfg = $entry['config'];
+                $entryCalc = $entry['calc'];
 
-            OrderSetting::create([
-                'order_item_id' => $item->id,
-                'print_category' => $config['print_category'] ?? 'pdf',
-                'paper_size' => $config['paper_size'] ?? 'A4',
-                'print_mode' => $config['print_mode'] ?? 'bw',
-                'print_side' => $config['print_side'] ?? 'single',
-                'duplex_edge' => $this->pricingService->resolveEffectiveDuplexEdge(
-                    $shop,
-                    $document,
-                    $config['print_side'] ?? 'single',
-                    $config['duplex_edge'] ?? null,
-                    $config['orientation'] ?? null
-                ),
-                'page_range' => $config['page_range'] ?? 'all',
-                'orientation' => $config['orientation'] ?? 'auto',
-                'scaling' => $config['scaling'] ?? 'fit_to_page',
-                'copies' => $calc['copies'],
-                'photo_count_per_sheet' => $config['photo_count_per_sheet'] ?? null,
-                'photo_dimensions' => $config['photo_dimensions'] ?? null,
-                'print_configuration_snapshot' => $config,
-            ]);
+                $item = OrderItem::create([
+                    'order_id' => $order->id,
+                    'document_id' => $entryDoc->id,
+                    'printer_id' => $entryCfg['printer_id'] ?? null,
+                    'service_id' => $entryCfg['service_id'] ?? null,
+                    'pages_count' => $entryCalc['selected_pages'],
+                    'copies' => $entryCalc['copies'],
+                    'sheets_count' => $entryCalc['sheets_count'],
+                    'printed_sides_count' => $entryCalc['printed_sides_count'],
+                    'unit_price' => $entryCalc['unit_price'],
+                    'total_price' => $entryCalc['subtotal'],
+                ]);
+
+                OrderSetting::create([
+                    'order_item_id' => $item->id,
+                    'print_category' => $entryCfg['print_category'] ?? 'pdf',
+                    'paper_size' => $entryCfg['paper_size'] ?? 'A4',
+                    'print_mode' => $entryCfg['print_mode'] ?? 'bw',
+                    'print_side' => $entryCfg['print_side'] ?? 'single',
+                    'duplex_edge' => $this->pricingService->resolveEffectiveDuplexEdge(
+                        $shop,
+                        $entryDoc,
+                        $entryCfg['print_side'] ?? 'single',
+                        $entryCfg['duplex_edge'] ?? null,
+                        $entryCfg['orientation'] ?? null
+                    ),
+                    'page_range' => $entryCfg['page_range'] ?? 'all',
+                    'orientation' => $entryCfg['orientation'] ?? 'auto',
+                    'scaling' => $entryCfg['scaling'] ?? 'fit_to_page',
+                    'copies' => $entryCalc['copies'],
+                    'photo_count_per_sheet' => $entryCfg['photo_count_per_sheet'] ?? null,
+                    'photo_dimensions' => $entryCfg['photo_dimensions'] ?? null,
+                    'print_configuration_snapshot' => $entryCfg,
+                ]);
+            }
 
             OrderStatusLog::create([
                 'order_id' => $order->id,
@@ -612,45 +629,54 @@ class PaymentService
                 return $existingJob;
             }
 
-            $item = $order->items->first();
-            $settings = $item?->settings;
+            $firstJob = null;
+            foreach ($order->items as $item) {
+                $settings = $item->settings;
 
-            $job = PrintJob::create([
-                'job_uid' => 'PJ-' . date('Ymd') . '-' . strtoupper(Str::random(6)),
-                'shop_id' => $order->shop_id,
-                'order_id' => $order->id,
-                'order_item_id' => $item?->id,
-                'customer_id' => $order->customer_id,
-                'document_id' => $item->document_id,
-                'printer_id' => $item->printer_id,
-                'payment_id' => $locked->id,
-                'status' => PrintJob::STATUS_QUEUED,
-                'pages_count' => $item->pages_count,
-                'copies' => $item->copies,
-                'configuration' => [
-                    'paper_size' => $settings?->paper_size ?? 'A4',
-                    'print_mode' => $settings?->print_mode ?? 'bw',
-                    'print_side' => $settings?->print_side ?? 'single',
-                    'duplex_edge' => $settings?->duplex_edge ?? (($settings?->print_side ?? 'single') === 'double' ? 'long_edge' : null),
-                    'page_range' => $settings?->page_range ?? 'all',
-                    'orientation' => $settings?->orientation ?? 'auto',
-                    'scaling' => $settings?->scaling ?? 'fit_to_page',
-                ],
-                'queued_at' => now(),
-            ]);
+                $job = PrintJob::firstOrCreate(
+                    ['order_id' => $order->id, 'order_item_id' => $item->id],
+                    [
+                        'job_uid' => 'PJ-' . date('Ymd') . '-' . strtoupper(Str::random(6)),
+                        'shop_id' => $order->shop_id,
+                        'order_item_id' => $item->id,
+                        'customer_id' => $order->customer_id,
+                        'document_id' => $item->document_id,
+                        'printer_id' => $item->printer_id,
+                        'payment_id' => $locked->id,
+                        'status' => PrintJob::STATUS_QUEUED,
+                        'pages_count' => $item->pages_count,
+                        'copies' => $item->copies,
+                        'configuration' => [
+                            'paper_size' => $settings?->paper_size ?? 'A4',
+                            'print_mode' => $settings?->print_mode ?? 'bw',
+                            'print_side' => $settings?->print_side ?? 'single',
+                            'duplex_edge' => $settings?->duplex_edge ?? (($settings?->print_side ?? 'single') === 'double' ? 'long_edge' : null),
+                            'page_range' => $settings?->page_range ?? 'all',
+                            'orientation' => $settings?->orientation ?? 'auto',
+                            'scaling' => $settings?->scaling ?? 'fit_to_page',
+                        ],
+                        'queued_at' => now(),
+                    ]
+                );
 
-            PrintJobLog::create([
-                'print_job_id' => $job->id,
-                'status' => PrintJob::STATUS_QUEUED,
-                'message' => 'Print job queued automatically after verified payment.',
-                'created_at' => now(),
-            ]);
+                if ($job->wasRecentlyCreated) {
+                    PrintJobLog::create([
+                        'print_job_id' => $job->id,
+                        'status' => PrintJob::STATUS_QUEUED,
+                        'message' => 'Print job queued automatically after verified payment.',
+                        'created_at' => now(),
+                    ]);
+                    $this->routingService->routeJob($job);
+                }
+                if (!$firstJob) {
+                    $firstJob = $job;
+                }
+            }
 
             $this->routeService->recordTransferForPayment($locked->fresh());
-            $this->routingService->routeJob($job);
-            app(RevenueLedgerService::class)->recordOnlinePrintAuthorized($order->fresh(), $job);
+            app(RevenueLedgerService::class)->recordOnlinePrintAuthorized($order->fresh(), $firstJob);
 
-            return $job->fresh();
+            return $firstJob->fresh();
         });
     }
 

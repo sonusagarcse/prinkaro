@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Mail\SystemNotificationMail;
 use App\Models\AuditLog;
 use App\Models\Document;
 use App\Models\MerchantAccount;
@@ -10,11 +11,14 @@ use App\Models\Role;
 use App\Models\Shop;
 use App\Models\SystemSetting;
 use App\Models\User;
+use App\Services\PlatformMailer;
+use App\Services\SiteSettingsService;
 use Database\Seeders\RoleAndPermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class AdminModulesAndCmsTest extends TestCase
@@ -43,6 +47,8 @@ class AdminModulesAndCmsTest extends TestCase
                     'site_brand_name' => 'PrintKaro Pro',
                     'announcement_banner' => 'Diwali Special: 20% Off Starter Plan!',
                     'hero_title_line1' => 'Smart QR Printing.',
+                    'stat_1_value' => '850+',
+                    'stat_1_label' => 'Active Cyber Cafes',
                     'about_headline' => 'Built for Modern Print Shops',
                     'about_ceo_name' => 'Aarav Verma',
                     'about_ceo_message' => 'Empowering every local print shop.',
@@ -91,6 +97,9 @@ class AdminModulesAndCmsTest extends TestCase
             ->assertSee('https://x.com/eazyprynt', false)
             ->assertSee('has-announcement', false)
             ->assertSee('Smart QR Printing.')
+            ->assertSee('850+')
+            ->assertSee('Active Cyber Cafes')
+            ->assertSee('data-stat-target="850+"', false)
             ->assertSee('+91 90000 11111');
 
         $this->get(route('contact'))
@@ -477,5 +486,325 @@ class AdminModulesAndCmsTest extends TestCase
             ->get(route('admin.cms.index'))
             ->assertOk()
             ->assertSee('Hero Badge');
+    }
+
+    public function test_admin_can_configure_encrypted_smtp_settings_and_send_test_email(): void
+    {
+        $admin = $this->createSuperAdmin();
+
+        // When SMTP is not enabled/configured, PlatformMailer returns false safely
+        $this->assertFalse(SiteSettingsService::isMailConfigured());
+        $this->assertFalse(PlatformMailer::sendSafely(
+            'shop@example.com',
+            new SystemNotificationMail('Sub', 'Heading', 'Body')
+        ));
+
+        $this->actingAs($admin)
+            ->get(route('admin.settings'))
+            ->assertOk()
+            ->assertSee('SMTP &amp; Email Configuration', false)
+            ->assertSee('Send Test Email');
+
+        // Save SMTP credentials with SSL (Port 465 -> smtps scheme)
+        $this->actingAs($admin)
+            ->put(route('admin.settings.mail.update'), [
+                'mail_enabled' => '1',
+                'mail_host' => 'smtp.hostinger.com',
+                'mail_port' => 465,
+                'mail_encryption' => 'ssl',
+                'mail_username' => 'noreply@eazyprynt.in',
+                'mail_password' => 'super-secret-smtp-pass-987',
+                'mail_from_address' => 'noreply@eazyprynt.in',
+                'mail_from_name' => 'EazyPrynt Mailer',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $storedRow = SystemSetting::where('key', 'mail_password')->firstOrFail();
+        $this->assertTrue($storedRow->is_encrypted);
+        $this->assertNotSame('super-secret-smtp-pass-987', $storedRow->value);
+        $this->assertSame('super-secret-smtp-pass-987', Crypt::decryptString($storedRow->value));
+
+        // Password must never leak in HTML output or platform general loop
+        $this->actingAs($admin)
+            ->get(route('admin.settings'))
+            ->assertOk()
+            ->assertSee('SMTP Active')
+            ->assertSee('Saved Encrypted')
+            ->assertDontSee('super-secret-smtp-pass-987')
+            ->assertDontSee('MAIL HOST');
+
+        // Updating other SMTP fields with blank password keeps existing encrypted secret intact
+        $this->actingAs($admin)
+            ->put(route('admin.settings.mail.update'), [
+                'mail_enabled' => '1',
+                'mail_host' => 'smtp.gmail.com',
+                'mail_port' => 587,
+                'mail_encryption' => 'tls',
+                'mail_username' => 'alerts@eazyprynt.in',
+                'mail_password' => '',
+                'mail_from_address' => 'alerts@eazyprynt.in',
+                'mail_from_name' => 'EazyPrynt Alerts',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertSame('super-secret-smtp-pass-987', SystemSetting::getValue('mail_password'));
+
+        // Verify runtime sync maps TLS + Port 587 to smtp scheme with auto_tls=true
+        SiteSettingsService::syncRuntimeMailConfig(true);
+        $this->assertSame('smtp', config('mail.default'));
+        $this->assertSame('smtp.gmail.com', config('mail.mailers.smtp.host'));
+        $this->assertSame(587, config('mail.mailers.smtp.port'));
+        $this->assertSame('smtp', config('mail.mailers.smtp.scheme'));
+        $this->assertTrue((bool) config('mail.mailers.smtp.auto_tls'));
+        $this->assertSame('alerts@eazyprynt.in', config('mail.mailers.smtp.username'));
+        $this->assertSame('super-secret-smtp-pass-987', config('mail.mailers.smtp.password'));
+        $this->assertSame('alerts@eazyprynt.in', config('mail.from.address'));
+        $this->assertSame('EazyPrynt Alerts', config('mail.from.name'));
+
+        // Test email endpoint sends branded SystemNotificationMail
+        Mail::fake();
+
+        $this->actingAs($admin)
+            ->post(route('admin.settings.mail.test'), [
+                'test_email' => 'owner@cybercafe.in',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        Mail::assertSent(SystemNotificationMail::class, function (SystemNotificationMail $mail) {
+            return $mail->hasTo('owner@cybercafe.in')
+                && str_contains($mail->emailSubject, 'SMTP Test Email')
+                && str_contains($mail->render(), 'SMTP Email Configuration Verified');
+        });
+
+        // PlatformMailer helper dispatches cleanly when configured
+        $this->assertTrue(PlatformMailer::sendSafely(
+            'shopowner@example.com',
+            new SystemNotificationMail(
+                emailSubject: 'Welcome Shop',
+                heading: 'Shop Activated',
+                introLine: 'Your shop QR portal is live.',
+                details: ['Plan' => 'Pro Monthly'],
+                actionText: 'Go to Dashboard',
+                actionUrl: 'https://eazyprynt.in/shop/dashboard',
+            )
+        ));
+
+        Mail::assertSent(SystemNotificationMail::class, fn (SystemNotificationMail $m) => $m->hasTo('shopowner@example.com'));
+
+        $audit = AuditLog::where('event', 'admin.mail_settings.updated')->latest('id')->first();
+        $this->assertNotNull($audit);
+        $this->assertArrayNotHasKey('mail_password', $audit->new_values ?? []);
+        $this->assertSame('smtp.gmail.com', $audit->new_values['host'] ?? null);
+
+        // Clearing saved password leaves it blank safely
+        $this->actingAs($admin)
+            ->put(route('admin.settings.mail.update'), [
+                'mail_enabled' => '1',
+                'mail_host' => 'smtp.gmail.com',
+                'mail_port' => 587,
+                'mail_encryption' => 'tls',
+                'mail_username' => '',
+                'clear_mail_password' => '1',
+                'mail_from_address' => 'alerts@eazyprynt.in',
+                'mail_from_name' => 'EazyPrynt Alerts',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertSame('', (string) SystemSetting::getValue('mail_password'));
+    }
+
+    public function test_admin_can_manage_monthly_yearly_lifetime_plans_and_save_percent(): void
+    {
+        $admin = $this->createSuperAdmin();
+        $plan = \App\Models\LicensePlan::create([
+            'name' => 'Starter',
+            'slug' => 'starter',
+            'description' => 'Starter test plan',
+            'price_monthly' => 299,
+            'price_quarterly' => 799,
+            'price_half_yearly' => 1499,
+            'price_annual' => 2999,
+            'price_lifetime' => 6999,
+            'max_devices' => 1,
+            'max_printers' => 2,
+            'max_storage_mb' => 1024,
+            'max_monthly_orders' => 500,
+            'is_active' => true,
+            'is_demo' => false,
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.plans.index'))
+            ->assertOk()
+            ->assertSee('Billing Cycle Tabs &amp; Yearly Discount Badge', false)
+            ->assertSee('Lifetime (₹)');
+
+        $this->actingAs($admin)
+            ->put(route('admin.plans.display.update'), [
+                'plan_show_monthly' => '1',
+                'plan_show_yearly' => '1',
+                'plan_show_lifetime' => '1',
+                'plan_yearly_save_percent' => 25,
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->actingAs($admin)
+            ->put(route('admin.plans.update', $plan), [
+                'price_monthly' => 349,
+                'price_annual' => 3149,
+                'price_lifetime' => 7999,
+                'max_devices' => 1,
+                'max_printers' => 2,
+                'max_storage_mb' => 1024,
+                'max_monthly_orders' => 500,
+                'is_active' => '1',
+                'is_popular' => '1',
+                'features_included_text' => "Auto Print Software\nPersonalized Shop QR\nQR Poster Generator",
+                'features_excluded_text' => "Multi-Branch Support\nPriority WhatsApp Support",
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $plan->refresh();
+        $this->assertEquals(3149.0, (float) $plan->price_annual);
+        $this->assertEquals(7999.0, (float) $plan->price_lifetime);
+        $this->assertTrue((bool) $plan->is_popular);
+
+        $this->get(route('home'))
+            ->assertOk()
+            ->assertSee('Monthly')
+            ->assertSee('Yearly')
+            ->assertSee('Save 25%')
+            ->assertSee('Lifetime')
+            ->assertSee('data-lifetime="₹7,999"', false)
+            ->assertSee('MOST POPULAR')
+            ->assertSee('Auto Print Software')
+            ->assertSee('QR Poster Generator')
+            ->assertSee('Priority WhatsApp Support');
+    }
+
+    public function test_admin_can_reset_shop_online_transactions_after_email_otp_verification(): void
+    {
+        $admin = $this->createSuperAdmin();
+        $ownerRole = Role::where('slug', Role::SHOP_OWNER)->firstOrFail();
+        $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+
+        $shop = Shop::create([
+            'owner_id' => $owner->id,
+            'name' => 'Demo Reset Cafe',
+            'slug' => 'demo-reset-cafe',
+            'mobile' => '9876501234',
+            'address' => 'Main Market',
+            'city' => 'Gaya',
+            'district' => 'Gaya',
+            'state' => 'Bihar',
+            'pin_code' => '823001',
+            'status' => Shop::STATUS_ACTIVE,
+        ]);
+
+        $onlineOrder = \App\Models\Order::create([
+            'order_number' => 'ORD-ONLINE-001',
+            'shop_id' => $shop->id,
+            'payment_mode' => 'online',
+            'payment_method' => 'online',
+            'payment_status' => 'paid',
+            'status' => 'completed',
+            'subtotal' => 20,
+            'tax_amount' => 0,
+            'discount_amount' => 0,
+            'total_amount' => 20,
+            'currency' => 'INR',
+        ]);
+
+        $cashOrder = \App\Models\Order::create([
+            'order_number' => 'ORD-CASH-001',
+            'shop_id' => $shop->id,
+            'payment_mode' => 'cash',
+            'payment_method' => 'cash',
+            'payment_status' => 'paid',
+            'status' => 'completed',
+            'subtotal' => 15,
+            'tax_amount' => 0,
+            'discount_amount' => 0,
+            'total_amount' => 15,
+            'currency' => 'INR',
+        ]);
+
+        \App\Models\Payment::create([
+            'order_id' => $onlineOrder->id,
+            'shop_id' => $shop->id,
+            'gateway_order_id' => 'rzp_order_demo_1',
+            'gateway_payment_id' => 'pay_demo_1',
+            'amount' => 20,
+            'currency' => 'INR',
+            'status' => \App\Models\Payment::STATUS_SUCCESS,
+        ]);
+
+        \App\Models\ShopRevenueEntry::create([
+            'shop_id' => $shop->id,
+            'order_id' => $onlineOrder->id,
+            'payment_mode' => 'online',
+            'revenue_event' => 'online_print_authorized',
+            'amount' => 20,
+            'recorded_at' => now(),
+        ]);
+
+        \App\Models\ShopRevenueEntry::create([
+            'shop_id' => $shop->id,
+            'order_id' => $cashOrder->id,
+            'payment_mode' => 'cash',
+            'revenue_event' => 'cash_print_approved',
+            'amount' => 15,
+            'recorded_at' => now(),
+        ]);
+
+        Mail::fake();
+        $capturedOtp = null;
+
+        $this->actingAs($admin)
+            ->postJson(route('admin.shops.reset-online.send-otp', $shop))
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        Mail::assertSent(SystemNotificationMail::class, function (SystemNotificationMail $mail) use (&$capturedOtp) {
+            if (!$mail->hasTo('sonusagarpoly@gmail.com')) {
+                return false;
+            }
+            $capturedOtp = $mail->details['Verification OTP'] ?? null;
+
+            return is_string($capturedOtp) && preg_match('/^\d{6}$/', $capturedOtp) === 1;
+        });
+
+        $this->assertNotNull($capturedOtp);
+
+        // Wrong OTP must fail and preserve all online records
+        $this->actingAs($admin)
+            ->post(route('admin.shops.reset-online.confirm', $shop), [
+                'otp' => '000000',
+                'reset_reason' => 'Test wrong otp',
+            ])
+            ->assertSessionHasErrors('otp');
+
+        $this->assertDatabaseHas('orders', ['id' => $onlineOrder->id]);
+
+        // Valid OTP clears online records while preserving cash records
+        $this->actingAs($admin)
+            ->post(route('admin.shops.reset-online.confirm', $shop), [
+                'otp' => $capturedOtp,
+                'reset_reason' => 'Onboarding live demo cleanup',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertDatabaseMissing('orders', ['id' => $onlineOrder->id]);
+        $this->assertDatabaseHas('orders', ['id' => $cashOrder->id]);
+        $this->assertSame(0, \App\Models\Payment::where('shop_id', $shop->id)->count());
+        $this->assertSame(0, \App\Models\ShopRevenueEntry::where('shop_id', $shop->id)->where('payment_mode', 'online')->count());
+        $this->assertSame(1, \App\Models\ShopRevenueEntry::where('shop_id', $shop->id)->where('payment_mode', 'cash')->count());
     }
 }

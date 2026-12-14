@@ -79,6 +79,14 @@ class ShopOnboardingController extends Controller
 
         AuditLog::record('shop.registered', $user, $shop, null, ['name' => $shop->name, 'slug' => $shop->slug], $request);
 
+        $intendedPlan = $request->session()->pull('intended_plan');
+        if (is_array($intendedPlan) && !empty($intendedPlan['slug'])) {
+            return redirect()->route('shop.plans.index', [
+                'plan' => $intendedPlan['slug'],
+                'cycle' => $intendedPlan['cycle'] ?? 'monthly',
+            ])->with('success', "Shop '{$shop->name}' registered! Complete your plan checkout below.");
+        }
+
         return redirect()->route('shop.dashboard')->with('success', "Shop '{$shop->name}' registered successfully!");
     }
 

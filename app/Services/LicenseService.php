@@ -67,12 +67,14 @@ class LicenseService
         LicensePlan $plan,
         string $billingCycle = 'monthly',
         ?int $customDays = null,
-        ?User $actor = null
+        ?User $actor = null,
+        ?Subscription $existingSubscription = null
     ): array {
         $plainKey = $this->generatePlainKey();
-        $days = $customDays ?? LicensePlan::daysForCycle($billingCycle);
         $now = now();
-        $expiresAt = $now->copy()->addDays($days);
+        $isLifetime = $billingCycle === 'lifetime' && $customDays === null;
+        $days = $customDays ?? LicensePlan::daysForCycle($billingCycle);
+        $expiresAt = $isLifetime ? null : $now->copy()->addDays($days);
         $crypto = $this->crypto();
         $normalizedKey = strtoupper($plainKey);
 
@@ -87,8 +89,8 @@ class LicenseService
             'entitlements' => $plan->effectiveEntitlements(),
         ];
 
-        $license = DB::transaction(function () use ($shop, $plan, $billingCycle, $normalizedKey, $now, $expiresAt, $actor, $crypto, $entitlementsSnapshot) {
-            $subscription = Subscription::create([
+        $license = DB::transaction(function () use ($shop, $plan, $billingCycle, $normalizedKey, $now, $expiresAt, $actor, $crypto, $entitlementsSnapshot, $existingSubscription) {
+            $subscription = $existingSubscription ?? Subscription::create([
                 'shop_id' => $shop->id,
                 'plan_id' => $plan->id,
                 'plan_version' => (int) ($plan->version ?? 1),
@@ -480,21 +482,28 @@ class LicenseService
         LicensePlan $plan,
         string $billingCycle = 'monthly',
         ?int $customDays = null,
-        ?User $actor = null
+        ?User $actor = null,
+        ?int $newSubscriptionId = null
     ): License {
+        $isLifetime = $billingCycle === 'lifetime' && $customDays === null;
         $days = $customDays ?? LicensePlan::daysForCycle($billingCycle);
         $previousExpiry = $license->expires_at;
-        $baseDate = ($previousExpiry && $previousExpiry->isFuture()) ? $previousExpiry->copy() : now();
-        $newExpiry = $baseDate->addDays($days);
+        if ($isLifetime) {
+            $newExpiry = null;
+        } else {
+            $baseDate = ($previousExpiry && $previousExpiry->isFuture()) ? $previousExpiry->copy() : now();
+            $newExpiry = $baseDate->addDays($days);
+        }
         $amount = $plan->priceForCycle($billingCycle);
 
-        return DB::transaction(function () use ($license, $plan, $billingCycle, $previousExpiry, $newExpiry, $amount, $actor) {
+        return DB::transaction(function () use ($license, $plan, $billingCycle, $previousExpiry, $newExpiry, $amount, $actor, $newSubscriptionId) {
             /** @var License $lockedLicense */
             $lockedLicense = License::lockForUpdate()->findOrFail($license->id);
 
             $lockedLicense->update([
                 'plan_id' => $plan->id,
                 'plan_version' => (int) ($plan->version ?? 1),
+                'subscription_id' => $newSubscriptionId ?? $lockedLicense->subscription_id,
                 'type' => $billingCycle,
                 'status' => License::STATUS_ACTIVE,
                 'max_devices' => $plan->max_devices,
@@ -506,10 +515,12 @@ class LicenseService
                 'expires_at' => $newExpiry,
             ]);
 
-            if ($lockedLicense->subscription_id) {
-                Subscription::where('id', $lockedLicense->subscription_id)->update([
+            $subIdToSync = $newSubscriptionId ?? $lockedLicense->subscription_id;
+            if ($subIdToSync) {
+                Subscription::where('id', $subIdToSync)->update([
                     'plan_id' => $plan->id,
                     'plan_version' => (int) ($plan->version ?? 1),
+                    'billing_cycle' => $billingCycle,
                     'status' => Subscription::STATUS_ACTIVE,
                     'ends_at' => $newExpiry,
                 ]);
@@ -533,13 +544,13 @@ class LicenseService
                     'plan' => $plan->slug,
                     'plan_version' => (int) ($plan->version ?? 1),
                     'cycle' => $billingCycle,
-                    'new_expires_at' => $newExpiry->toIso8601String(),
+                    'new_expires_at' => $newExpiry?->toIso8601String(),
                 ],
                 'created_at' => now(),
             ]);
 
             AuditLog::record('license.renewed', $actor, $lockedLicense, null, [
-                'new_expires_at' => $newExpiry->toIso8601String(),
+                'new_expires_at' => $newExpiry?->toIso8601String(),
                 'plan_version' => (int) ($plan->version ?? 1),
             ]);
 
@@ -605,5 +616,59 @@ class LicenseService
 
             return $issued;
         });
+    }
+
+    /**
+     * Mark overdue licenses and subscriptions as EXPIRED (never expiring lifetime grants).
+     */
+    public function syncExpiredLicenses(?int $shopId = null): int
+    {
+        $now = now();
+        $expiredCount = 0;
+
+        $overdueLicenses = License::query()
+            ->when($shopId !== null, fn ($q) => $q->where('shop_id', $shopId))
+            ->whereIn('status', [
+                License::STATUS_ACTIVE,
+                License::STATUS_PENDING_ACTIVATION,
+                License::STATUS_TRANSFER_PENDING_ACTIVATION,
+            ])
+            ->where('type', '!=', 'lifetime')
+            ->whereNotNull('expires_at')
+            ->where('expires_at', '<=', $now)
+            ->get();
+
+        foreach ($overdueLicenses as $license) {
+            $updated = License::where('id', $license->id)
+                ->whereIn('status', [
+                    License::STATUS_ACTIVE,
+                    License::STATUS_PENDING_ACTIVATION,
+                    License::STATUS_TRANSFER_PENDING_ACTIVATION,
+                ])
+                ->update(['status' => License::STATUS_EXPIRED]);
+
+            if ($updated > 0) {
+                $expiredCount++;
+                LicenseEvent::create([
+                    'license_id' => $license->id,
+                    'event_type' => 'license.expired',
+                    'actor_id' => null,
+                    'metadata' => [
+                        'expired_at' => $license->expires_at?->toIso8601String(),
+                    ],
+                    'created_at' => $now,
+                ]);
+            }
+        }
+
+        Subscription::query()
+            ->when($shopId !== null, fn ($q) => $q->where('shop_id', $shopId))
+            ->where('status', Subscription::STATUS_ACTIVE)
+            ->where('billing_cycle', '!=', 'lifetime')
+            ->whereNotNull('ends_at')
+            ->where('ends_at', '<=', $now)
+            ->update(['status' => Subscription::STATUS_EXPIRED]);
+
+        return $expiredCount;
     }
 }

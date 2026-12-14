@@ -44,11 +44,11 @@
     <div class="md-card p-4 mb-4 border-start border-4 border-success bg-success-subtle bg-opacity-25">
         <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
             <div>
-                <span class="badge bg-success mb-2">FREE {{ $availableDemoPlan->demo_days }}-DAY DEMO AVAILABLE</span>
+                <span class="badge bg-success mb-2">FREE {{ (int) ($availableDemoPlan->demo_days ?? 14) }}-DAY DEMO AVAILABLE</span>
                 <h5 class="fw-bold mb-1">Claim Your Free {{ $availableDemoPlan->name }} Plan</h5>
                 <p class="text-muted small mb-0">
-                    Start printing immediately with {{ $availableDemoPlan->max_devices }} Windows Agent(s),
-                    {{ $availableDemoPlan->max_printers }} Printer(s), and {{ $availableDemoPlan->max_monthly_orders }} monthly orders.
+                    {{ $availableDemoPlan->resolvedDescription() }}
+                    ({{ $availableDemoPlan->max_devices }} Windows Agent(s), {{ $availableDemoPlan->max_printers }} Printer(s), {{ $availableDemoPlan->max_monthly_orders }} monthly orders).
                     Your demo license code will be generated instantly.
                 </p>
             </div>

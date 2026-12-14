@@ -32,6 +32,14 @@ class CustomerPortalController extends Controller
             abort(403, collect($e->errors())->flatten()->first() ?: 'This shop printing portal is currently unavailable.');
         }
 
+        if ($shop->isCurrentlyClosed()) {
+            $shopHours = $shop->getScheduleSettings();
+            $openTimeFormatted = Shop::formatTime12h($shopHours['open_time']);
+            $closeTimeFormatted = Shop::formatTime12h($shopHours['close_time']);
+
+            return view('customer.shop-closed', compact('shop', 'shopHours', 'openTimeFormatted', 'closeTimeFormatted'));
+        }
+
         $shop->increment('qr_scans_count');
         $this->pricingService->ensureDefaultRules($shop);
 

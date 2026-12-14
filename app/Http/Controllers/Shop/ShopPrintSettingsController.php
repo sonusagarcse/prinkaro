@@ -53,6 +53,7 @@ class ShopPrintSettingsController extends Controller
             'passport_a4_counts' => ['nullable', 'string', 'max:50'],
             'photos_per_row' => ['nullable', 'integer', 'min:0', 'max:20'],
             'passport_a3_counts' => ['nullable', 'string', 'max:50'],
+            'passport_4x6_counts' => ['nullable', 'string', 'max:50'],
             'photo_width_mm' => ['required', 'numeric', 'min:20', 'max:100'],
             'photo_height_mm' => ['required', 'numeric', 'min:20', 'max:120'],
             'spacing_mm' => ['required', 'numeric', 'min:0', 'max:20'],
@@ -60,11 +61,12 @@ class ShopPrintSettingsController extends Controller
             'cutting_gap_mm' => ['required', 'numeric', 'min:0', 'max:10'],
             'price_per_sheet_a4' => ['nullable', 'numeric', 'min:0', 'max:1000'],
             'price_per_sheet_a3' => ['nullable', 'numeric', 'min:0', 'max:2000'],
+            'price_per_sheet_4x6' => ['nullable', 'numeric', 'min:0', 'max:1000'],
             'passport_pricing_mode' => ['nullable', 'in:per_sheet,per_photo'],
             'price_per_photo' => ['nullable', 'numeric', 'min:0', 'max:1000'],
             'id_card_price' => ['nullable', 'numeric', 'min:0', 'max:2000'],
             'passport_enabled_sizes' => ['nullable', 'array'],
-            'passport_enabled_sizes.*' => ['in:A4,A3'],
+            'passport_enabled_sizes.*' => ['in:A4,A3,4x6'],
         ]);
 
         $printerId = $validated['default_printer_id'] ?? null;
@@ -84,17 +86,36 @@ class ShopPrintSettingsController extends Controller
             return !empty($nums) ? $nums : $fallback;
         };
 
-        $enabledSizes = array_values(array_intersect(['A4', 'A3'], $validated['passport_enabled_sizes'] ?? []));
+        $a4Raw = trim((string) ($validated['passport_a4_counts'] ?? ''));
+        $a4Counts = $request->has('passport_a4_counts') && $a4Raw === ''
+            ? []
+            : $parseCounts($a4Raw, [2, 4, 6, 9]);
+        $a3Raw = trim((string) ($validated['passport_a3_counts'] ?? ''));
+        $a3Counts = $request->has('passport_a3_counts') && $a3Raw === ''
+            ? []
+            : $parseCounts($a3Raw, [8]);
+        $x46Raw = trim((string) ($validated['passport_4x6_counts'] ?? ''));
+        $x46Counts = $x46Raw === '' ? [] : $parseCounts($x46Raw, [4, 6]);
+
+        $enabledSizes = array_values(array_intersect(['A4', 'A3', '4x6'], $validated['passport_enabled_sizes'] ?? []));
+        if (empty($enabledSizes)) {
+            $enabledSizes = [];
+            if (!empty($a4Counts)) $enabledSizes[] = 'A4';
+            if (!empty($a3Counts)) $enabledSizes[] = 'A3';
+            if (!empty($x46Counts)) $enabledSizes[] = '4x6';
+            if (empty($enabledSizes)) $enabledSizes = ['A4'];
+        }
         $shop->loadMissing('settings');
         $existingPassport = $shop->settings
             ? $shop->settings->effectivePassportConfig()
             : ShopSetting::defaultPassportConfig();
 
         $passportConfig = [
-            'enabled_sizes' => !empty($enabledSizes) ? $enabledSizes : ['A4', 'A3'],
+            'enabled_sizes' => $enabledSizes,
             'counts_by_size' => [
-                'A4' => $parseCounts($validated['passport_a4_counts'] ?? null, [2, 4, 6, 9]),
-                'A3' => $parseCounts($validated['passport_a3_counts'] ?? null, [8]),
+                'A4' => $a4Counts,
+                'A3' => $a3Counts,
+                '4x6' => $x46Counts,
             ],
             'photo_width_mm' => (float) $validated['photo_width_mm'],
             'photos_per_row' => (int) ($validated['photos_per_row'] ?? 0),
@@ -110,6 +131,7 @@ class ShopPrintSettingsController extends Controller
             'price_per_sheet' => [
                 'A4' => (float) ($validated['price_per_sheet_a4'] ?? ($existingPassport['price_per_sheet']['A4'] ?? 30)),
                 'A3' => (float) ($validated['price_per_sheet_a3'] ?? ($existingPassport['price_per_sheet']['A3'] ?? 60)),
+                '4x6' => (float) ($validated['price_per_sheet_4x6'] ?? ($existingPassport['price_per_sheet']['4x6'] ?? 20)),
             ],
         ];
 
