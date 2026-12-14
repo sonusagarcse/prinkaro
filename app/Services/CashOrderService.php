@@ -318,6 +318,12 @@ class CashOrderService
                 throw ValidationException::withMessages(['license' => 'Active shop license is required before approving print jobs.']);
             }
 
+            if ($shop->isAgentOfflineForPrinting()) {
+                throw ValidationException::withMessages([
+                    'agent' => 'Windows Print Agent is currently OFFLINE. Please start EazyPrynt Agent on your counter PC before approving this cash order.',
+                ]);
+            }
+
             $now = now();
             $oldApproval = $locked->approval_status;
 

@@ -109,8 +109,9 @@ class CashOrderController extends Controller
         $document = $order->items->first()?->document;
         $hasRendered = $document && !empty($document->rendered_pdf_path) && Storage::disk('local')->exists($document->rendered_pdf_path);
         $documentAvailable = $hasRendered || ($document && $document->stored_path && Storage::disk('local')->exists($document->stored_path));
+        $agentOffline = $shop->isAgentOfflineForPrinting();
 
-        return view('shop.cash-orders.show', compact('shop', 'order', 'document', 'documentAvailable'));
+        return view('shop.cash-orders.show', compact('shop', 'order', 'document', 'documentAvailable', 'agentOffline'));
     }
 
     public function previewDocument(Request $request, Order $order, Document $document): StreamedResponse

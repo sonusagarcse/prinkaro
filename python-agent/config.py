@@ -17,7 +17,7 @@ except ImportError:
 
 
 APP_NAME = "EazyPrynt Agent"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 # Optional build-time pinned root ECDSA public keys {key_id: pem}
 PINNED_PUBLIC_KEYS: dict[str, str] = {}
 

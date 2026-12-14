@@ -669,7 +669,8 @@
     @php
         $onlineEnabled = (bool) ($shop->settings?->online_payment_enabled ?? true);
         $cashEnabled = (bool) ($shop->settings?->cash_payment_enabled ?? false);
-        $onlineAvailable = $onlineEnabled && ($gatewayEnabled ?? true);
+        $isAgentOffline = (bool) ($agentOffline ?? false);
+        $onlineAvailable = $onlineEnabled && ($gatewayEnabled ?? true) && !$isAgentOffline;
         $defaultPayMode = $onlineAvailable ? 'online' : ($cashEnabled ? 'cash' : ($onlineEnabled ? 'online' : ''));
     @endphp
     <div class="md-card" id="checkoutCard">
@@ -688,13 +689,18 @@
             <div class="row g-2 mb-3">
                 @if($onlineEnabled)
                     <div class="{{ $cashEnabled ? 'col-6' : 'col-12' }}">
-                        <button type="button" class="mode-btn position-relative h-100 {{ $defaultPayMode === 'online' ? 'active' : '' }}" data-paymode="online" onclick="selectPaymentMode('online')">
-                            <span class="position-absolute top-0 end-0 m-2 badge rounded-pill shadow-sm" style="background: #FF6A00; color: #fff; font-size: 0.6rem; letter-spacing: 0.04em;">
-                                <i class="bi bi-lightning-charge-fill me-1"></i>FAST
+                        <button type="button"
+                                id="onlinePayModeBtn"
+                                class="mode-btn position-relative h-100 {{ $defaultPayMode === 'online' ? 'active' : '' }}"
+                                data-paymode="online"
+                                @disabled($isAgentOffline)
+                                onclick="selectPaymentMode('online')">
+                            <span class="position-absolute top-0 end-0 m-2 badge rounded-pill shadow-sm" style="background: {{ $isAgentOffline ? '#64748b' : '#FF6A00' }}; color: #fff; font-size: 0.6rem; letter-spacing: 0.04em;">
+                                <i class="bi {{ $isAgentOffline ? 'bi-wifi-off' : 'bi-lightning-charge-fill' }} me-1"></i>{{ $isAgentOffline ? 'OFFLINE' : 'FAST' }}
                             </span>
-                            <i class="bi bi-credit-card-2-front fs-4 d-block mb-1 text-primary"></i>
+                            <i class="bi bi-credit-card-2-front fs-4 d-block mb-1 {{ $isAgentOffline ? 'text-muted' : 'text-primary' }}"></i>
                             <div class="fw-bold small">Online Payment</div>
-                            <div class="text-muted" style="font-size: 0.72rem;">Pay securely online &bull; Auto-print after payment</div>
+                            <div class="text-muted" style="font-size: 0.72rem;">{{ $isAgentOffline ? 'Paused while counter PC is offline' : 'Pay securely online • Auto-print after payment' }}</div>
                         </button>
                     </div>
                 @endif
@@ -713,6 +719,11 @@
                 <div class="alert alert-warning small mb-3">
                     <i class="bi bi-exclamation-circle me-1"></i>
                     Online payment gateway is currently disabled by administrator.{{ $cashEnabled ? ' Please select Cash Payment.' : '' }}
+                </div>
+            @elseif($isAgentOffline && $onlineEnabled)
+                <div class="alert alert-warning small mb-3">
+                    <i class="bi bi-pc-display-horizontal me-1"></i>
+                    <strong>Counter Print Agent Offline:</strong> Online payment is temporarily paused so your payment is not held up while the shop PC is off.{{ $cashEnabled ? ' Please select Cash Payment at counter.' : ' Please ask the shopkeeper to start EazyPrynt Agent.' }}
                 </div>
             @endif
             <div id="priceError" class="alert alert-danger small d-none"></div>
@@ -2160,6 +2171,14 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
     if (!res.ok || !json.success) {
         errBox.textContent = json.message || 'Could not initiate order.';
         errBox.classList.remove('d-none');
+        errBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (json.agent_offline) {
+            const onlineBtn = document.getElementById('onlinePayModeBtn');
+            if (onlineBtn) {
+                onlineBtn.disabled = true;
+                onlineBtn.classList.remove('active');
+            }
+        }
         btn.disabled = false;
         return;
     }

@@ -240,10 +240,47 @@ class AgentController extends Controller
         ]);
     }
 
+    public function disconnect(Request $request): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        /** @var LicenseDevice|null $device */
+        $device = $request->attributes->get('current_device');
+
+        if ($device) {
+            PrintAgent::where('shop_id', $shop->id)
+                ->where('license_device_id', $device->id)
+                ->update(['status' => PrintAgent::STATUS_OFFLINE]);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Agent marked offline.',
+        ]);
+    }
+
+    private function touchAgentPresence(Shop $shop, ?LicenseDevice $device): void
+    {
+        if (!$device) {
+            return;
+        }
+
+        $device->forceFill(['last_seen_at' => now()])->save();
+        PrintAgent::where('shop_id', $shop->id)
+            ->where('license_device_id', $device->id)
+            ->update([
+                'status' => PrintAgent::STATUS_ONLINE,
+                'last_heartbeat_at' => now(),
+            ]);
+    }
+
     public function cashOrders(Request $request): JsonResponse
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
+        /** @var LicenseDevice|null $device */
+        $device = $request->attributes->get('current_device');
+        $this->touchAgentPresence($shop, $device);
 
         $orders = Order::with(['items.document', 'customer'])
             ->where('shop_id', $shop->id)
@@ -473,6 +510,9 @@ class AgentController extends Controller
         $shop = $request->attributes->get('current_shop');
         /** @var License $license */
         $license = $request->attributes->get('current_license');
+        /** @var LicenseDevice|null $device */
+        $device = $request->attributes->get('current_device');
+        $this->touchAgentPresence($shop, $device);
         $shop->loadMissing('settings');
 
         $autoPrint = $shop->settings?->auto_print_enabled ?? true;

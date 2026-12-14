@@ -405,4 +405,95 @@ class DualPaymentCashAndRevenueTest extends TestCase
             ->assertJsonPath('summary.today_online_revenue', 50)
             ->assertJsonPath('summary.today_refunds', 50);
     }
+
+    public function test_offline_agent_blocks_online_checkout_and_cash_approval_until_agent_online(): void
+    {
+        $ctx = $this->createShopContext('Offline Guard Cafe', true, true);
+        SystemSetting::setValue('razorpay_enabled', '1', 'razorpay');
+
+        $agent = \App\Models\PrintAgent::create([
+            'shop_id' => $ctx['shop']->id,
+            'name' => 'Counter PC',
+            'version' => '1.1.1',
+            'status' => \App\Models\PrintAgent::STATUS_OFFLINE,
+            'last_heartbeat_at' => now()->subMinutes(10),
+        ]);
+
+        // Portal shows offline warning when registered agent is offline
+        $this->get('/shop/' . $ctx['shop']->slug)
+            ->assertOk()
+            ->assertSee('Counter Print Agent Offline');
+
+        // Online checkout blocked (422) while agent is offline
+        $this->postJson('/api/v1/orders', [
+            'shop_slug' => $ctx['shop']->slug,
+            'document_id' => $ctx['doc']->id,
+            'upload_token' => $ctx['doc']->uploadToken(),
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 1,
+            'payment_mode' => Order::MODE_ONLINE,
+        ])->assertStatus(422)
+          ->assertJsonPath('success', false)
+          ->assertSee('Counter Print Agent is currently offline');
+
+        // Cash order creation still works (creates PENDING_APPROVAL), but approval is blocked while agent is offline
+        $cashRes = $this->postJson('/api/v1/orders', [
+            'shop_slug' => $ctx['shop']->slug,
+            'document_id' => $ctx['doc']->id,
+            'upload_token' => $ctx['doc']->uploadToken(),
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 1,
+            'payment_mode' => Order::MODE_CASH,
+        ])->assertCreated();
+
+        $orderId = $cashRes->json('data.order_id');
+        $order = Order::findOrFail($orderId);
+
+        $this->actingAs($ctx['owner'])
+            ->post(route('shop.cash-orders.approve', $order))
+            ->assertSessionHasErrors('agent');
+        $this->assertSame(Order::APPROVAL_PENDING, $order->fresh()->approval_status);
+
+        // Once agent comes online with fresh heartbeat, cash approval & online checkout succeed
+        $agent->update([
+            'status' => \App\Models\PrintAgent::STATUS_ONLINE,
+            'last_heartbeat_at' => now(),
+        ]);
+
+        // If heartbeat is older than 20s (agent closed abruptly), it is immediately treated as offline
+        $agent->update([
+            'status' => \App\Models\PrintAgent::STATUS_ONLINE,
+            'last_heartbeat_at' => now()->subSeconds(25),
+        ]);
+        $this->postJson('/api/v1/orders', [
+            'shop_slug' => $ctx['shop']->slug,
+            'document_id' => $ctx['doc']->id,
+            'upload_token' => $ctx['doc']->uploadToken(),
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 1,
+            'payment_mode' => Order::MODE_ONLINE,
+        ])->assertStatus(422)
+          ->assertJsonPath('agent_offline', true);
+
+        $this->actingAs($ctx['owner'])
+            ->post(route('shop.cash-orders.approve', $order))
+            ->assertSessionHasErrors('agent');
+
+        // Back online -> cash approval succeeds
+        $agent->update([
+            'status' => \App\Models\PrintAgent::STATUS_ONLINE,
+            'last_heartbeat_at' => now(),
+        ]);
+
+        $this->actingAs($ctx['owner'])
+            ->post(route('shop.cash-orders.approve', $order))
+            ->assertRedirect();
+        $this->assertSame(Order::APPROVAL_APPROVED, $order->fresh()->approval_status);
+    }
 }

@@ -332,10 +332,22 @@
             @endif
 
             @if($isPending)
+                @if(!empty($agentOffline))
+                    <div class="alert alert-danger small py-2 mb-3">
+                        <i class="bi bi-pc-display-horizontal me-1"></i>
+                        <strong>Print Agent Offline:</strong> Start <strong>EazyPrynt Agent</strong> on your counter PC before approving this order.
+                    </div>
+                @endif
                 @if($documentAvailable)
-                    <button type="button" class="btn btn-success w-100 fw-bold py-2 mb-2" data-bs-toggle="modal" data-bs-target="#approveCashModal">
-                        <i class="bi bi-cash-coin me-1"></i> Cash Received &amp; Approve Print
-                    </button>
+                    <form method="POST" action="{{ route('shop.cash-orders.approve', $order) }}" class="mb-2">
+                        @csrf
+                        <button type="submit"
+                                class="btn btn-success w-100 fw-bold py-2"
+                                @disabled(!empty($agentOffline))
+                                onclick="this.disabled=true;this.innerHTML='<span class=\'spinner-border spinner-border-sm me-1\'></span> Approving...';this.form.submit();">
+                            <i class="bi bi-cash-coin me-1"></i> Cash Received &amp; Approve Print
+                        </button>
+                    </form>
                 @endif
                 <button type="button" class="btn btn-outline-danger w-100 fw-semibold" data-bs-toggle="modal" data-bs-target="#rejectCashModal">
                     <i class="bi bi-x-circle me-1"></i> Reject Order
@@ -371,30 +383,6 @@
         </div>
     </div>
 </div>
-
-@if($isPending && $documentAvailable)
-<div class="modal fade" id="approveCashModal" tabindex="-1">
-    <div class="modal-dialog modal-dialog-centered">
-        <form method="POST" action="{{ route('shop.cash-orders.approve', $order) }}" class="modal-content">
-            @csrf
-            <div class="modal-header">
-                <h5 class="modal-title fw-bold">Confirm Cash Collection</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body">
-                <p class="mb-2">Confirm you have physically collected <strong>₹{{ number_format((float) $order->total_amount, 2) }}</strong> in cash for Print Code <strong>{{ $order->print_code }}</strong>.</p>
-                <div class="alert alert-info small mb-0">
-                    Clicking confirm immediately marks this order as <strong>Paid</strong>, records Today's Cash Revenue, and sends the print job to your Windows Print Agent.
-                </div>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
-                <button type="submit" class="btn btn-success fw-bold">Confirm Cash Received &amp; Print</button>
-            </div>
-        </form>
-    </div>
-</div>
-@endif
 
 @if($isPending)
 <div class="modal fade" id="rejectCashModal" tabindex="-1">

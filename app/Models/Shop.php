@@ -185,6 +185,25 @@ class Shop extends Model
         return url('/shop/' . $this->slug);
     }
 
+    public function hasOnlineAgent(int $staleSeconds = 20): bool
+    {
+        return $this->printAgents()
+            ->where('status', PrintAgent::STATUS_ONLINE)
+            ->whereNotNull('last_heartbeat_at')
+            ->where('last_heartbeat_at', '>=', now()->subSeconds($staleSeconds))
+            ->exists();
+    }
+
+    public function isAgentOfflineForPrinting(int $staleSeconds = 20): bool
+    {
+        // Only enforce when the shop has at least one registered Print Agent.
+        if (!$this->printAgents()->exists()) {
+            return false;
+        }
+
+        return !$this->hasOnlineAgent($staleSeconds);
+    }
+
     /**
      * Per-shop opening & closing schedule stored in opening_hours JSON column.
      *

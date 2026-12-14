@@ -8,6 +8,7 @@ use App\Services\PassportPhotoService;
 use App\Services\PricingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\View\View;
 
 class CustomerPortalController extends Controller
@@ -16,14 +17,28 @@ class CustomerPortalController extends Controller
     {
     }
 
-    public function show(string $slug): View
+    public function show(string $slug): View|Response
     {
         $shop = Shop::with(['settings', 'printers.capabilities'])
             ->where('slug', $slug)
             ->firstOrFail();
 
-        if ($shop->status !== Shop::STATUS_ACTIVE || !$shop->qr_enabled) {
+        if ($shop->status !== Shop::STATUS_ACTIVE) {
             abort(403, 'This shop printing portal is currently unavailable.');
+        }
+
+        if (!$shop->qr_enabled) {
+            $shopHours = $shop->getScheduleSettings();
+            $openTimeFormatted = Shop::formatTime12h($shopHours['open_time']);
+            $closeTimeFormatted = Shop::formatTime12h($shopHours['close_time']);
+
+            return response()->view('customer.shop-closed', [
+                'shop' => $shop,
+                'shopHours' => $shopHours,
+                'openTimeFormatted' => $openTimeFormatted,
+                'closeTimeFormatted' => $closeTimeFormatted,
+                'closedMode' => 'qr_disabled',
+            ], 403);
         }
 
         try {
@@ -65,8 +80,9 @@ class CustomerPortalController extends Controller
         }
 
         $gatewayEnabled = \App\Services\SiteSettingsService::isGatewayEnabled();
+        $agentOffline = $shop->isAgentOfflineForPrinting();
 
-        return view('customer.portal', compact('shop', 'rules', 'printers', 'services', 'duplexAvailability', 'duplexLabel', 'duplexEta', 'gatewayEnabled'));
+        return view('customer.portal', compact('shop', 'rules', 'printers', 'services', 'duplexAvailability', 'duplexLabel', 'duplexEta', 'gatewayEnabled', 'agentOffline'));
     }
 
     public function passportPreview(Request $request, string $slug, PassportPhotoService $passportService): JsonResponse

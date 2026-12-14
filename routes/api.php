@@ -43,6 +43,7 @@ Route::prefix('v1')->group(function () {
 
         Route::post('/agent/connect', [AgentController::class, 'connect']);
         Route::post('/agent/heartbeat', [AgentController::class, 'heartbeat']);
+        Route::post('/agent/disconnect', [AgentController::class, 'disconnect']);
         Route::get('/agent/cash-orders', [AgentController::class, 'cashOrders']);
         Route::post('/agent/cash-orders/{order}/approve', [AgentController::class, 'approveCashOrder']);
         Route::post('/agent/cash-orders/{order}/reject', [AgentController::class, 'rejectCashOrder']);

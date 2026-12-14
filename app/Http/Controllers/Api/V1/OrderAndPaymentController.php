@@ -87,6 +87,14 @@ class OrderAndPaymentController extends Controller
             return response()->json(['success' => false, 'message' => 'Online payment is disabled for this shop.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
+        if ($paymentMode === Order::MODE_ONLINE && $shop->isAgentOfflineForPrinting()) {
+            return response()->json([
+                'success' => false,
+                'agent_offline' => true,
+                'message' => 'Counter Print Agent is currently offline. Online payment is paused until the shop PC is online.' . ($cashOn ? ' Please choose Cash Payment at counter.' : ''),
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
         if ($paymentMode === Order::MODE_CASH && !$cashOn) {
             return response()->json(['success' => false, 'message' => 'Cash payment is disabled for this shop.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }

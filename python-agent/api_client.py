@@ -191,6 +191,12 @@ class PrintKaroApiClient:
             },
         )
 
+    def send_disconnect(self) -> None:
+        try:
+            self._request("POST", "/agent/disconnect")
+        except Exception:
+            pass
+
     def fetch_jobs(self) -> list[dict[str, Any]]:
         res = self._request("GET", "/agent/jobs")
         return res.get("data", [])

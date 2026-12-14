@@ -1,10 +1,13 @@
+@php
+    $isQrDisabled = ($closedMode ?? 'hours') === 'qr_disabled';
+@endphp
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
-    <title>{{ $shop->name }} – Currently Closed | {{ $brandName ?? 'EazyPrynt' }}</title>
+    <title>{{ $shop->name }} – {{ $isQrDisabled ? 'Online Orders Paused' : 'Currently Closed' }} | {{ $brandName ?? 'EazyPrynt' }}</title>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
@@ -101,6 +104,12 @@
             background-clip: text;
             -webkit-text-fill-color: transparent;
             animation: closedShimmer 3.2s linear infinite;
+        }
+        .closed-big.is-qr-paused {
+            font-size: 1.45rem;
+            letter-spacing: 0.01em;
+            line-height: 1.25;
+            padding: 4px 4px;
         }
         .shop-box {
             display: flex;
@@ -310,13 +319,13 @@
                     <path d="M128 30 H150 L154 64 H128 Z" fill="#FF6A00"/>
                     <path d="M170 30 H190 L204 64 H180 Z" fill="#FF6A00"/>
 
-                    <!-- Swinging Hanging CLOSED Sign -->
+                    <!-- Swinging Hanging Sign -->
                     <circle cx="130" cy="42" r="5" fill="#FF6A00"/>
                     <g class="anim-swing-sign">
                         <line x1="130" y1="42" x2="96" y2="69" stroke="#FF8A3D" stroke-width="3" stroke-linecap="round"/>
                         <line x1="130" y1="42" x2="164" y2="69" stroke="#FF8A3D" stroke-width="3" stroke-linecap="round"/>
                         <rect x="82" y="66" width="96" height="34" rx="10" fill="#0B3B8C" stroke="#FF6A00" stroke-width="2.5"/>
-                        <text x="130" y="89" text-anchor="middle" fill="#ffffff" font-family="Plus Jakarta Sans, sans-serif" font-weight="800" font-size="16" letter-spacing="1.5">CLOSED</text>
+                        <text x="130" y="89" text-anchor="middle" fill="#ffffff" font-family="Plus Jakarta Sans, sans-serif" font-weight="800" font-size="16" letter-spacing="1.5">{{ $isQrDisabled ? 'PAUSED' : 'CLOSED' }}</text>
                     </g>
 
                     <!-- Plants -->
@@ -332,11 +341,13 @@
     <div class="closed-card">
         <div class="status-pill">
             <span class="live-dot"></span>
-            <span>This Shop is Currently</span>
+            <span>{{ $isQrDisabled ? 'Online QR Portal Paused' : 'This Shop is Currently' }}</span>
         </div>
         <div>
             <div class="closed-highlight-wrap">
-                <div class="closed-big">CLOSED</div>
+                <div class="closed-big {{ $isQrDisabled ? 'is-qr-paused' : '' }}">
+                    {{ $isQrDisabled ? 'Currently not accepting Online Orders' : 'CLOSED' }}
+                </div>
             </div>
         </div>
 
@@ -353,40 +364,42 @@
             </div>
         </div>
 
-        <div class="time-grid">
-            <div class="time-card">
-                <div class="time-clock" style="background:#E8F1FF;color:#0B3B8C;border:2px solid #bfdbfe;">
-                    <i class="bi bi-clock"></i>
+        @if(!$isQrDisabled || !empty($shopHours['schedule_enabled']))
+            <div class="time-grid">
+                <div class="time-card">
+                    <div class="time-clock" style="background:#E8F1FF;color:#0B3B8C;border:2px solid #bfdbfe;">
+                        <i class="bi bi-clock"></i>
+                    </div>
+                    <div>
+                        <div class="text-muted" style="font-size:0.72rem;font-weight:600;">Opening Time</div>
+                        <span class="time-badge-open">{{ $openTimeFormatted }}</span>
+                    </div>
                 </div>
-                <div>
-                    <div class="text-muted" style="font-size:0.72rem;font-weight:600;">Opening Time</div>
-                    <span class="time-badge-open">{{ $openTimeFormatted }}</span>
+                <div class="time-card">
+                    <div class="time-clock" style="background:#fff7ed;color:#FF6A00;border:2px solid #fed7aa;">
+                        <i class="bi bi-clock-history"></i>
+                    </div>
+                    <div>
+                        <div class="text-muted" style="font-size:0.72rem;font-weight:600;">Closing Time</div>
+                        <span class="time-badge-close">{{ $closeTimeFormatted }}</span>
+                    </div>
                 </div>
             </div>
-            <div class="time-card">
-                <div class="time-clock" style="background:#fff7ed;color:#FF6A00;border:2px solid #fed7aa;">
-                    <i class="bi bi-clock-history"></i>
-                </div>
-                <div>
-                    <div class="text-muted" style="font-size:0.72rem;font-weight:600;">Closing Time</div>
-                    <span class="time-badge-close">{{ $closeTimeFormatted }}</span>
-                </div>
-            </div>
-        </div>
+        @endif
 
         <div class="back-soon-box">
             <div style="width:40px;height:40px;border-radius:12px;background:#E8F1FF;color:#0B3B8C;display:inline-flex;align-items:center;justify-content:center;font-size:1.15rem;flex-shrink:0;">
-                <i class="bi bi-calendar2-week"></i>
+                <i class="bi {{ $isQrDisabled ? 'bi-qr-code' : 'bi-calendar2-week' }}"></i>
             </div>
             <div>
                 <div class="fw-bold d-flex align-items-center gap-2 flex-wrap" style="font-size:0.92rem;color:#0B3B8C;">
-                    <span>We will be back soon!</span>
-                    @if(empty($shopHours['sunday_open']) && now('Asia/Kolkata')->isSunday())
+                    <span>{{ $isQrDisabled ? 'Online QR Orders Temporarily Disabled' : 'We will be back soon!' }}</span>
+                    @if(!$isQrDisabled && empty($shopHours['sunday_open']) && now('Asia/Kolkata')->isSunday())
                         <span class="badge rounded-pill" style="background:#ffedd5;color:#c2410c;font-size:0.68rem;">Sunday Closed</span>
                     @endif
                 </div>
                 <div class="small text-muted" style="font-size:0.78rem;">
-                    {{ $shopHours['closed_note'] ?? 'Please visit again during our working hours.' }}
+                    {{ $isQrDisabled ? 'Please visit the counter directly or contact the shopkeeper to place your print order.' : ($shopHours['closed_note'] ?? 'Please visit again during our working hours.') }}
                 </div>
             </div>
         </div>

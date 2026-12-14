@@ -53,6 +53,7 @@ class AgentWorker(QThread):
         self.job_store = job_store
         self.logger = logger
         self._running = True
+        self._stop_event = threading.Event()
         self._force_connect = False
         self._update_checked = False
         self._active_jobs_count = 0
@@ -255,6 +256,7 @@ class AgentWorker(QThread):
 
     def stop(self) -> None:
         self._running = False
+        self._stop_event.set()
 
     def run(self) -> None:
         self._cleanup_stale_temp_files()
@@ -271,14 +273,14 @@ class AgentWorker(QThread):
             while self._running:
                 if not self.license_mgr.is_activated():
                     self.status_changed.emit("Not Activated")
-                    time.sleep(2)
+                    self._stop_event.wait(2)
                     continue
 
                 valid, reason = self.license_mgr.verify_or_offline_grace()
                 if not valid:
                     self.status_changed.emit(f"License Blocked: {reason}")
                     connected = False
-                    time.sleep(10)
+                    self._stop_event.wait(10)
                     continue
 
                 now = time.time()
@@ -324,7 +326,7 @@ class AgentWorker(QThread):
                         self.status_changed.emit(f"Offline ({reason})")
                         self.log_message.emit(f"Sync/Connect failed: {exc}")
                         self.logger.warning(f"Connect failed: {exc}")
-                        time.sleep(self.config.poll_interval_sec)
+                        self._stop_event.wait(self.config.poll_interval_sec)
                         continue
 
                 now = time.time()
@@ -389,8 +391,13 @@ class AgentWorker(QThread):
                         self.logger.warning(f"Job poll failed: {exc}")
                         connected = False
 
-                time.sleep(self.config.poll_interval_sec)
+                self._stop_event.wait(self.config.poll_interval_sec)
         finally:
+            try:
+                if self.config.device_token:
+                    self.api.send_disconnect()
+            except Exception:
+                pass
             executor.shutdown(wait=False, cancel_futures=False)
 
     def _process_job(self, job: dict) -> None:

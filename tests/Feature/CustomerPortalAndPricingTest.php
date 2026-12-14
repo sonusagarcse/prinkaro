@@ -61,7 +61,10 @@ class CustomerPortalAndPricingTest extends TestCase
         $this->assertEquals(1, $shop->fresh()->qr_scans_count);
 
         $shop->update(['qr_enabled' => false]);
-        $this->get('/shop/' . $shop->slug)->assertStatus(403);
+        $this->get('/shop/' . $shop->slug)
+            ->assertStatus(403)
+            ->assertSee('Currently not accepting Online Orders')
+            ->assertSee('Imamganj Print Point');
 
         // Shop Owner QR management page, SVG/PNG download, and poster
         $owner = $shop->owner;
