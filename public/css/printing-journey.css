@@ -131,6 +131,23 @@
     justify-content: center;
 }
 
+.pj3d-target-slot {
+    position: relative;
+    width: 100%;
+    max-width: 560px;
+    height: 440px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.pj3d-flight-portal {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 25;
+}
+
 .pj3d-viewport {
     position: relative;
     width: 100%;
@@ -563,6 +580,10 @@
         height: 276px;
     }
 
+    .pj3d-target-slot {
+        height: 276px;
+    }
+
     .pj3d-viewport {
         height: 276px;
         transform: scale(0.58);
@@ -622,6 +643,10 @@
 
     .pj3d-visual-col {
         height: 300px;
+    }
+
+    .pj3d-target-slot {
+        height: 224px;
     }
 
     .pj3d-viewport {

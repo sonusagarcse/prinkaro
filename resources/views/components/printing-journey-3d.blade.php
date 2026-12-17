@@ -5,6 +5,8 @@
         <p class="pj3d-main-sub">Scan. Upload. Pay. Print.</p>
     </div>
 
+    <div id="pj3dFlightPortal" class="pj3d-flight-portal" aria-hidden="true"></div>
+
     <div id="pj3dPinContainer" class="pj3d-pin-container">
         <div id="pj3dStage" class="pj3d-stage">
             <div class="container h-100 position-relative pj3d-overlay-wrap">
@@ -48,7 +50,8 @@
 
                     <!-- Method 3: Layered 3D Product Composition Viewport -->
                     <div class="col-lg-7 pj3d-visual-col order-1 order-lg-2">
-                        <div id="pj3dViewport" class="pj3d-viewport" aria-hidden="true">
+                        <div id="pj3dTargetSlot" class="pj3d-target-slot">
+                            <div id="pj3dViewport" class="pj3d-viewport" aria-hidden="true">
                             <div class="pj3d-studio-glow"></div>
                             <div class="pj3d-floor-shadow"></div>
 
@@ -152,6 +155,7 @@
                                     </div>
                                 </div>
                             </div>
+                        </div>
                         </div>
                     </div>
                 </div>
