@@ -17,13 +17,13 @@ class SiteSettingsService
     {
         return [
             'site_brand_name' => 'EazyPrynt',
-            'site_tagline' => 'QR Se Print Software for Indian Cyber Cafes & CSCs',
+            'site_tagline' => 'Online Print • Local Pickup',
             'announcement_banner' => '',
-            'hero_badge' => 'QR Se Print Software for Indian Cyber Cafes & CSCs',
-            'hero_title_line1' => 'WhatsApp & Pendrive Band Karo.',
-            'hero_title_highlight' => 'QR Se Print',
-            'hero_title_line2' => 'Chalu Karo.',
-            'hero_subtitle' => 'Customers scan your counter QR code, upload PDFs or photos, pay via UPI/Razorpay, and the Windows Print Agent prints directly to your shop printer — zero counter chaos.',
+            'hero_badge' => 'EazyPrynt • Online Print & Local Pickup',
+            'hero_title_line1' => 'EazyPrynt Online Printing &',
+            'hero_title_highlight' => 'QR Print Ordering',
+            'hero_title_line2' => 'for Local Print Pickup',
+            'hero_subtitle' => 'Scan QR, upload PDFs or photos, pay online via UPI/Razorpay, and collect prints from your nearby shop with automated Print Shop Automation and zero counter chaos.',
             'hero_cta_primary' => 'Register Your Shop',
             'hero_cta_secondary' => 'See How It Works',
             'hero_pill_1' => 'No Customer App Needed',
@@ -40,7 +40,7 @@ class SiteSettingsService
             'stat_3_label' => 'Government services covered',
             'stat_4_value' => '100%',
             'stat_4_label' => 'Files deleted after printing',
-            'onboarding_video_title' => 'How to Register Your Shop',
+            'onboarding_video_title' => 'How to Register Your Shop on EazyPrynt',
             'onboarding_video_subtitle' => 'Watch this quick step-by-step video to register your cyber cafe, connect your printer, and start accepting QR print orders in minutes.',
             'onboarding_youtube_url' => '',
             'about_headline' => 'Built for Indian Cyber Cafes, CSCs & Xerox Counters',
@@ -86,10 +86,10 @@ class SiteSettingsService
             'social_instagram_url' => '',
             'social_facebook_url' => '',
             'social_x_url' => '',
-            'footer_tagline' => 'Scan. Upload. Pay. Print.',
-            'seo_home_title' => 'EazyPrynt – QR Se Print Software for Cyber Cafe, CSC & Xerox Shops in India',
-            'seo_home_description' => 'Stop WhatsApp & USB pendrive chaos at your print counter. Customers scan your shop QR code, upload PDF/Passport Photo/Aadhaar, pay via UPI, and print automatically via Windows Print Agent with 0% commission.',
-            'seo_keywords' => 'QR se print software, cyber cafe print software, CSC print automation, xerox shop QR printing, online print shop software India, passport photo sheet print software, Windows print agent, EazyPrynt',
+            'footer_tagline' => 'Online Print • Local Pickup',
+            'seo_home_title' => 'EazyPrynt – QR Print Ordering & Online Printing Platform',
+            'seo_home_description' => 'EazyPrynt is an online print ordering platform for local print shops. Scan QR, upload PDFs or photos, pay online and collect prints from your nearby shop.',
+            'seo_keywords' => 'EazyPrynt, EazyPrynt Online Printing, EazyPrynt QR Print Ordering, EazyPrynt for Print Shops, EazyPrynt Local Pickup, QR Code Print Ordering Software, Online Printing Platform India',
             'google_site_verification' => '',
             'bing_site_verification' => '',
         ];
@@ -436,5 +436,137 @@ class SiteSettingsService
         }
 
         return $defaults;
+    }
+
+    /**
+     * Default FAQs shown on the Shop Panel Help & Support page before admin customization.
+     *
+     * @return array<int, array{question: string, answer: string}>
+     */
+    public static function defaultShopSupportFaqs(): array
+    {
+        return [
+            [
+                'question' => 'How do I connect my Windows printer to EazyPrynt?',
+                'answer' => 'Download and install EazyPrynt-Agent.exe from the Shop sidebar, enter your License Key from License & Devices, and keep the agent running on your shop PC. Your installed Windows printers will sync automatically.',
+            ],
+            [
+                'question' => 'Why are online or cash orders not approving when the agent is offline?',
+                'answer' => 'To prevent failed prints, orders require an active online Windows Print Agent connected to your shop. Open EazyPrynt-Agent.exe on your PC and verify the status shows Online.',
+            ],
+            [
+                'question' => 'How can I change my shop email or reset my password?',
+                'answer' => 'Your shop email is locked for security. You can reset your password anytime from Shop Settings using the Email OTP Verification card, or contact WhatsApp Support if you need to update your registered email.',
+            ],
+        ];
+    }
+
+    /**
+     * @return array<int, array{question: string, answer: string}>
+     */
+    public static function getShopSupportFaqs(): array
+    {
+        try {
+            if (! Schema::hasTable('system_settings')) {
+                return self::defaultShopSupportFaqs();
+            }
+
+            $raw = SystemSetting::getValue('shop_support_faqs');
+            if ($raw === null) {
+                return self::defaultShopSupportFaqs();
+            }
+
+            $decoded = json_decode($raw, true);
+            if (! is_array($decoded)) {
+                return self::defaultShopSupportFaqs();
+            }
+
+            return array_values(array_filter(array_map(static function ($item): ?array {
+                if (! is_array($item)) {
+                    return null;
+                }
+                $q = trim((string) ($item['question'] ?? ''));
+                $a = trim((string) ($item['answer'] ?? ''));
+                if ($q === '' || $a === '') {
+                    return null;
+                }
+
+                return ['question' => $q, 'answer' => $a];
+            }, $decoded)));
+        } catch (Throwable) {
+            return self::defaultShopSupportFaqs();
+        }
+    }
+
+    /**
+     * @return array{whatsapp_number: string, whatsapp_message: string, whatsapp_url: ?string, faqs: array<int, array{question: string, answer: string}>}
+     */
+    public static function getShopSupportSettings(): array
+    {
+        $frontend = self::getFrontendSettings();
+        $number = '';
+        $message = 'Hello EazyPrynt Support, I need help with my shop account.';
+
+        try {
+            if (Schema::hasTable('system_settings')) {
+                $savedNumber = SystemSetting::getValue('shop_support_whatsapp_number');
+                if ($savedNumber !== null && trim($savedNumber) !== '') {
+                    $number = trim($savedNumber);
+                }
+
+                $savedMsg = SystemSetting::getValue('shop_support_whatsapp_message');
+                if ($savedMsg !== null && trim($savedMsg) !== '') {
+                    $message = trim($savedMsg);
+                }
+            }
+        } catch (Throwable) {
+            // Fallback to defaults.
+        }
+
+        if ($number === '') {
+            $number = trim((string) ($frontend['contact_phone'] ?? ''));
+        }
+
+        return [
+            'whatsapp_number' => $number,
+            'whatsapp_message' => $message,
+            'whatsapp_url' => self::whatsappChatUrl($number, $message),
+            'faqs' => self::getShopSupportFaqs(),
+        ];
+    }
+
+    public static function whatsappChatUrl(?string $number, string $message = ''): ?string
+    {
+        $digits = preg_replace('/\D+/', '', (string) $number);
+        if ($digits === '' || strlen($digits) < 7) {
+            return null;
+        }
+        // If a 10-digit Indian mobile number is provided without country code, prefix 91.
+        if (strlen($digits) === 10) {
+            $digits = '91' . $digits;
+        }
+
+        $url = 'https://wa.me/' . $digits;
+        $trimmedMessage = trim($message);
+        if ($trimmedMessage !== '') {
+            $url .= '?text=' . rawurlencode($trimmedMessage);
+        }
+
+        return $url;
+    }
+
+    /**
+     * @param  array<int, array{question: string, answer: string}>  $faqs
+     */
+    public static function saveShopSupportSettings(string $whatsappNumber, string $whatsappMessage, array $faqs): void
+    {
+        SystemSetting::setValue('shop_support_whatsapp_number', trim($whatsappNumber), 'shop_support', false);
+        SystemSetting::setValue('shop_support_whatsapp_message', trim($whatsappMessage), 'shop_support', false);
+        SystemSetting::setValue(
+            'shop_support_faqs',
+            json_encode(array_values($faqs), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '[]',
+            'shop_support',
+            false
+        );
     }
 }

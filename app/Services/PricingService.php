@@ -306,7 +306,8 @@ class PricingService
         $split = $this->documentService->splitColorAndBwPageRanges(
             (string) ($config['page_range'] ?? 'all'),
             $colorPagesStr,
-            max(1, (int) $document->page_count)
+            max(1, (int) $document->page_count),
+            (bool) ($config['clamp_color_pages'] ?? false)
         );
 
         $entries = [];

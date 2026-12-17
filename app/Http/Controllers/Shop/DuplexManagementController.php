@@ -30,6 +30,7 @@ class DuplexManagementController extends Controller
 
         $printers = Printer::with(['capabilities', 'duplexProfile'])
             ->where('shop_id', $shop->id)
+            ->where('is_enabled', true)
             ->orderBy('name')
             ->get();
 

@@ -40,13 +40,8 @@
             user-select: none;
             -webkit-user-drag: none;
         }
-        /* Exact Shop Name pill interior to the right of the vertical orange divider */
         .poster-shop-name-slot {
             position: absolute;
-            left: 32.6%;
-            top: 18.16%;
-            width: 53.87%;
-            height: 6.84%;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -65,12 +60,8 @@
             max-width: 100%;
             font-size: 4.5cqi;
         }
-        /* Exact interior square inside the 4 orange L-brackets of the QR box */
         .poster-qr-slot {
             position: absolute;
-            left: 47.72%;
-            top: 41.94%;
-            width: 32.8%;
             aspect-ratio: 1 / 1;
             transform: translate(-50%, -50%);
             display: flex;
@@ -118,9 +109,17 @@
 </head>
 <body>
     <div class="poster-toolbar d-flex flex-wrap justify-content-between align-items-center gap-2 no-print">
-        <a href="{{ route('shop.qr.index') }}" class="btn btn-outline-secondary btn-sm rounded-pill px-3">
+        <a href="{{ route('shop.qr.index', ['template' => $activeTemplate['key']]) }}" class="btn btn-outline-secondary btn-sm rounded-pill px-3">
             <i class="bi bi-arrow-left me-1"></i>Back to QR Settings
         </a>
+        <div class="d-flex flex-wrap align-items-center gap-1 bg-white border rounded-pill p-1 shadow-sm">
+            @foreach($templates as $tpl)
+                <a href="{{ route('shop.qr.poster', ['template' => $tpl['key']]) }}"
+                   class="btn btn-sm rounded-pill px-3 fw-semibold {{ $tpl['key'] === $activeTemplate['key'] ? 'btn-primary' : 'btn-light text-dark' }}">
+                    {{ $tpl['name'] }}
+                </a>
+            @endforeach
+        </div>
         <div class="d-flex flex-wrap gap-2">
             <button type="button" id="downloadPosterBtn" class="btn btn-outline-primary btn-sm rounded-pill px-3 fw-semibold">
                 <i class="bi bi-download me-1"></i>Download A4 PNG
@@ -131,14 +130,20 @@
         </div>
     </div>
 
-    <div class="poster-stage" id="qrPosterCanvasCard">
-        <img id="posterBgImg" src="{{ asset('images/qr-poster-template.jpg') }}" alt="EazyPrynt A4 Counter QR Poster" class="poster-bg">
+    @php
+        $sn = $activeTemplate['shop_name'];
+        $qrPos = $activeTemplate['qr'];
+    @endphp
+    <div class="poster-stage" id="qrPosterCanvasCard" style="aspect-ratio: {{ $activeTemplate['aspect'] }};">
+        <img id="posterBgImg" src="{{ asset($activeTemplate['image']) }}" alt="{{ $brandName ?? 'EazyPrynt' }} A4 Counter QR Poster – {{ $activeTemplate['name'] }}" class="poster-bg">
 
-        <div class="poster-shop-name-slot" id="posterShopNameSlot" title="{{ $shop->name }}">
-            <span class="poster-shop-name-text" id="posterShopNameText">{{ $shop->name }}</span>
+        <div class="poster-shop-name-slot" id="posterShopNameSlot" title="{{ $shop->name }}"
+             style="left: {{ $sn['left'] }}%; top: {{ $sn['top'] }}%; width: {{ $sn['width'] }}%; height: {{ $sn['height'] }}%;">
+            <span class="poster-shop-name-text" id="posterShopNameText" style="color: {{ $sn['color'] }};">{{ $shop->name }}</span>
         </div>
 
-        <div class="poster-qr-slot" aria-label="QR Code for {{ $shop->name }}">
+        <div class="poster-qr-slot" aria-label="QR Code for {{ $shop->name }}"
+             style="left: {{ $qrPos['center_x'] }}%; top: {{ $qrPos['center_y'] }}%; width: {{ $qrPos['size'] }}%; border-radius: {{ $qrPos['radius'] }}px;">
             {!! $qrSvg !!}
         </div>
     </div>
@@ -194,7 +199,8 @@
 
             const shopName = @json($shop->name);
             const fileSlug = @json($shop->slug);
-            const bgSrc = @json(asset('images/qr-poster-template.jpg'));
+            const tplConfig = @json($activeTemplate);
+            const bgSrc = @json(asset($activeTemplate['image']));
             const qrPngSrc = @json($qrPngDataUri);
 
             const loadImage = (src) => new Promise((resolve, reject) => {
@@ -233,8 +239,8 @@
 
                     const [bgImg, qrImg] = await Promise.all([loadImage(bgSrc), loadImage(qrPngSrc)]);
                     // Standard A4 print resolution (~212 DPI): 1754 x 2480 (exact 724:1024 = 210:297 A4)
-                    const w = 1754;
-                    const h = 2480;
+                    const w = Number(tplConfig.width) || 1754;
+                    const h = Number(tplConfig.height) || 2480;
 
                     const canvas = document.createElement('canvas');
                     canvas.width = w;
@@ -243,10 +249,10 @@
 
                     ctx.drawImage(bgImg, 0, 0, w, h);
 
-                    // Fill QR area cleanly inside the 4 orange L-brackets
-                    const qrSize = Math.round(w * 0.328);
-                    const qrCenterX = w * 0.4772;
-                    const qrCenterY = h * 0.4194;
+                    // Fill QR area cleanly using this poster template's specific coordinates
+                    const qrSize = Math.round(w * (Number(tplConfig.qr.size) / 100));
+                    const qrCenterX = w * (Number(tplConfig.qr.center_x) / 100);
+                    const qrCenterY = h * (Number(tplConfig.qr.center_y) / 100);
                     const qrX = Math.round(qrCenterX - qrSize / 2);
                     const qrY = Math.round(qrCenterY - qrSize / 2);
 
@@ -256,15 +262,16 @@
                     ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
                     ctx.imageSmoothingEnabled = true;
 
-                    // Draw bold dynamic shop name with 1-line fit + 2-line wrap fallback
-                    const slotLeft = w * 0.326;
-                    const slotWidth = w * 0.5387;
-                    const slotHeight = h * 0.0684;
+                    // Draw bold dynamic shop name in this poster template's own shop-name box
+                    const snCfg = tplConfig.shop_name;
+                    const slotLeft = w * (Number(snCfg.left) / 100);
+                    const slotWidth = w * (Number(snCfg.width) / 100);
+                    const slotHeight = h * (Number(snCfg.height) / 100);
                     const slotCenterX = slotLeft + slotWidth / 2;
-                    const slotCenterY = h * (0.1816 + 0.0684 / 2);
+                    const slotCenterY = h * ((Number(snCfg.top) + Number(snCfg.height) / 2) / 100);
                     const maxTextW = slotWidth * 0.92;
 
-                    ctx.fillStyle = '#0b2d6b';
+                    ctx.fillStyle = snCfg.color || '#0b2d6b';
                     ctx.textAlign = 'center';
                     ctx.textBaseline = 'middle';
 
@@ -301,7 +308,7 @@
                     }
 
                     const link = document.createElement('a');
-                    link.download = `${fileSlug}-a4-qr-poster.png`;
+                    link.download = `${fileSlug}-${tplConfig.key}-a4-qr-poster.png`;
                     link.href = canvas.toDataURL('image/png');
                     link.click();
                 } catch (e) {

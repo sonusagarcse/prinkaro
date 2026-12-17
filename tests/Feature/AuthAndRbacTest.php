@@ -22,7 +22,18 @@ class AuthAndRbacTest extends TestCase
 
     public function test_public_and_auth_pages_render_successfully(): void
     {
-        $this->get('/')->assertStatus(200)->assertSee('EazyPrynt');
+        $this->get('/')
+            ->assertStatus(200)
+            ->assertSee('<title>EazyPrynt – QR Print Ordering &amp; Online Printing Platform</title>', false)
+            ->assertSee('EazyPrynt is an online print ordering platform for local print shops.', false)
+            ->assertSee('application/ld+json', false)
+            ->assertSee('"@type":"WebSite"', false)
+            ->assertSee('"@type":"Organization"', false)
+            ->assertSee('"@type":"SoftwareApplication"', false)
+            ->assertDontSee('EasyPrint')
+            ->assertDontSee('EazyPrint')
+            ->assertDontSee('Easy Prynt');
+
         $this->get('/about')->assertStatus(200)->assertSee('About EazyPrynt');
         $this->get('/contact')->assertStatus(200)->assertSee('Contact EazyPrynt Support');
         $this->get('/login')->assertStatus(200)->assertSee('Sign in to your account');
@@ -127,13 +138,33 @@ class AuthAndRbacTest extends TestCase
 
     public function test_user_can_register_as_shop_owner_and_is_redirected_to_shop_dashboard(): void
     {
+        $this->get('/register')
+            ->assertOk()
+            ->assertSee('name="country_code"', false)
+            ->assertSee('value="+91" selected', false)
+            ->assertSee('name="terms"', false)
+            ->assertSee(route('terms'), false)
+            ->assertSee(route('privacy'), false);
+
+        $this->post('/register', [
+            'account_type' => 'shop_owner',
+            'name' => 'Ramesh Kumar',
+            'email' => 'ramesh@imamganj.in',
+            'country_code' => '+91',
+            'phone' => '9876543210',
+            'password' => 'Secret@123',
+            'password_confirmation' => 'Secret@123',
+        ])->assertSessionHasErrors('terms');
+
         $response = $this->post('/register', [
             'account_type' => 'shop_owner',
             'name' => 'Ramesh Kumar',
             'email' => 'ramesh@imamganj.in',
+            'country_code' => '+91',
             'phone' => '9876543210',
             'password' => 'Secret@123',
             'password_confirmation' => 'Secret@123',
+            'terms' => '1',
         ]);
 
         $response->assertRedirect(route('shop.dashboard'));
@@ -141,6 +172,7 @@ class AuthAndRbacTest extends TestCase
 
         $user = User::where('email', 'ramesh@imamganj.in')->first();
         $this->assertNotNull($user);
+        $this->assertSame('+919876543210', $user->phone);
         $this->assertTrue($user->hasRole(Role::SHOP_OWNER));
         $this->assertTrue($user->hasPermission('shop.pricing.manage'));
         $this->assertFalse($user->hasPermission('admin.shops.manage'));

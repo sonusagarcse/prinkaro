@@ -5,6 +5,15 @@
 
     RewriteEngine On
 
+    # Canonical non-www & HTTPS enforcement for production domain (eazyprynt.in)
+    RewriteCond %{HTTP_HOST} ^www\.eazyprynt\.in$ [NC]
+    RewriteRule ^ https://eazyprynt.in%{REQUEST_URI} [L,R=301]
+
+    RewriteCond %{HTTP_HOST} ^eazyprynt\.in$ [NC]
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+    RewriteRule ^ https://eazyprynt.in%{REQUEST_URI} [L,R=301]
+
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]

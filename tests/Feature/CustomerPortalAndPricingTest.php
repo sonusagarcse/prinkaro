@@ -422,4 +422,84 @@ class CustomerPortalAndPricingTest extends TestCase
         $this->assertSame('2-5', $order->items[1]->settings->page_range);
         $this->assertSame(4, $order->items[1]->pages_count);
     }
+
+    public function test_pdf_mime_signature_fallback_and_multi_pdf_clamped_mixed_color_order(): void
+    {
+        Storage::fake('local');
+        $shop = $this->createShopWithSettings();
+        ShopSetting::where('shop_id', $shop->id)->update([
+            'cash_payment_enabled' => true,
+            'online_payment_enabled' => true,
+            'tax_percentage' => 0,
+        ]);
+
+        $this->seed(\Database\Seeders\LicensePlanSeeder::class);
+        $plan = \App\Models\LicensePlan::where('slug', 'starter')->firstOrFail();
+        app(\App\Services\LicenseService::class)->issueLicense($shop, $plan, 'monthly');
+
+        // Fake binary masquerading as .pdf without %PDF- signature must be rejected
+        $fakePdf = UploadedFile::fake()->createWithContent('bad.pdf', 'not-a-pdf-payload');
+        $this->postJson('/api/v1/documents/upload', [
+            'shop_slug' => $shop->slug,
+            'file' => $fakePdf,
+        ])->assertStatus(422);
+
+        // Real PDF header even when client sends application/octet-stream must upload cleanly
+        $validPdfBytes = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>\nendobj\n%%EOF";
+        $realOctetPdf = UploadedFile::fake()->createWithContent('scan.pdf', $validPdfBytes);
+        $uploadResp = $this->postJson('/api/v1/documents/upload', [
+            'shop_slug' => $shop->slug,
+            'file' => $realOctetPdf,
+        ])->assertCreated()->assertJsonPath('data.page_count', 1);
+
+        $doc1 = Document::findOrFail($uploadResp->json('data.id'));
+        $doc2 = Document::create([
+            'shop_id' => $shop->id,
+            'original_name' => 'prospectus.pdf',
+            'stored_path' => 'documents/test/prospectus.pdf',
+            'mime_type' => 'application/pdf',
+            'source_file_type' => 'pdf',
+            'file_size_bytes' => 4096,
+            'file_hash' => hash('sha256', 'prospectus'),
+            'page_count' => 4,
+            'status' => 'processed',
+        ]);
+
+        // Multi-document calculate with clamp_color_pages = true on 1-page + 4-page docs and color_pages='1-2'
+        $this->postJson('/api/v1/orders/calculate', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $doc1->id,
+            'upload_token' => $doc1->uploadToken(),
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'page_range' => 'all',
+            'color_pages' => '1-2',
+            'clamp_color_pages' => true,
+            'copies' => 1,
+        ])->assertOk()->assertJsonPath('data.total_amount', 10);
+
+        // Multi-document order: doc1 (1p color = 10) + doc2 (2p color = 20, 2p bw = 4) => 34.00
+        $orderResp = $this->postJson('/api/v1/orders', [
+            'shop_slug' => $shop->slug,
+            'documents' => [
+                ['document_id' => $doc1->id, 'upload_token' => $doc1->uploadToken()],
+                ['document_id' => $doc2->id, 'upload_token' => $doc2->uploadToken()],
+            ],
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'page_range' => 'all',
+            'color_pages' => '1-2',
+            'copies' => 1,
+            'payment_mode' => 'cash',
+        ])->assertCreated();
+
+        $order = \App\Models\Order::with('items')
+            ->where('order_number', $orderResp->json('data.order_number'))
+            ->firstOrFail();
+
+        $this->assertSame('34.00', (string) $order->total_amount);
+        $this->assertCount(3, $order->items);
+    }
 }

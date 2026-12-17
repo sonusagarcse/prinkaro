@@ -26,8 +26,11 @@ class QrCodeController extends Controller
         Gate::authorize('view', $shop);
 
         $qrSvg = $this->renderSvg($shop->portalUrl());
+        $posterQrSvg = $this->renderSvg($shop->portalUrl(), 1);
+        $templates = $this->posterTemplates();
+        $selectedTemplate = $this->resolvePosterTemplate((string) $request->query('template', ''), $templates);
 
-        return view('shop.qr.index', compact('shop', 'qrSvg'));
+        return view('shop.qr.index', compact('shop', 'qrSvg', 'posterQrSvg', 'templates', 'selectedTemplate'));
     }
 
     public function download(Request $request): Response
@@ -62,8 +65,78 @@ class QrCodeController extends Controller
         $url = $shop->portalUrl();
         $qrSvg = $this->renderSvg($url, 1);
         $qrPngDataUri = 'data:image/png;base64,' . base64_encode($this->renderPng($url, 1));
+        $templates = $this->posterTemplates();
+        $activeTemplate = $this->resolvePosterTemplate((string) $request->query('template', ''), $templates);
 
-        return view('shop.qr.poster', compact('shop', 'qrSvg', 'qrPngDataUri'));
+        return view('shop.qr.poster', compact('shop', 'qrSvg', 'qrPngDataUri', 'templates', 'activeTemplate'));
+    }
+
+    /**
+     * Poster template definitions with distinct QR code and shop-name coordinates per image.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function posterTemplates(): array
+    {
+        return [
+            'classic' => [
+                'key' => 'classic',
+                'name' => 'Classic Counter Poster',
+                'badge' => 'English',
+                'description' => 'Clean blue & orange counter stand design',
+                'image' => 'images/qr-poster-template.jpg',
+                'aspect' => '724 / 1024',
+                'width' => 1754,
+                'height' => 2480,
+                'qr' => [
+                    'center_x' => 47.72,
+                    'center_y' => 41.94,
+                    'size' => 32.80,
+                    'radius' => 6,
+                ],
+                'shop_name' => [
+                    'left' => 32.60,
+                    'top' => 18.16,
+                    'width' => 53.87,
+                    'height' => 6.84,
+                    'color' => '#0b2d6b',
+                ],
+            ],
+            'hindi_story' => [
+                'key' => 'hindi_story',
+                'name' => 'Hindi Story Poster',
+                'badge' => 'Hindi Special',
+                'description' => 'Babumoshai comic style with Hindi service highlights',
+                'image' => 'images/qr-poster-hindi-story.jpg',
+                'aspect' => '724 / 1024',
+                'width' => 1754,
+                'height' => 2480,
+                'qr' => [
+                    'center_x' => 50.76,
+                    'center_y' => 55.52,
+                    'size' => 24.50,
+                    'radius' => 6,
+                ],
+                'shop_name' => [
+                    'left' => 21.00,
+                    'top' => 70.31,
+                    'width' => 70.80,
+                    'height' => 4.69,
+                    'color' => '#0b2d6b',
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $templates
+     * @return array<string, mixed>
+     */
+    private function resolvePosterTemplate(string $requestedKey, array $templates): array
+    {
+        $key = strtolower(trim($requestedKey));
+
+        return $templates[$key] ?? $templates['classic'];
     }
 
     public function regenerate(Request $request): RedirectResponse

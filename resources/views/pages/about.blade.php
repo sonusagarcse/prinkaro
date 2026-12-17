@@ -1,8 +1,9 @@
 @extends('layouts.public')
 
-@section('title', 'About ' . ($brandName ?? 'EazyPrynt') . ' – Built for Cyber Cafes & Xerox Shops in India')
+@section('title', 'About ' . ($brandName ?? 'EazyPrynt') . ' – Online Print & Local Pickup Platform')
 @section('breadcrumb_name', 'About')
-@section('meta_description', 'Learn about ' . ($brandName ?? 'EazyPrynt') . ' — India\'s zero-commission QR-to-Print automation platform built for cyber cafes, CSCs, and photocopy centers.')
+@section('meta_description', 'Learn about ' . ($brandName ?? 'EazyPrynt') . ' — India\'s QR print ordering and online printing platform built for local print pickup, cyber cafes, CSCs, and xerox shops.')
+@section('meta_keywords', 'EazyPrynt, About EazyPrynt, EazyPrynt for Print Shops, QR Code Print Ordering Software, Online Printing Platform India')
 
 @push('styles')
 <style>

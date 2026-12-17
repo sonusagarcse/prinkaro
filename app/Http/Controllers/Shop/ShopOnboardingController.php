@@ -87,7 +87,7 @@ class ShopOnboardingController extends Controller
             ])->with('success', "Shop '{$shop->name}' registered! Complete your plan checkout below.");
         }
 
-        return redirect()->route('shop.dashboard')->with('success', "Shop '{$shop->name}' registered successfully!");
+        return redirect()->route('shop.setup-guide')->with('success', "Shop '{$shop->name}' registered! Follow this quick guide to go live.");
     }
 
     public function switch(Request $request, Shop $shop): RedirectResponse

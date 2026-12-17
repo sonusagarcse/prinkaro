@@ -52,16 +52,62 @@ class AdminDashboardController extends Controller
         return view('admin.dashboard', compact('stats', 'recentShops', 'recentLogs'));
     }
 
-    public function shops(): View
+    public function shops(Request $request): View
     {
-        $shops = Shop::with('owner')
+        $planFilter = (string) $request->query('plan_filter', 'all');
+        if (!in_array($planFilter, ['all', 'paid', 'demo', 'none'], true)) {
+            $planFilter = 'all';
+        }
+        $statusFilter = (string) $request->query('status', 'all');
+        if (!in_array($statusFilter, ['all', Shop::STATUS_ACTIVE, Shop::STATUS_SUSPENDED], true)) {
+            $statusFilter = 'all';
+        }
+        $search = trim((string) $request->query('q', ''));
+
+        $applyDemoScope = static function ($q): void {
+            $q->where(function ($sub): void {
+                $sub->where('type', 'trial')
+                    ->orWhereHas('plan', fn ($p) => $p->where('is_demo', true));
+            });
+        };
+        $applyPaidScope = static function ($q): void {
+            $q->where('type', '!=', 'trial')
+                ->whereHas('plan', fn ($p) => $p->where('is_demo', false));
+        };
+
+        $summaryCounts = [
+            'total' => Shop::count(),
+            'paid' => Shop::whereHas('latestLicense', $applyPaidScope)->count(),
+            'demo' => Shop::whereHas('latestLicense', $applyDemoScope)->count(),
+            'none' => Shop::whereDoesntHave('latestLicense')->count(),
+            'active' => Shop::where('status', Shop::STATUS_ACTIVE)->count(),
+            'suspended' => Shop::where('status', Shop::STATUS_SUSPENDED)->count(),
+        ];
+
+        $shops = Shop::with(['owner', 'latestLicense.plan'])
             ->withCount([
                 'orders',
                 'printers',
                 'orders as online_orders_count' => fn ($q) => $q->where('payment_mode', 'online'),
             ])
+            ->when($planFilter === 'paid', fn ($q) => $q->whereHas('latestLicense', $applyPaidScope))
+            ->when($planFilter === 'demo', fn ($q) => $q->whereHas('latestLicense', $applyDemoScope))
+            ->when($planFilter === 'none', fn ($q) => $q->whereDoesntHave('latestLicense'))
+            ->when($statusFilter !== 'all', fn ($q) => $q->where('status', $statusFilter))
+            ->when($search !== '', function ($q) use ($search): void {
+                $like = '%' . $search . '%';
+                $q->where(function ($sub) use ($like): void {
+                    $sub->where('name', 'like', $like)
+                        ->orWhere('slug', 'like', $like)
+                        ->orWhere('city', 'like', $like)
+                        ->orWhere('mobile', 'like', $like)
+                        ->orWhere('email', 'like', $like)
+                        ->orWhereHas('owner', fn ($oq) => $oq->where('name', 'like', $like)->orWhere('email', 'like', $like));
+                });
+            })
             ->latest()
-            ->paginate(20);
+            ->paginate(20)
+            ->withQueryString();
 
         $shopIds = $shops->getCollection()->pluck('id')->all();
         $onlineRevenueMap = !empty($shopIds)
@@ -72,7 +118,14 @@ class AdminDashboardController extends Controller
                 ->pluck('total_amount', 'shop_id')
             : collect();
 
-        return view('admin.shops.index', compact('shops', 'onlineRevenueMap'));
+        return view('admin.shops.index', compact(
+            'shops',
+            'onlineRevenueMap',
+            'summaryCounts',
+            'planFilter',
+            'statusFilter',
+            'search'
+        ));
     }
 
     public function showShop(Shop $shop): View
@@ -435,8 +488,9 @@ class AdminDashboardController extends Controller
         $mail = SiteSettingsService::getMailSettings();
         $hasMailPassword = trim((string) ($mail['mail_password'] ?? '')) !== '';
         unset($mail['mail_password']);
+        $shopSupport = SiteSettingsService::getShopSupportSettings();
 
-        return view('admin.settings', compact('settings', 'pendingMigrations', 'site', 'mail', 'hasMailPassword'));
+        return view('admin.settings', compact('settings', 'pendingMigrations', 'site', 'mail', 'hasMailPassword', 'shopSupport'));
     }
 
     public function updateSettings(Request $request): RedirectResponse
@@ -700,5 +754,45 @@ class AdminDashboardController extends Controller
         } catch (\Throwable $e) {
             return back()->with('error', 'Migration failed: ' . $e->getMessage());
         }
+    }
+
+    public function updateShopSupportSettings(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'whatsapp_number' => ['nullable', 'string', 'max:30'],
+            'whatsapp_message' => ['nullable', 'string', 'max:500'],
+            'faqs' => ['nullable', 'array', 'max:50'],
+            'faqs.*.question' => ['nullable', 'string', 'max:300'],
+            'faqs.*.answer' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $faqs = [];
+        foreach (($validated['faqs'] ?? []) as $item) {
+            $q = trim((string) ($item['question'] ?? ''));
+            $a = trim((string) ($item['answer'] ?? ''));
+            if ($q !== '' && $a !== '') {
+                $faqs[] = [
+                    'question' => $q,
+                    'answer' => $a,
+                ];
+            }
+        }
+
+        SiteSettingsService::saveShopSupportSettings(
+            (string) ($validated['whatsapp_number'] ?? ''),
+            (string) ($validated['whatsapp_message'] ?? ''),
+            $faqs
+        );
+
+        AuditLog::record(
+            'admin.shop_support_settings.updated',
+            $request->user(),
+            null,
+            null,
+            ['whatsapp_number' => $validated['whatsapp_number'] ?? '', 'faq_count' => count($faqs)],
+            $request
+        );
+
+        return back()->with('success', 'Shop Help & Support settings (WhatsApp & FAQs) updated successfully.');
     }
 }

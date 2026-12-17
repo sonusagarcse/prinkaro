@@ -807,4 +807,152 @@ class AdminModulesAndCmsTest extends TestCase
         $this->assertSame(0, \App\Models\ShopRevenueEntry::where('shop_id', $shop->id)->where('payment_mode', 'online')->count());
         $this->assertSame(1, \App\Models\ShopRevenueEntry::where('shop_id', $shop->id)->where('payment_mode', 'cash')->count());
     }
+
+    public function test_admin_shops_displays_glassmorphic_plan_cards_and_filters_demo_vs_paid_shops(): void
+    {
+        $adminRole = \App\Models\Role::where('slug', \App\Models\Role::SUPER_ADMIN)->firstOrFail();
+        $ownerRole = \App\Models\Role::where('slug', \App\Models\Role::SHOP_OWNER)->firstOrFail();
+        $admin = \App\Models\User::factory()->create(['role_id' => $adminRole->id, 'is_active' => true]);
+
+        $this->seed(\Database\Seeders\LicensePlanSeeder::class);
+        $paidPlan = \App\Models\LicensePlan::where('slug', 'starter')->firstOrFail();
+        $demoPlan = \App\Models\LicensePlan::activeDemoPlan()
+            ?: \App\Models\LicensePlan::where('is_demo', true)->firstOrFail();
+
+        $paidOwner = \App\Models\User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+        $paidShop = \App\Models\Shop::create([
+            'owner_id' => $paidOwner->id,
+            'name' => 'Paid Print Hub',
+            'mobile' => '9000000001',
+            'address' => 'Road 1',
+            'city' => 'Patna',
+            'district' => 'Patna',
+            'state' => 'Bihar',
+            'pin_code' => '800001',
+            'status' => \App\Models\Shop::STATUS_ACTIVE,
+        ]);
+        app(\App\Services\LicenseService::class)->issueLicense($paidShop, $paidPlan, 'monthly');
+
+        $demoOwner = \App\Models\User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+        $demoShop = \App\Models\Shop::create([
+            'owner_id' => $demoOwner->id,
+            'name' => 'Demo Trial Cafe',
+            'mobile' => '9000000002',
+            'address' => 'Road 2',
+            'city' => 'Gaya',
+            'district' => 'Gaya',
+            'state' => 'Bihar',
+            'pin_code' => '823001',
+            'status' => \App\Models\Shop::STATUS_ACTIVE,
+        ]);
+        app(\App\Services\LicenseService::class)->claimDemoPlan($demoShop, $demoPlan);
+
+        $freeOwner = \App\Models\User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+        \App\Models\Shop::create([
+            'owner_id' => $freeOwner->id,
+            'name' => 'Unlicensed Desk',
+            'mobile' => '9000000003',
+            'address' => 'Road 3',
+            'city' => 'Gaya',
+            'district' => 'Gaya',
+            'state' => 'Bihar',
+            'pin_code' => '823001',
+            'status' => \App\Models\Shop::STATUS_ACTIVE,
+        ]);
+
+        // All view shows glass summary cards and all 3 shops
+        $this->actingAs($admin)
+            ->get(route('admin.shops.index'))
+            ->assertOk()
+            ->assertSee('Plan Purchased')
+            ->assertSee('Demo Plan')
+            ->assertSee('No Plan Yet')
+            ->assertSee('Paid Print Hub')
+            ->assertSee('Demo Trial Cafe')
+            ->assertSee('Unlicensed Desk');
+
+        // Filter: paid
+        $this->actingAs($admin)
+            ->get(route('admin.shops.index', ['plan_filter' => 'paid']))
+            ->assertOk()
+            ->assertSee('Paid Print Hub')
+            ->assertDontSee('Demo Trial Cafe')
+            ->assertDontSee('Unlicensed Desk');
+
+        // Filter: demo
+        $this->actingAs($admin)
+            ->get(route('admin.shops.index', ['plan_filter' => 'demo']))
+            ->assertOk()
+            ->assertSee('Demo Trial Cafe')
+            ->assertDontSee('Paid Print Hub')
+            ->assertDontSee('Unlicensed Desk');
+
+        // Filter: none
+        $this->actingAs($admin)
+            ->get(route('admin.shops.index', ['plan_filter' => 'none']))
+            ->assertOk()
+            ->assertSee('Unlicensed Desk')
+            ->assertDontSee('Paid Print Hub')
+            ->assertDontSee('Demo Trial Cafe');
+    }
+
+    public function test_admin_inquiries_view_search_and_delete_with_otp_verification(): void
+    {
+        $adminRole = \App\Models\Role::where('slug', \App\Models\Role::SUPER_ADMIN)->firstOrFail();
+        $admin = \App\Models\User::factory()->create(['role_id' => $adminRole->id, 'is_active' => true]);
+
+        $inq = \App\Models\AuditLog::create([
+            'event' => 'public.contact_inquiry',
+            'new_values' => [
+                'name' => 'Amit Verma',
+                'phone' => '9876543210',
+                'email' => 'amit@example.com',
+                'message' => 'Need help installing EazyPrynt agent on two Windows PCs.',
+            ],
+            'created_at' => now(),
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.inquiries.index'))
+            ->assertOk()
+            ->assertSee('Website Contact Inquiries')
+            ->assertSee('Amit Verma')
+            ->assertSee('View')
+            ->assertSee('Delete');
+
+        \Illuminate\Support\Facades\Mail::fake();
+
+        $this->actingAs($admin)
+            ->postJson(route('admin.inquiries.delete.send-otp', $inq))
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $capturedOtp = null;
+        \Illuminate\Support\Facades\Mail::assertSent(\App\Mail\SystemNotificationMail::class, function ($mail) use (&$capturedOtp) {
+            $capturedOtp = $mail->details['Verification OTP'] ?? null;
+
+            return $mail->hasTo(\App\Services\ShopOnlineResetService::CONFIRMATION_EMAIL)
+                && is_string($capturedOtp)
+                && strlen($capturedOtp) === 6;
+        });
+
+        $this->assertNotNull($capturedOtp);
+
+        // Wrong OTP is rejected
+        $wrongOtp = $capturedOtp === '000000' ? '111111' : '000000';
+        $this->actingAs($admin)
+            ->delete(route('admin.inquiries.destroy', $inq), ['otp' => $wrongOtp])
+            ->assertSessionHasErrors('otp');
+
+        $this->assertDatabaseHas('audit_logs', ['id' => $inq->id]);
+
+        // Valid OTP deletes inquiry and records audit log
+        $this->actingAs($admin)
+            ->delete(route('admin.inquiries.destroy', $inq), ['otp' => $capturedOtp])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertDatabaseMissing('audit_logs', ['id' => $inq->id]);
+        $this->assertDatabaseHas('audit_logs', ['event' => 'admin.inquiry.deleted']);
+    }
 }

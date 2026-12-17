@@ -28,11 +28,33 @@ class DocumentService
         $maxBytes = $maxMb * 1024 * 1024;
 
         $extension = strtolower($file->getClientOriginalExtension());
-        $mime = $file->getMimeType() ?: $file->getClientMimeType();
+        $mime = strtolower((string) ($file->getMimeType() ?: $file->getClientMimeType()));
+
+        if ($extension === 'pdf') {
+            $realPath = $file->getRealPath();
+            $head = '';
+            if ($realPath && is_file($realPath)) {
+                $fh = @fopen($realPath, 'rb');
+                $head = $fh ? (string) @fread($fh, 1024) : '';
+                if ($fh) {
+                    @fclose($fh);
+                }
+            }
+
+            if (!str_contains($head, '%PDF-')) {
+                throw ValidationException::withMessages([
+                    'file' => 'Invalid or corrupted PDF file. Please upload a valid PDF document.',
+                ]);
+            }
+
+            if (in_array($mime, ['application/pdf', 'application/x-pdf', 'application/octet-stream', 'binary/octet-stream', 'application/x-download', 'text/plain', ''], true)) {
+                $mime = 'application/pdf';
+            }
+        }
 
         if (!in_array($extension, self::ALLOWED_EXTENSIONS, true) || !in_array($mime, self::ALLOWED_MIMES, true)) {
             throw ValidationException::withMessages([
-                'file' => 'Unsupported file format. Only PDF, JPG, JPEG, and PNG files are allowed.',
+                'file' => 'Unsupported file format. Only PDF, JPG, JPEG, PNG, and WEBP files are allowed.',
             ]);
         }
 
@@ -127,6 +149,7 @@ class DocumentService
                         $orientations[] = $w > $h ? 'landscape' : 'portrait';
                     }
                 }
+                unset($pdf, $pages);
             }
         } catch (\Throwable) {
             // Fall through to bounded pattern fallback below
@@ -214,7 +237,7 @@ class DocumentService
      *
      * @return list<int>
      */
-    public function expandSelectedPages(string $pageRange, int $totalPages): array
+    public function expandSelectedPages(string $pageRange, int $totalPages, bool $clampToTotal = false): array
     {
         $totalPages = max(1, $totalPages);
         $range = strtolower(trim($pageRange));
@@ -232,20 +255,27 @@ class DocumentService
             if (preg_match('/^(\d+)-(\d+)$/', $part, $m)) {
                 $start = (int) $m[1];
                 $end = (int) $m[2];
-                if ($start < 1 || $end > $totalPages || $start > $end) {
+                if ($start < 1 || $start > $end || (! $clampToTotal && $end > $totalPages)) {
                     throw ValidationException::withMessages([
                         'page_range' => "Invalid page range '{$part}' for a {$totalPages}-page document.",
                     ]);
                 }
-                for ($p = $start; $p <= $end; $p++) {
+                if ($start > $totalPages) {
+                    continue;
+                }
+                $boundedEnd = min($end, $totalPages);
+                for ($p = $start; $p <= $boundedEnd; $p++) {
                     $pages[$p] = true;
                 }
             } elseif (preg_match('/^\d+$/', $part)) {
                 $p = (int) $part;
-                if ($p < 1 || $p > $totalPages) {
+                if ($p < 1 || (! $clampToTotal && $p > $totalPages)) {
                     throw ValidationException::withMessages([
                         'page_range' => "Page {$p} is out of range (1-{$totalPages}).",
                     ]);
+                }
+                if ($p > $totalPages) {
+                    continue;
                 }
                 $pages[$p] = true;
             } else {
@@ -256,6 +286,9 @@ class DocumentService
         }
 
         if (empty($pages)) {
+            if ($clampToTotal) {
+                return [];
+            }
             throw ValidationException::withMessages(['page_range' => 'At least one page must be selected.']);
         }
 
@@ -302,7 +335,7 @@ class DocumentService
      *
      * @return array{color_range: string, bw_range: string, color_pages: int, bw_pages: int}
      */
-    public function splitColorAndBwPageRanges(string $basePageRange, string $colorPageRange, int $totalPages): array
+    public function splitColorAndBwPageRanges(string $basePageRange, string $colorPageRange, int $totalPages, bool $clampColorToTotal = false): array
     {
         $basePages = $this->expandSelectedPages($basePageRange, $totalPages);
         $colorClean = trim($colorPageRange);
@@ -316,7 +349,7 @@ class DocumentService
         }
 
         try {
-            $requestedColor = $this->expandSelectedPages($colorClean, $totalPages);
+            $requestedColor = $this->expandSelectedPages($colorClean, $totalPages, $clampColorToTotal);
         } catch (ValidationException $e) {
             throw ValidationException::withMessages([
                 'color_pages' => collect($e->errors())->flatten()->first() ?: 'Invalid color page selection.',
@@ -359,6 +392,7 @@ class DocumentService
                         $orientations[] = $w > $h ? 'landscape' : 'portrait';
                     }
                 }
+                unset($pdf, $pages);
             }
         } catch (\Throwable) {
             $orientations = [];

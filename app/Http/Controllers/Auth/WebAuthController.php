@@ -101,10 +101,29 @@ class WebAuthController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'email' => ['required', 'string', 'email', 'max:180', 'unique:users,email'],
+            'country_code' => ['nullable', 'string', 'regex:/^\+\d{1,4}$/'],
             'phone' => ['nullable', 'string', 'max:20'],
             'account_type' => ['required', 'in:customer,shop_owner'],
             'password' => ['required', 'confirmed', Password::min(8)],
+            'terms' => ['accepted'],
+        ], [
+            'terms.accepted' => 'Please agree to the Terms & Conditions and Privacy Policy to create an account.',
         ]);
+
+        $countryCode = trim((string) ($validated['country_code'] ?? '+91')) ?: '+91';
+        $rawPhone = preg_replace('/[^\d+]/', '', trim((string) ($validated['phone'] ?? '')));
+        $fullPhone = null;
+        if ($rawPhone !== '') {
+            if (str_starts_with($rawPhone, '+')) {
+                $fullPhone = mb_substr($rawPhone, 0, 20);
+            } else {
+                $digits = ltrim($rawPhone, '+');
+                if (strlen($digits) === 11 && str_starts_with($digits, '0')) {
+                    $digits = substr($digits, 1);
+                }
+                $fullPhone = mb_substr($countryCode . $digits, 0, 20);
+            }
+        }
 
         $roleSlug = $validated['account_type'] === 'shop_owner' ? Role::SHOP_OWNER : Role::CUSTOMER;
         $role = Role::where('slug', $roleSlug)->firstOrFail();
@@ -112,7 +131,7 @@ class WebAuthController extends Controller
         $user = User::create([
             'name' => $validated['name'],
             'email' => strtolower($validated['email']),
-            'phone' => $validated['phone'] ?? null,
+            'phone' => $fullPhone,
             'password' => Hash::make($validated['password']),
             'role_id' => $role->id,
             'is_active' => true,

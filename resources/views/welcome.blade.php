@@ -2,13 +2,60 @@
 <html lang="en">
 @php
     $resolvedBrand = $brandName ?? 'EazyPrynt';
-    $defaultHomeTitle = 'EazyPrynt – QR Se Print Software for Cyber Cafe, CSC & Xerox Shops in India';
+    $defaultHomeTitle = 'EazyPrynt – QR Print Ordering & Online Printing Platform';
     $rawHomeTitle = trim((string) ($site['seo_home_title'] ?? $defaultHomeTitle));
     $homeTitle = ($rawHomeTitle === $defaultHomeTitle && $resolvedBrand !== 'EazyPrynt')
         ? str_replace('EazyPrynt', $resolvedBrand, $rawHomeTitle)
         : $rawHomeTitle;
-    $homeDesc = trim((string) ($site['seo_home_description'] ?? 'Stop WhatsApp & USB pendrive chaos at your print counter. Customers scan your shop QR code, upload PDF/Passport Photo/Aadhaar, pay via UPI, and print automatically via Windows Print Agent with 0% commission.'));
-    $lowestPlanPrice = isset($plans) && $plans->isNotEmpty() ? (int) round((float) $plans->min('price_monthly')) : 299;
+    $homeDesc = trim((string) ($site['seo_home_description'] ?? 'EazyPrynt is an online print ordering platform for local print shops. Scan QR, upload PDFs or photos, pay online and collect prints from your nearby shop.'));
+    $lowestPlanPrice = isset($plans) && $plans->isNotEmpty() ? (int) round((float) $plans->min('price_monthly')) : null;
+    $verifiedSocials = array_values(array_filter([
+        \App\Services\SiteSettingsService::safeExternalUrl($site['social_youtube_url'] ?? null),
+        \App\Services\SiteSettingsService::safeExternalUrl($site['social_instagram_url'] ?? null),
+        \App\Services\SiteSettingsService::safeExternalUrl($site['social_facebook_url'] ?? null),
+        \App\Services\SiteSettingsService::safeExternalUrl($site['social_x_url'] ?? null),
+    ]));
+    $contactEmail = trim((string) ($site['contact_email'] ?? 'support@eazyprynt.in')) ?: 'support@eazyprynt.in';
+    $rawContactPhone = trim((string) ($site['contact_phone'] ?? ''));
+    $verifiedPhone = ($rawContactPhone !== '' && $rawContactPhone !== '+91 98765 43210') ? $rawContactPhone : null;
+    $orgSchema = array_filter([
+        '@type' => 'Organization',
+        '@id' => route('home') . '#organization',
+        'name' => $resolvedBrand,
+        'url' => route('home'),
+        'description' => $homeDesc,
+        'logo' => [
+            '@type' => 'ImageObject',
+            'url' => $brandLogoUrl ?: asset('images/hero-printkaro.jpg'),
+        ],
+        'sameAs' => $verifiedSocials ?: null,
+        'contactPoint' => [
+            array_filter([
+                '@type' => 'ContactPoint',
+                'email' => $contactEmail,
+                'telephone' => $verifiedPhone,
+                'contactType' => 'customer support',
+                'areaServed' => 'IN',
+                'availableLanguage' => ['English', 'Hindi'],
+            ]),
+        ],
+    ]);
+    $softwareSchema = array_filter([
+        '@type' => 'SoftwareApplication',
+        '@id' => route('home') . '#software',
+        'name' => $resolvedBrand . ' Online Print Ordering & Shop Automation',
+        'applicationCategory' => 'BusinessApplication',
+        'operatingSystem' => 'Web, Windows 10, Windows 11',
+        'description' => $homeDesc,
+        'url' => route('home'),
+        'publisher' => ['@id' => route('home') . '#organization'],
+        'offers' => $lowestPlanPrice !== null ? [
+            '@type' => 'Offer',
+            'priceCurrency' => 'INR',
+            'price' => (string) $lowestPlanPrice,
+            'availability' => 'https://schema.org/InStock',
+        ] : null,
+    ]);
 @endphp
 <head>
     <meta charset="UTF-8">
@@ -20,50 +67,35 @@
         'seoKeywords' => $site['seo_keywords'] ?? '',
         'seoCanonical' => route('home'),
     ])
-    @if(!empty($brandFaviconUrl))
-        <link rel="icon" href="{{ $brandFaviconUrl }}">
-    @endif
+    <link rel="icon" href="{{ !empty($brandFaviconUrl) ? $brandFaviconUrl : asset('favicon.ico') }}">
     <script type="application/ld+json">
     {!! json_encode([
         '@context' => 'https://schema.org',
         '@graph' => [
-            [
-                '@type' => 'Organization',
-                '@id' => route('home') . '#organization',
-                'name' => $resolvedBrand,
-                'url' => route('home'),
-                'logo' => $brandLogoUrl ?: asset('images/hero-printkaro.jpg'),
-                'contactPoint' => [
-                    '@type' => 'ContactPoint',
-                    'telephone' => $site['contact_phone'] ?? '+91 98765 43210',
-                    'email' => $site['contact_email'] ?? 'support@eazyprynt.in',
-                    'contactType' => 'customer support',
-                    'areaServed' => 'IN',
-                    'availableLanguage' => ['English', 'Hindi'],
-                ],
-            ],
+            $orgSchema,
             [
                 '@type' => 'WebSite',
                 '@id' => route('home') . '#website',
                 'name' => $resolvedBrand,
                 'url' => route('home'),
+                'description' => $homeDesc,
+                'inLanguage' => 'en-IN',
+                'publisher' => ['@id' => route('home') . '#organization'],
             ],
             [
-                '@type' => 'SoftwareApplication',
-                'name' => $resolvedBrand . ' QR Se Print Software',
-                'applicationCategory' => 'BusinessApplication',
-                'operatingSystem' => 'Windows 10, Windows 11',
-                'description' => $homeDesc,
+                '@type' => 'WebPage',
+                '@id' => route('home') . '#webpage',
                 'url' => route('home'),
-                'offers' => [
-                    '@type' => 'Offer',
-                    'priceCurrency' => 'INR',
-                    'price' => (string) $lowestPlanPrice,
-                    'availability' => 'https://schema.org/InStock',
-                ],
+                'name' => $homeTitle,
+                'description' => $homeDesc,
+                'inLanguage' => 'en-IN',
+                'isPartOf' => ['@id' => route('home') . '#website'],
+                'about' => ['@id' => route('home') . '#organization'],
             ],
+            $softwareSchema,
             [
                 '@type' => 'FAQPage',
+                '@id' => route('home') . '#faq',
                 'mainEntity' => [
                     [
                         '@type' => 'Question',
@@ -576,7 +608,7 @@
         <div class="container pk-nav-inner py-1">
             <a class="navbar-brand d-flex align-items-center gap-2 fw-bold text-dark" href="{{ route('home') }}">
                 @if(!empty($brandLogoUrl))
-                    <img src="{{ $brandLogoUrl }}" alt="{{ $site['site_brand_name'] }}" style="height: 38px; width: auto; max-width: 190px; object-fit: contain;">
+                    <img src="{{ $brandLogoUrl }}" alt="{{ $resolvedBrand }} – Online Print • Local Pickup" style="height: 38px; width: auto; max-width: 190px; object-fit: contain;">
                 @else
                     <span class="brand-mark"><i class="bi bi-qr-code-scan"></i></span>
                     <span style="color: var(--brand-primary-blue);">{{ $site['site_brand_name'] }}</span>
@@ -662,7 +694,7 @@
         <div class="mb-5 text-center ep-reveal">
             <span class="d-inline-block rounded-pill px-3 py-1 mb-2 small fw-bold" style="background: var(--brand-light-blue); color: var(--brand-primary-blue); letter-spacing: 0.06em; font-size: 0.72rem;">4-STEP AUTOMATION</span>
             <h2 class="fw-extrabold mb-2" style="font-weight: 800; color: var(--brand-primary-blue);">
-                How {{ $brandName ?? "EazyPrynt" }} <span class="ep-wave-word">Automates<svg class="ep-wave-svg" viewBox="0 0 180 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 10 Q 30 2, 60 8 T 120 8 T 178 6"/></svg></span> Your Counter
+                How {{ $brandName ?? "EazyPrynt" }} QR Print Ordering <span class="ep-wave-word">Automates<svg class="ep-wave-svg" viewBox="0 0 180 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 10 Q 30 2, 60 8 T 120 8 T 178 6"/></svg></span> Your Counter
             </h2>
             <p class="text-muted mb-0 mx-auto" style="max-width: 560px;">4 steps from customer's phone to physical paper — without touching your PC.</p>
         </div>
@@ -950,7 +982,7 @@
                     <span class="badge rounded-pill px-3 py-2 mb-3 fw-semibold" style="background: rgba(255, 106, 0, 0.18); color: #ffd4b3; border: 1px solid rgba(255, 138, 61, 0.4); letter-spacing: 0.06em;">
                         <i class="bi bi-windows me-1"></i> WINDOWS PRINT AGENT
                     </span>
-                    <h2 class="fw-bold mb-2" style="letter-spacing: -0.025em;">Auto-Print Across Multiple Printers</h2>
+                    <h2 class="fw-bold mb-2" style="letter-spacing: -0.025em;">Print Shop Automation Across Multiple Printers</h2>
                     <p class="text-white-50 mb-4 mx-auto mx-lg-0" style="max-width: 480px;">
                         Automatically picks the fastest idle printer, balances queues, and prints paid jobs in seconds.
                     </p>
@@ -1005,7 +1037,7 @@
     <div class="container ep-reveal">
         <div class="text-center mb-5">
             <h2 class="fw-bold mb-1" style="color: var(--brand-primary-blue);">
-                Traditional Counter vs <span class="ep-wave-word">Automated Kiosk<svg class="ep-wave-svg" viewBox="0 0 180 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 10 Q 30 2, 60 8 T 120 8 T 178 6"/></svg></span>
+                Traditional Counter vs {{ $brandName ?? "EazyPrynt" }} <span class="ep-wave-word">Online Printing<svg class="ep-wave-svg" viewBox="0 0 180 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 10 Q 30 2, 60 8 T 120 8 T 178 6"/></svg></span>
             </h2>
             <p class="text-muted small mb-0">See how {{ $brandName ?? "EazyPrynt" }} eliminates counter delays &amp; WhatsApp chaos.</p>
         </div>
@@ -1049,7 +1081,7 @@
     <div class="container">
         <div class="text-center mb-5 ep-reveal">
             <h2 class="fw-bold mb-1" style="color: var(--brand-primary-blue);">
-                Built for Every <span class="ep-wave-word">Indian Print Counter<svg class="ep-wave-svg" viewBox="0 0 180 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 10 Q 30 2, 60 8 T 120 8 T 178 6"/></svg></span>
+                Built for Print Shop Automation &amp; <span class="ep-wave-word">Local Print Pickup<svg class="ep-wave-svg" viewBox="0 0 180 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 10 Q 30 2, 60 8 T 120 8 T 178 6"/></svg></span>
             </h2>
             <p class="text-muted small mb-0">Designed for cyber cafes, CSC operators, and busy xerox stores.</p>
         </div>
@@ -1556,12 +1588,12 @@
         </div>
         <div class="accordion ep-faq-list" id="faqAcc">
             <div class="accordion-item ep-faq-card">
-                <h2 class="accordion-header">
+                <h3 class="accordion-header h2 mb-0">
                     <button class="accordion-button ep-faq-btn" type="button" data-bs-toggle="collapse" data-bs-target="#f1">
                         <span class="ep-faq-num">01</span>
                         <span>Do customers need to install any mobile app?</span>
                     </button>
-                </h2>
+                </h3>
                 <div id="f1" class="accordion-collapse collapse show" data-bs-parent="#faqAcc">
                     <div class="accordion-body ep-faq-body">
                         <div class="ep-faq-answer-box">
@@ -1571,12 +1603,12 @@
                 </div>
             </div>
             <div class="accordion-item ep-faq-card">
-                <h2 class="accordion-header">
+                <h3 class="accordion-header h2 mb-0">
                     <button class="accordion-button collapsed ep-faq-btn" type="button" data-bs-toggle="collapse" data-bs-target="#f2">
                         <span class="ep-faq-num">02</span>
                         <span>Does it work with my existing USB laser or inkjet printer?</span>
                     </button>
-                </h2>
+                </h3>
                 <div id="f2" class="accordion-collapse collapse" data-bs-parent="#faqAcc">
                     <div class="accordion-body ep-faq-body">
                         <div class="ep-faq-answer-box">
@@ -1586,12 +1618,12 @@
                 </div>
             </div>
             <div class="accordion-item ep-faq-card">
-                <h2 class="accordion-header">
+                <h3 class="accordion-header h2 mb-0">
                     <button class="accordion-button collapsed ep-faq-btn" type="button" data-bs-toggle="collapse" data-bs-target="#f3">
                         <span class="ep-faq-num">03</span>
                         <span>What happens to sensitive customer documents like PAN or Aadhaar?</span>
                     </button>
-                </h2>
+                </h3>
                 <div id="f3" class="accordion-collapse collapse" data-bs-parent="#faqAcc">
                     <div class="accordion-body ep-faq-body">
                         <div class="ep-faq-answer-box">

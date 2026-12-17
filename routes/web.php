@@ -26,6 +26,7 @@ use App\Http\Controllers\Shop\ReportController;
 use App\Http\Controllers\Shop\ReviewController as ShopReviewController;
 use App\Http\Controllers\Shop\SettlementDashboardController;
 use App\Http\Controllers\Shop\ShopDashboardController;
+use App\Http\Controllers\Shop\ShopHelpSupportController;
 use App\Http\Controllers\Shop\ShopLicenseController;
 use App\Http\Controllers\Shop\ShopOnboardingController;
 use App\Http\Controllers\Shop\ShopPlanController;
@@ -168,6 +169,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::put('/settings', [AdminDashboardController::class, 'updateSettings'])->name('settings.update');
         Route::put('/settings/mail', [AdminDashboardController::class, 'updateMailSettings'])->name('settings.mail.update');
         Route::post('/settings/mail/test', [AdminDashboardController::class, 'sendTestEmail'])->name('settings.mail.test');
+        Route::put('/settings/shop-support', [AdminDashboardController::class, 'updateShopSupportSettings'])->name('settings.shop-support.update');
         Route::post('/agent/sync-release', [AdminDashboardController::class, 'syncAgentRelease'])->name('agent.sync');
         Route::post('/system/migrate', [AdminDashboardController::class, 'runMigrations'])->name('system.migrate');
 
@@ -187,6 +189,8 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('/cms', [AdminModuleController::class, 'cmsIndex'])->name('cms.index');
         Route::put('/cms', [AdminModuleController::class, 'cmsUpdate'])->name('cms.update');
         Route::get('/inquiries', [AdminModuleController::class, 'inquiriesIndex'])->name('inquiries.index');
+        Route::post('/inquiries/{inquiry}/delete/send-otp', [AdminModuleController::class, 'sendInquiryDeleteOtp'])->name('inquiries.delete.send-otp');
+        Route::delete('/inquiries/{inquiry}', [AdminModuleController::class, 'destroyInquiry'])->name('inquiries.destroy');
 
         Route::get('/licenses', [LicenseManagementController::class, 'index'])->name('licenses.index');
         Route::post('/licenses', [LicenseManagementController::class, 'store'])->name('licenses.store');
@@ -212,9 +216,13 @@ Route::middleware(['auth', 'active'])->group(function () {
 
         Route::middleware('tenant')->group(function () {
             Route::get('/dashboard', [ShopDashboardController::class, 'index'])->name('dashboard');
+            Route::get('/setup-guide', [ShopDashboardController::class, 'setupGuide'])->name('setup-guide');
             Route::get('/revenue/live', [ShopDashboardController::class, 'liveRevenue'])->name('revenue.live');
             Route::get('/profile', [ShopProfileController::class, 'edit'])->name('profile.edit');
             Route::put('/profile', [ShopProfileController::class, 'update'])->name('profile.update');
+            Route::post('/profile/password/send-otp', [ShopProfileController::class, 'sendPasswordResetOtp'])->name('profile.password.send-otp');
+            Route::post('/profile/password/verify-otp', [ShopProfileController::class, 'verifyPasswordResetOtp'])->name('profile.password.verify-otp');
+            Route::put('/profile/password', [ShopProfileController::class, 'updatePassword'])->name('profile.password.update');
             Route::get('/print-settings', [ShopPrintSettingsController::class, 'edit'])->name('print-settings.edit');
             Route::put('/print-settings', [ShopPrintSettingsController::class, 'update'])->name('print-settings.update');
             Route::post('/print-settings/test-duplex', [ShopPrintSettingsController::class, 'testDuplex'])->name('print-settings.test-duplex');
@@ -294,6 +302,7 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::get('/reports/export', [ReportController::class, 'exportCsv'])->name('reports.export');
             Route::get('/reviews', [ShopReviewController::class, 'index'])->name('reviews.index');
             Route::post('/reviews', [ShopReviewController::class, 'store'])->name('reviews.store');
+            Route::get('/help-support', [ShopHelpSupportController::class, 'index'])->name('help-support');
         });
     });
 
@@ -303,7 +312,7 @@ Route::middleware(['auth', 'active'])->group(function () {
 });
 
 Route::get('/shop/{slug}', [CustomerPortalController::class, 'show'])
-    ->where('slug', '^(?!dashboard|onboarding|profile|staff|license|plans|qr|pricing|payments|merchant-onboarding|settlements|orders|queue|jobs|manual-print|printers|routing|duplex|customers|reports|reviews|switch$)[a-zA-Z0-9\-]+$')
+    ->where('slug', '^(?!dashboard|setup-guide|onboarding|profile|staff|license|plans|qr|pricing|payments|merchant-onboarding|settlements|orders|queue|jobs|manual-print|printers|routing|duplex|customers|reports|reviews|help-support|switch$)[a-zA-Z0-9\-]+$')
     ->name('customer.portal');
 
 Route::post('/shop/{slug}/passport-preview', [CustomerPortalController::class, 'passportPreview'])

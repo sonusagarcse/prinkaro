@@ -40,7 +40,7 @@ class MultiTenantShopTest extends TestCase
             'pin_code' => '824206',
         ]);
 
-        $response->assertRedirect(route('shop.dashboard'));
+        $response->assertRedirect(route('shop.setup-guide'));
 
         $shop = Shop::where('name', 'Imamganj Digital Cafe')->first();
         $this->assertNotNull($shop);

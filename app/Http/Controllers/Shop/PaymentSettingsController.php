@@ -13,21 +13,23 @@ use Illuminate\View\View;
 
 class PaymentSettingsController extends Controller
 {
-    public function edit(Request $request): View
+    public static function supportedTimezones(): array
     {
-        /** @var Shop $shop */
-        $shop = $request->attributes->get('current_shop');
-        Gate::authorize('update', $shop);
-        $shop->load('settings');
-
-        $timezones = [
+        return [
             'Asia/Kolkata' => 'Asia/Kolkata (IST, UTC+05:30)',
             'UTC' => 'UTC',
             'Asia/Dubai' => 'Asia/Dubai (GST, UTC+04:00)',
             'Asia/Singapore' => 'Asia/Singapore (SGT, UTC+08:00)',
         ];
+    }
 
-        return view('shop.payment-settings', compact('shop', 'timezones'));
+    public function edit(Request $request): RedirectResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('update', $shop);
+
+        return redirect()->to(route('shop.profile.edit') . '#payment-settings');
     }
 
     public function update(Request $request): RedirectResponse

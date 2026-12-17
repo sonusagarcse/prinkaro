@@ -277,6 +277,7 @@ class CustomerPortalApiController extends Controller
             'duplex_edge' => ['nullable', 'in:long_edge,short_edge'],
             'page_range' => ['nullable', 'string', 'max:120'],
             'color_pages' => ['nullable', 'string', 'max:120'],
+            'clamp_color_pages' => ['nullable', 'boolean'],
             'copies' => ['required', 'integer', 'min:1', 'max:200'],
             'photo_count_per_sheet' => ['nullable', 'integer', 'min:1', 'max:36'],
             'service_id' => ['nullable', 'integer'],

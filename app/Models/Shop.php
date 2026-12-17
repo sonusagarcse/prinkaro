@@ -138,6 +138,11 @@ class Shop extends Model
         return $this->hasMany(License::class);
     }
 
+    public function latestLicense(): HasOne
+    {
+        return $this->hasOne(License::class)->latestOfMany();
+    }
+
     public function routingSettings(): HasOne
     {
         return $this->hasOne(PrinterRoutingSetting::class);
@@ -185,13 +190,18 @@ class Shop extends Model
         return url('/shop/' . $this->slug);
     }
 
-    public function hasOnlineAgent(int $staleSeconds = 20): bool
+    public function onlineAgentsCount(int $staleSeconds = 20): int
     {
         return $this->printAgents()
             ->where('status', PrintAgent::STATUS_ONLINE)
             ->whereNotNull('last_heartbeat_at')
             ->where('last_heartbeat_at', '>=', now()->subSeconds($staleSeconds))
-            ->exists();
+            ->count();
+    }
+
+    public function hasOnlineAgent(int $staleSeconds = 20): bool
+    {
+        return $this->onlineAgentsCount($staleSeconds) > 0;
     }
 
     public function isAgentOfflineForPrinting(int $staleSeconds = 20): bool

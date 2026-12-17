@@ -54,7 +54,7 @@ class ShopDashboardController extends Controller
             ->count();
 
         $activePrinters = $shop->printers()->where('is_enabled', true)->count();
-        $onlineAgents = $shop->printAgents()->where('status', PrintAgent::STATUS_ONLINE)->count();
+        $onlineAgents = $shop->onlineAgentsCount();
         $license = License::with('plan')->where('shop_id', $shop->id)->latest()->first();
 
         $canManageLicense = Gate::allows('manageStaff', $shop);
@@ -83,6 +83,12 @@ class ShopDashboardController extends Controller
 
         $prioritySupport = app(\App\Services\PlanQuotaService::class)->hasFeature($shop, 'priority_support');
 
+        $shop->loadMissing('settings');
+        $setupData = $this->buildSetupProgress($shop, $license, $activePrinters, $onlineAgents);
+        $setupChecklist = $setupData['checklist'];
+        $setupDoneCount = $setupData['done_count'];
+        $setupAllDone = $setupData['all_done'];
+
         return view('shop.dashboard', compact(
             'shop',
             'accessibleShops',
@@ -100,8 +106,116 @@ class ShopDashboardController extends Controller
             'license',
             'canManageLicense',
             'availableDemoPlan',
-            'prioritySupport'
+            'prioritySupport',
+            'setupChecklist',
+            'setupDoneCount',
+            'setupAllDone'
         ));
+    }
+
+    public function setupGuide(Request $request): View
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('manageStaff', $shop);
+        $shop->loadMissing('settings');
+
+        $activePrinters = $shop->printers()->where('is_enabled', true)->count();
+        $onlineAgents = $shop->onlineAgentsCount();
+        $license = License::with('plan')->where('shop_id', $shop->id)->latest()->first();
+        $hasPriorTrial = Subscription::where('shop_id', $shop->id)->where('billing_cycle', 'trial')->exists();
+        $availableDemoPlan = (!$license && !$hasPriorTrial) ? LicensePlan::activeDemoPlan() : null;
+
+        $setupData = $this->buildSetupProgress($shop, $license, $activePrinters, $onlineAgents);
+        $support = \App\Services\SiteSettingsService::getShopSupportSettings();
+
+        return view('shop.setup-guide', [
+            'shop' => $shop,
+            'license' => $license,
+            'availableDemoPlan' => $availableDemoPlan,
+            'activePrinters' => $activePrinters,
+            'onlineAgents' => $onlineAgents,
+            'setupChecklist' => $setupData['checklist'],
+            'setupDoneCount' => $setupData['done_count'],
+            'setupAllDone' => $setupData['all_done'],
+            'whatsappUrl' => $support['whatsapp_url'] ?? null,
+        ]);
+    }
+
+    /**
+     * @return array{checklist: array<int, array<string, mixed>>, done_count: int, all_done: bool}
+     */
+    private function buildSetupProgress(Shop $shop, ?License $license, int $activePrinters, int $onlineAgents): array
+    {
+        $hasValidLicense = $license !== null && $license->isValidForUse();
+        $hasAgent = $onlineAgents > 0 || $shop->printAgents()->exists();
+        $hasPrinters = $activePrinters > 0;
+        $hasRates = $shop->pricingRules()->where('is_active', true)->exists();
+        $hasPayMode = ($shop->settings?->online_payment_enabled ?? true) || ($shop->settings?->cash_payment_enabled ?? false);
+        $qrReady = (bool) $shop->qr_enabled;
+
+        $checklist = [
+            [
+                'key' => 'license',
+                'title' => 'Activate Plan or Free Demo',
+                'subtitle' => $hasValidLicense
+                    ? ('Active: ' . ($license->plan?->name ?? 'Plan') . ' (' . $license->license_key . ')')
+                    : 'Claim your free trial or purchase a plan to unlock your Windows Agent key.',
+                'done' => $hasValidLicense,
+                'action_label' => $hasValidLicense ? 'View License' : 'Activate Plan',
+                'action_url' => $hasValidLicense ? route('shop.license.index') : route('shop.plans.index'),
+            ],
+            [
+                'key' => 'agent',
+                'title' => 'Install Windows Print Agent (.exe)',
+                'subtitle' => $onlineAgents > 0
+                    ? "{$onlineAgents} Windows Agent Online right now."
+                    : ($hasAgent
+                        ? 'Windows Agent linked (currently Offline — start EazyPrynt-Agent.exe on your PC to print).'
+                        : 'Download & open EazyPrynt-Agent.exe on your shop PC and paste your License Key.'),
+                'done' => $hasAgent,
+                'action_label' => 'Download Agent (.exe)',
+                'action_url' => route('agent.download'),
+            ],
+            [
+                'key' => 'printer',
+                'title' => 'Connect & Enable Your Printer',
+                'subtitle' => $hasPrinters
+                    ? "{$activePrinters} Printer(s) enabled and ready to receive jobs."
+                    : 'Once Agent is running, your Windows printers sync automatically. Enable at least 1 printer.',
+                'done' => $hasPrinters,
+                'action_label' => 'Open Printers',
+                'action_url' => route('shop.printers.index'),
+            ],
+            [
+                'key' => 'pricing',
+                'title' => 'Check Print Rates & Payment Mode',
+                'subtitle' => ($hasRates && $hasPayMode)
+                    ? 'Print rates & Cash/Online checkout are configured.'
+                    : 'Set B&W, Color & Passport photo rates and choose Cash or Online payment.',
+                'done' => $hasRates && $hasPayMode,
+                'action_label' => 'Check Rates',
+                'action_url' => route('shop.pricing.index'),
+            ],
+            [
+                'key' => 'qr',
+                'title' => 'Print & Paste Counter QR Poster',
+                'subtitle' => $qrReady
+                    ? "QR Portal is Live ({$shop->qr_scans_count} scans)."
+                    : 'Enable QR orders and place the printed QR poster on your shop counter.',
+                'done' => $qrReady,
+                'action_label' => 'Download QR Poster',
+                'action_url' => route('shop.qr.index'),
+            ],
+        ];
+
+        $doneCount = collect($checklist)->where('done', true)->count();
+
+        return [
+            'checklist' => $checklist,
+            'done_count' => $doneCount,
+            'all_done' => $doneCount === count($checklist),
+        ];
     }
 
     public function liveRevenue(Request $request): JsonResponse

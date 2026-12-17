@@ -10,15 +10,16 @@ class PublicSiteController extends Controller
 {
     public function sitemapXml(): Response
     {
+        $todayIso = now()->startOfDay()->toAtomString();
         $staticUrls = [
-            ['loc' => route('home'), 'changefreq' => 'daily', 'priority' => '1.0'],
-            ['loc' => route('about'), 'changefreq' => 'weekly', 'priority' => '0.8'],
-            ['loc' => route('contact'), 'changefreq' => 'monthly', 'priority' => '0.7'],
-            ['loc' => route('terms'), 'changefreq' => 'monthly', 'priority' => '0.5'],
-            ['loc' => route('privacy'), 'changefreq' => 'monthly', 'priority' => '0.5'],
-            ['loc' => route('refund'), 'changefreq' => 'monthly', 'priority' => '0.5'],
-            ['loc' => route('shipping'), 'changefreq' => 'monthly', 'priority' => '0.5'],
-            ['loc' => route('sitemap'), 'changefreq' => 'weekly', 'priority' => '0.4'],
+            ['loc' => route('home'), 'lastmod' => $todayIso, 'changefreq' => 'daily', 'priority' => '1.0'],
+            ['loc' => route('about'), 'lastmod' => $todayIso, 'changefreq' => 'weekly', 'priority' => '0.8'],
+            ['loc' => route('contact'), 'lastmod' => $todayIso, 'changefreq' => 'monthly', 'priority' => '0.7'],
+            ['loc' => route('terms'), 'lastmod' => $todayIso, 'changefreq' => 'monthly', 'priority' => '0.5'],
+            ['loc' => route('privacy'), 'lastmod' => $todayIso, 'changefreq' => 'monthly', 'priority' => '0.5'],
+            ['loc' => route('refund'), 'lastmod' => $todayIso, 'changefreq' => 'monthly', 'priority' => '0.5'],
+            ['loc' => route('shipping'), 'lastmod' => $todayIso, 'changefreq' => 'monthly', 'priority' => '0.5'],
+            ['loc' => route('sitemap'), 'lastmod' => $todayIso, 'changefreq' => 'weekly', 'priority' => '0.4'],
         ];
 
         $shopUrls = Shop::query()
@@ -33,11 +34,9 @@ class PublicSiteController extends Controller
                 'priority' => '0.6',
             ]);
 
-        $xml = response()
+        return response()
             ->view('pages.sitemap-xml', compact('staticUrls', 'shopUrls'))
             ->header('Content-Type', 'application/xml; charset=utf-8');
-
-        return $xml;
     }
 
     public function sitemapHtml(): View
@@ -60,14 +59,35 @@ class PublicSiteController extends Controller
             'Allow: /',
             'Disallow: /admin/',
             'Disallow: /api/',
+            'Disallow: /customer/',
+            'Disallow: /download/',
+            'Disallow: /select-plan/',
+            'Disallow: /orders/',
             'Disallow: /shop/dashboard',
-            'Disallow: /shop/orders',
-            'Disallow: /shop/queue',
+            'Disallow: /shop/setup-guide',
+            'Disallow: /shop/onboarding',
+            'Disallow: /shop/profile',
+            'Disallow: /shop/staff',
+            'Disallow: /shop/license',
+            'Disallow: /shop/plans',
+            'Disallow: /shop/qr',
+            'Disallow: /shop/pricing',
+            'Disallow: /shop/payment-settings',
+            'Disallow: /shop/merchant-onboarding',
             'Disallow: /shop/payments',
             'Disallow: /shop/settlements',
+            'Disallow: /shop/orders',
+            'Disallow: /shop/queue',
+            'Disallow: /shop/jobs',
+            'Disallow: /shop/manual-print',
+            'Disallow: /shop/printers',
+            'Disallow: /shop/routing',
+            'Disallow: /shop/duplex',
             'Disallow: /shop/reports',
+            'Disallow: /shop/reviews',
+            'Disallow: /shop/help-support',
+            'Disallow: /shop/switch',
             'Disallow: /shop/settings',
-            'Disallow: /orders/',
             '',
             "Sitemap: {$sitemapUrl}",
         ];

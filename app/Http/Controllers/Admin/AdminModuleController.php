@@ -3,14 +3,21 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Mail\SystemNotificationMail;
 use App\Models\AuditLog;
 use App\Models\MerchantAccount;
 use App\Models\SystemSetting;
+use App\Services\ShopOnlineResetService;
 use App\Services\SiteSettingsService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Testing\Fakes\MailFake;
 use Illuminate\View\View;
 
 class AdminModuleController extends Controller
@@ -279,12 +286,131 @@ class AdminModuleController extends Controller
         return view('admin.kyc.show', compact('account', 'reveal', 'decryptedPan', 'decryptedBank'));
     }
 
-    public function inquiriesIndex(): View
+    public function inquiriesIndex(Request $request): View
     {
-        $inquiries = AuditLog::where('event', 'public.contact_inquiry')
-            ->latest('id')
-            ->paginate(25);
+        $search = trim((string) $request->query('q', ''));
+        $baseQuery = AuditLog::where('event', 'public.contact_inquiry');
 
-        return view('admin.inquiries.index', compact('inquiries'));
+        $totalInquiries = (clone $baseQuery)->count();
+        $recentInquiriesCount = (clone $baseQuery)->where('created_at', '>=', now()->subDays(7))->count();
+
+        $inquiries = (clone $baseQuery)
+            ->when($search !== '', function ($q) use ($search): void {
+                $like = '%' . $search . '%';
+                $q->where('new_values', 'like', $like);
+            })
+            ->latest('id')
+            ->paginate(25)
+            ->withQueryString();
+
+        return view('admin.inquiries.index', compact('inquiries', 'totalInquiries', 'recentInquiriesCount', 'search'));
+    }
+
+    public function sendInquiryDeleteOtp(Request $request, AuditLog $inquiry): JsonResponse
+    {
+        abort_unless($inquiry->event === 'public.contact_inquiry', 404);
+
+        $isFaked = Mail::getFacadeRoot() instanceof MailFake;
+        if (!SiteSettingsService::isMailConfigured() && !$isFaked) {
+            return response()->json([
+                'success' => false,
+                'message' => 'SMTP email is not configured/enabled in Admin Settings. Please configure SMTP first.',
+            ], 422);
+        }
+
+        SiteSettingsService::syncRuntimeMailConfig(true);
+
+        $otp = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        $cacheKey = $this->inquiryDeleteOtpCacheKey((int) $request->user()->id, (int) $inquiry->id);
+
+        Cache::put($cacheKey, [
+            'hash' => Hash::make($otp),
+            'attempts' => 0,
+        ], now()->addMinutes(10));
+
+        $data = is_array($inquiry->new_values) ? $inquiry->new_values : [];
+        $brandName = SiteSettingsService::brandName();
+        $recipient = ShopOnlineResetService::CONFIRMATION_EMAIL;
+
+        try {
+            Mail::to($recipient)->send(new SystemNotificationMail(
+                emailSubject: "{$brandName} — Inquiry Delete OTP ({$otp})",
+                heading: 'Confirm Contact Inquiry Deletion',
+                introLine: "Admin {$request->user()->name} requested to permanently delete a website contact inquiry. Use the verification OTP below to confirm.",
+                details: [
+                    'Inquiry ID' => '#' . $inquiry->id,
+                    'Sender Name' => (string) ($data['name'] ?? '-'),
+                    'Sender Email' => (string) ($data['email'] ?? '-'),
+                    'Sender Phone' => (string) ($data['phone'] ?? '-'),
+                    'Verification OTP' => $otp,
+                    'Valid For' => '10 minutes',
+                ],
+                outroLine: 'If you did not initiate this request, please ignore this email.',
+                badgeText: 'SECURITY OTP',
+            ));
+        } catch (\Throwable $e) {
+            Cache::forget($cacheKey);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to send OTP email: ' . $e->getMessage(),
+            ], 500);
+        }
+
+        AuditLog::record('admin.inquiry.delete_otp_sent', $request->user(), null, null, [
+            'inquiry_id' => $inquiry->id,
+            'recipient' => $recipient,
+        ], $request);
+
+        return response()->json([
+            'success' => true,
+            'message' => "6-digit verification OTP sent to {$recipient}.",
+        ]);
+    }
+
+    public function destroyInquiry(Request $request, AuditLog $inquiry): RedirectResponse
+    {
+        abort_unless($inquiry->event === 'public.contact_inquiry', 404);
+
+        $validated = $request->validate([
+            'otp' => ['required', 'digits:6'],
+        ]);
+
+        $cacheKey = $this->inquiryDeleteOtpCacheKey((int) $request->user()->id, (int) $inquiry->id);
+        $payload = Cache::get($cacheKey);
+
+        if (!is_array($payload) || empty($payload['hash'])) {
+            return back()->withErrors(['otp' => 'OTP has expired or was not requested. Please send a new OTP.']);
+        }
+
+        $attempts = (int) ($payload['attempts'] ?? 0);
+        if ($attempts >= 5) {
+            Cache::forget($cacheKey);
+
+            return back()->withErrors(['otp' => 'Too many invalid OTP attempts. Please request a new OTP.']);
+        }
+
+        if (!Hash::check((string) $validated['otp'], (string) $payload['hash'])) {
+            $payload['attempts'] = $attempts + 1;
+            Cache::put($cacheKey, $payload, now()->addMinutes(10));
+
+            return back()->withErrors(['otp' => 'Invalid verification OTP. Please check your email and try again.']);
+        }
+
+        $snapshot = $inquiry->new_values;
+        $inquiryId = $inquiry->id;
+        $inquiry->delete();
+        Cache::forget($cacheKey);
+
+        AuditLog::record('admin.inquiry.deleted', $request->user(), null, $snapshot, [
+            'deleted_inquiry_id' => $inquiryId,
+        ], $request);
+
+        return back()->with('success', "Contact inquiry #{$inquiryId} deleted after OTP verification.");
+    }
+
+    private function inquiryDeleteOtpCacheKey(int $adminId, int $inquiryId): string
+    {
+        return "admin_inquiry_delete_otp:{$adminId}:{$inquiryId}";
     }
 }

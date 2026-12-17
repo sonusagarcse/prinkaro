@@ -16,162 +16,584 @@
         'seoKeywords' => "{$shop->name}, online print {$shop->city}, xerox {$shop->city}, passport photo print, QR printout",
         'seoCanonical' => route('customer.portal', $shop->slug),
     ])
-    <script type="application/ld+json">
-    {!! json_encode([
-        '@context' => 'https://schema.org',
-        '@type' => 'LocalBusiness',
-        'name' => $shop->name,
-        'description' => $shopDesc,
-        'url' => route('customer.portal', $shop->slug),
-        'telephone' => $shop->mobile ?: null,
-        'priceRange' => '₹',
-        'address' => [
+    @php
+        $shopAddress = array_filter([
             '@type' => 'PostalAddress',
-            'streetAddress' => $shop->address,
-            'addressLocality' => $shop->city,
-            'addressRegion' => $shop->state,
-            'postalCode' => $shop->pin_code,
+            'streetAddress' => $shop->address ?: null,
+            'addressLocality' => $shop->city ?: null,
+            'addressRegion' => $shop->state ?: null,
+            'postalCode' => $shop->pin_code ?: null,
             'addressCountry' => 'IN',
-        ],
-    ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) !!}
+        ]);
+        $localBusinessSchema = array_filter([
+            '@context' => 'https://schema.org',
+            '@type' => 'LocalBusiness',
+            'name' => $shop->name,
+            'description' => $shopDesc,
+            'url' => route('customer.portal', $shop->slug),
+            'telephone' => $shop->mobile ?: null,
+            'priceRange' => '₹',
+            'address' => count($shopAddress) > 2 ? $shopAddress : null,
+        ]);
+    @endphp
+    <script type="application/ld+json">
+    {!! json_encode($localBusinessSchema, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) !!}
     </script>
-    @if(!empty($brandFaviconUrl))
-        <link rel="icon" href="{{ $brandFaviconUrl }}">
-    @endif
+    <link rel="icon" href="{{ !empty($brandFaviconUrl) ? $brandFaviconUrl : asset('favicon.ico') }}">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
     <style>
+        :root {
+            --brand-primary-blue: #0B3B8C;
+            --brand-blue: #1976FF;
+            --brand-primary-orange: #FF6A00;
+            --brand-orange: #FF8A3D;
+            --brand-light-blue: #E8F1FF;
+            --brand-bg: #F8FAFF;
+            --slate-200: #dbe6f7;
+        }
         body {
-            background: #f1f5f9;
+            background: linear-gradient(165deg, #F8FAFF 0%, #E8F1FF 52%, #fff7ed 100%);
+            background-attachment: fixed;
             color: #0f172a;
             font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-            padding-bottom: 48px;
+            padding-bottom: 56px;
+            min-height: 100vh;
         }
         .cool-topbar {
-            background: radial-gradient(circle at 85% 15%, rgba(56, 189, 248, 0.25), transparent 40%),
-                        linear-gradient(135deg, #0f172a 0%, #1e3a8a 55%, #4338ca 100%);
+            position: relative;
+            overflow: hidden;
+            background:
+                radial-gradient(circle at 88% 18%, rgba(255, 106, 0, 0.28), transparent 42%),
+                radial-gradient(circle at 12% 12%, rgba(25, 118, 255, 0.35), transparent 45%),
+                linear-gradient(135deg, #072863 0%, var(--brand-primary-blue) 48%, var(--brand-blue) 100%);
             color: #fff;
-            padding: 18px 0 38px;
-            border-bottom-left-radius: 28px;
-            border-bottom-right-radius: 28px;
-            box-shadow: 0 12px 30px rgba(15, 23, 42, 0.22);
+            padding: 20px 0 42px;
+            border-bottom-left-radius: 30px;
+            border-bottom-right-radius: 30px;
+            box-shadow: 0 14px 36px rgba(11, 59, 140, 0.24);
+        }
+        .cool-topbar::after {
+            content: '';
+            position: absolute;
+            width: 240px;
+            height: 240px;
+            right: -60px;
+            top: -80px;
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(255, 138, 61, 0.26), transparent 70%);
+            animation: topOrbFloat 7s ease-in-out infinite alternate;
+            pointer-events: none;
         }
         .shop-avatar {
-            width: 48px; height: 48px; border-radius: 14px;
-            background: rgba(255, 255, 255, 0.14);
-            border: 1px solid rgba(255, 255, 255, 0.28);
-            backdrop-filter: blur(10px);
+            width: 50px; height: 50px; border-radius: 16px;
+            background: rgba(255, 255, 255, 0.16);
+            border: 1px solid rgba(255, 255, 255, 0.34);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
             display: inline-flex; align-items: center; justify-content: center;
-            font-size: 1.4rem; color: #fff; flex-shrink: 0;
+            font-size: 1.45rem; color: #fff; flex-shrink: 0;
+            box-shadow: 0 8px 20px rgba(7, 40, 99, 0.25);
         }
         .glass-pill {
-            background: rgba(255, 255, 255, 0.14);
-            border: 1px solid rgba(255, 255, 255, 0.24);
+            background: rgba(255, 255, 255, 0.16);
+            border: 1px solid rgba(255, 255, 255, 0.32);
             backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
             color: #fff;
             border-radius: 999px;
-            padding: 5px 12px;
+            padding: 6px 13px;
             font-size: 0.75rem;
-            font-weight: 600;
+            font-weight: 700;
+        }
+        .ready-dot {
+            display: inline-block;
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #22c55e;
+            box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.75);
+            animation: readyPing 1.8s infinite;
         }
         .step-strip {
-            display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+            margin-top: 16px;
         }
         .step-chip {
-            background: rgba(15, 23, 42, 0.35);
-            border: 1px solid rgba(255, 255, 255, 0.14);
-            border-radius: 999px;
-            padding: 4px 11px;
-            font-size: 0.74rem;
-            color: #e2e8f0;
+            position: relative;
+            background: rgba(255, 255, 255, 0.12);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            border-radius: 14px;
+            padding: 8px 10px;
+            font-size: 0.72rem;
+            font-weight: 600;
+            color: rgba(255, 255, 255, 0.85);
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            transition: all 0.25s ease;
+        }
+        .step-chip .step-num {
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.2);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.7rem;
+            font-weight: 800;
+            flex-shrink: 0;
+        }
+        .step-chip.is-active {
+            background: rgba(255, 255, 255, 0.24);
+            border-color: rgba(255, 138, 61, 0.85);
+            color: #fff;
+            box-shadow: 0 6px 16px rgba(7, 40, 99, 0.22);
+        }
+        .step-chip.is-active .step-num {
+            background: var(--brand-primary-orange);
+            color: #fff;
+        }
+        .step-chip.is-done {
+            background: rgba(16, 185, 129, 0.22);
+            border-color: rgba(52, 211, 153, 0.7);
+            color: #ecfdf5;
+        }
+        .step-chip.is-done .step-num {
+            background: #10b981;
+            color: #fff;
         }
         .md-sheet {
-            max-width: 580px;
-            margin: -22px auto 0;
+            max-width: 590px;
+            margin: -24px auto 0;
             padding: 0 14px;
+            position: relative;
+            z-index: 2;
         }
         .md-card {
-            background: #fff;
-            border-radius: 18px;
-            border: 1px solid rgba(226, 232, 240, 0.8);
-            box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
+            background: rgba(255, 255, 255, 0.88);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border-radius: 22px;
+            border: 1px solid var(--slate-200);
+            box-shadow: 0 12px 32px rgba(11, 59, 140, 0.07);
             padding: 20px;
             margin-bottom: 16px;
+            animation: portalFadeUp 0.45s ease both;
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
         }
-        .upload-zone {
-            border: 2px dashed #cbd5e1;
+        .md-card:nth-child(2) { animation-delay: 0.05s; }
+        .md-card:nth-child(3) { animation-delay: 0.10s; }
+        .md-card:nth-child(4) { animation-delay: 0.15s; }
+        .md-card .badge.bg-primary {
+            background: linear-gradient(135deg, var(--brand-primary-blue), var(--brand-blue)) !important;
+            box-shadow: 0 4px 10px rgba(25, 118, 255, 0.28);
+        }
+        #topPrintModeTabs .mode-tab-btn {
             border-radius: 14px;
-            padding: 24px 16px;
-            text-align: center;
-            background: #f8fafc;
-            cursor: pointer;
             transition: all 0.2s ease;
         }
-        .upload-zone:hover { border-color: #4338ca; background: #eef2ff; }
-        .mode-btn {
-            border: 2px solid #e2e8f0;
-            border-radius: 14px;
-            padding: 13px 10px;
-            background: #fff;
+        #topPrintModeTabs .mode-tab-btn.btn-primary {
+            background: linear-gradient(135deg, var(--brand-primary-blue) 0%, var(--brand-blue) 100%);
+            border-color: transparent;
+            box-shadow: 0 8px 18px rgba(25, 118, 255, 0.26);
+        }
+        #topPrintModeTabs .mode-tab-btn.btn-outline-primary {
+            color: var(--brand-primary-blue);
+            border-color: var(--slate-200);
+            background: rgba(248, 250, 255, 0.9);
+        }
+        #topPrintModeTabs .mode-tab-btn.btn-outline-primary:hover {
+            background: var(--brand-light-blue);
+            border-color: var(--brand-blue);
+            transform: translateY(-1px);
+        }
+        .upload-zone {
+            border: 2px dashed rgba(25, 118, 255, 0.42);
+            border-radius: 18px;
+            padding: 28px 18px;
+            text-align: center;
+            background: linear-gradient(135deg, rgba(232, 241, 255, 0.7) 0%, rgba(255, 247, 237, 0.6) 100%);
             cursor: pointer;
-            transition: all 0.18s ease;
+            transition: all 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .upload-pulse-ring {
+            width: 64px;
+            height: 64px;
+            border-radius: 20px;
+            margin: 0 auto 12px;
+            background: linear-gradient(135deg, var(--brand-primary-blue), var(--brand-blue));
+            color: #fff;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.75rem;
+            box-shadow: 0 10px 24px rgba(25, 118, 255, 0.28);
+            animation: cloudFloat 2.8s ease-in-out infinite;
+        }
+        .upload-zone:hover,
+        .upload-zone.is-dragover {
+            border-color: var(--brand-primary-orange);
+            background: linear-gradient(135deg, #E8F1FF 0%, #fff7ed 100%);
+            box-shadow: 0 12px 28px rgba(255, 106, 0, 0.14);
+            transform: translateY(-2px);
+        }
+        .upload-zone:hover .upload-pulse-ring,
+        .upload-zone.is-dragover .upload-pulse-ring {
+            background: linear-gradient(135deg, var(--brand-primary-orange), var(--brand-orange));
+            box-shadow: 0 12px 26px rgba(255, 106, 0, 0.34);
+        }
+        .fmt-pill {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 0.68rem;
+            font-weight: 700;
+            background: rgba(255, 255, 255, 0.88);
+            border: 1px solid var(--slate-200);
+            color: var(--brand-primary-blue);
+        }
+        .total-highlight-box {
+            background: linear-gradient(135deg, var(--brand-light-blue) 0%, #fff7ed 100%);
+            border: 1px solid var(--slate-200);
+            border-radius: 16px;
+            padding: 12px 16px;
+        }
+        .price-pop {
+            animation: pricePopAnim 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        @keyframes pricePopAnim {
+            0% { transform: scale(0.92); }
+            50% { transform: scale(1.08); }
+            100% { transform: scale(1); }
+        }
+        .mode-btn {
+            border: 2px solid var(--slate-200);
+            border-radius: 16px;
+            padding: 13px 10px;
+            background: rgba(255, 255, 255, 0.92);
+            cursor: pointer;
+            transition: all 0.2s ease;
             text-align: center;
             width: 100%;
         }
+        .mode-btn:hover:not(:disabled) {
+            border-color: var(--brand-blue);
+            transform: translateY(-1px);
+        }
         .mode-btn.active {
-            border-color: #4338ca;
-            background: #eef2ff;
-            box-shadow: 0 4px 12px rgba(67, 56, 202, 0.16);
+            border-color: var(--brand-blue);
+            background: linear-gradient(135deg, var(--brand-light-blue) 0%, #fff7ed 100%);
+            box-shadow: 0 8px 20px rgba(25, 118, 255, 0.16);
         }
         .studio-canvas-wrap {
-            background: radial-gradient(circle at 50% 35%, #1e293b, #0f172a);
-            border-radius: 14px;
+            background: radial-gradient(circle at 50% 28%, #154396 0%, #091d46 72%, #061330 100%);
+            border-radius: 18px;
             padding: 14px;
             text-align: center;
             overflow: hidden;
             position: relative;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 12px 26px rgba(11, 59, 140, 0.18);
         }
         #studioCanvas {
             max-width: 100%;
             max-height: 360px;
             background: #fff;
-            border-radius: 8px;
-            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+            border-radius: 12px;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.38);
             user-select: none;
             -webkit-user-select: none;
         }
+        .studio-badge-pill {
+            background: linear-gradient(135deg, var(--brand-primary-blue), var(--brand-blue));
+            color: #fff;
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 5px 11px;
+            letter-spacing: 0.02em;
+            box-shadow: 0 4px 12px rgba(25, 118, 255, 0.25);
+        }
+        .studio-reset-btn {
+            border-radius: 999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            padding: 4px 12px;
+            background: rgba(255, 255, 255, 0.85);
+            border: 1px solid var(--slate-200);
+            color: #475569;
+            transition: all 0.2s ease;
+        }
+        .studio-reset-btn:hover {
+            background: #fff7ed;
+            border-color: rgba(255, 106, 0, 0.45);
+            color: var(--brand-primary-orange);
+            transform: translateY(-1px);
+        }
         .studio-toolbar-btn {
-            border-radius: 10px;
+            border-radius: 14px;
             font-weight: 600;
             font-size: 0.74rem;
             white-space: nowrap;
-            height: 36px;
+            height: 42px;
             display: inline-flex;
             align-items: center;
             justify-content: center;
+            gap: 6px;
+            padding: 0 10px;
+            background: rgba(255, 255, 255, 0.88);
+            border: 1.5px solid var(--slate-200) !important;
+            color: #1e293b;
+            box-shadow: 0 4px 12px rgba(11, 59, 140, 0.05);
+            transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .studio-toolbar-btn i {
+            font-size: 0.92rem;
+            color: var(--brand-blue);
+            transition: transform 0.2s ease, color 0.2s ease;
+        }
+        .studio-toolbar-btn:hover:not(:disabled) {
+            background: linear-gradient(135deg, var(--brand-light-blue) 0%, #fff7ed 100%);
+            border-color: var(--brand-blue) !important;
+            color: var(--brand-primary-blue);
+            transform: translateY(-2px);
+            box-shadow: 0 8px 18px rgba(25, 118, 255, 0.14);
+        }
+        .studio-toolbar-btn:hover:not(:disabled) i {
+            transform: scale(1.12);
+        }
+        .studio-toolbar-btn.btn-primary {
+            background: linear-gradient(135deg, var(--brand-primary-orange), var(--brand-orange)) !important;
+            border-color: var(--brand-primary-orange) !important;
+            color: #fff !important;
+            box-shadow: 0 8px 18px rgba(255, 106, 0, 0.3);
+        }
+        .studio-toolbar-btn.btn-primary i {
+            color: #fff !important;
+        }
+        .studio-glass-subcard {
+            background: linear-gradient(145deg, rgba(255, 255, 255, 0.9) 0%, rgba(232, 241, 255, 0.55) 100%);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(25, 118, 255, 0.16);
+            border-radius: 18px;
+            box-shadow: 0 8px 22px rgba(11, 59, 140, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        .studio-glass-subcard:hover {
+            border-color: rgba(25, 118, 255, 0.28);
+            box-shadow: 0 10px 26px rgba(11, 59, 140, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+        }
+        .studio-status-pill {
+            display: inline-flex;
+            align-items: center;
             gap: 4px;
-            padding: 0 8px;
+            padding: 3px 10px;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            background: rgba(25, 118, 255, 0.1);
+            color: var(--brand-primary-blue);
+            border: 1px solid rgba(25, 118, 255, 0.18);
+        }
+        .passport-bg-btn {
+            border-radius: 999px !important;
+            padding: 6px 13px !important;
+            font-size: 0.76rem;
+            font-weight: 600;
+            background: rgba(255, 255, 255, 0.92);
+            border: 1.5px solid var(--slate-200) !important;
+            color: #334155;
+            box-shadow: 0 3px 10px rgba(15, 23, 42, 0.05);
+            transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .passport-bg-btn:hover {
+            transform: translateY(-2px);
+            border-color: var(--brand-blue) !important;
+            color: var(--brand-primary-blue);
+            background: #f8fbff;
+            box-shadow: 0 6px 14px rgba(25, 118, 255, 0.14);
+        }
+        .passport-bg-btn.active,
+        .passport-bg-btn.btn-dark {
+            background: linear-gradient(135deg, var(--brand-primary-blue) 0%, var(--brand-blue) 100%) !important;
+            border-color: var(--brand-primary-blue) !important;
+            color: #fff !important;
+            box-shadow: 0 7px 16px rgba(11, 59, 140, 0.28);
+            transform: translateY(-1px);
+        }
+        .passport-swatch-dot {
+            width: 15px;
+            height: 15px;
+            border-radius: 50%;
+            display: inline-block;
+            border: 1.5px solid rgba(15, 23, 42, 0.18);
+            box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.45), 0 1px 3px rgba(0, 0, 0, 0.12);
+            flex-shrink: 0;
+        }
+        .passport-bg-btn.active .passport-swatch-dot,
+        .passport-bg-btn.btn-dark .passport-swatch-dot {
+            border-color: rgba(255, 255, 255, 0.85);
+        }
+        .passport-custom-pill {
+            border-radius: 999px !important;
+            padding: 5px 12px 5px 7px !important;
+            font-size: 0.76rem;
+            font-weight: 600;
+            background: rgba(255, 255, 255, 0.92);
+            border: 1.5px dashed rgba(255, 106, 0, 0.48) !important;
+            color: #334155;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .passport-custom-pill:hover {
+            border-style: solid !important;
+            border-color: var(--brand-primary-orange) !important;
+            background: #fff7ed;
+            color: var(--brand-primary-orange);
+            transform: translateY(-2px);
+        }
+        .passport-color-ring {
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            padding: 2px;
+            background: conic-gradient(#ff6a00, #facc15, #22c55e, #1976ff, #a855f7, #ff6a00);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+        .passport-color-ring input[type="color"] {
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            border: 1.5px solid #fff;
+            padding: 0;
+            background: transparent;
+            cursor: pointer;
+        }
+        .studio-adjust-tile {
+            background: rgba(255, 255, 255, 0.82);
+            border: 1px solid rgba(219, 230, 247, 0.95);
+            border-radius: 14px;
+            padding: 10px 12px 12px;
+            box-shadow: 0 3px 10px rgba(11, 59, 140, 0.04);
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        .studio-adjust-tile:hover {
+            border-color: rgba(25, 118, 255, 0.35);
+            box-shadow: 0 6px 16px rgba(25, 118, 255, 0.08);
+        }
+        .studio-adj-icon {
+            width: 26px;
+            height: 26px;
+            border-radius: 8px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.82rem;
+        }
+        .studio-adj-val {
+            font-size: 0.72rem;
+            font-weight: 800;
+            font-variant-numeric: tabular-nums;
+            padding: 2px 8px;
+            border-radius: 999px;
+            background: var(--brand-light-blue);
+            color: var(--brand-primary-blue);
+        }
+        .studio-adj-val.is-warm {
+            background: #fff7ed;
+            color: var(--brand-primary-orange);
+        }
+        .studio-range {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 8px;
+            border-radius: 999px;
+            outline: none;
+            cursor: pointer;
+        }
+        .studio-range.is-brightness {
+            background: linear-gradient(90deg, #94a3b8 0%, #e2e8f0 43%, #fed7aa 75%, #fb923c 100%);
+        }
+        .studio-range.is-contrast {
+            background: linear-gradient(90deg, #cbd5e1 0%, #e2e8f0 38%, #93c5fd 72%, #1976ff 100%);
+        }
+        .studio-range::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 19px;
+            height: 19px;
+            border-radius: 50%;
+            background: #fff;
+            border: 3px solid var(--brand-blue);
+            box-shadow: 0 2px 8px rgba(11, 59, 140, 0.32);
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+        .studio-range.is-brightness::-webkit-slider-thumb {
+            border-color: var(--brand-primary-orange);
+            box-shadow: 0 2px 8px rgba(255, 106, 0, 0.32);
+        }
+        .studio-range::-webkit-slider-thumb:hover {
+            transform: scale(1.16);
+        }
+        .studio-range::-moz-range-thumb {
+            width: 19px;
+            height: 19px;
+            border-radius: 50%;
+            background: #fff;
+            border: 3px solid var(--brand-blue);
+            box-shadow: 0 2px 8px rgba(11, 59, 140, 0.32);
+            transition: transform 0.15s ease;
+        }
+        .studio-range.is-brightness::-moz-range-thumb {
+            border-color: var(--brand-primary-orange);
+        }
+        .studio-apply-btn {
+            background: linear-gradient(135deg, var(--brand-primary-blue) 0%, var(--brand-blue) 58%, var(--brand-primary-orange) 125%);
+            border: none;
+            border-radius: 14px;
+            color: #fff;
+            font-weight: 700;
+            font-size: 0.86rem;
+            padding: 11px 16px;
+            box-shadow: 0 10px 22px rgba(11, 59, 140, 0.24);
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+        .studio-apply-btn:hover {
+            color: #fff;
+            transform: translateY(-2px);
+            box-shadow: 0 14px 28px rgba(25, 118, 255, 0.32);
+        }
+        #summaryTotal {
+            color: var(--brand-primary-blue) !important;
         }
         .btn-pay {
             position: relative;
             overflow: hidden;
-            background: linear-gradient(135deg, rgba(5, 150, 105, 0.92), rgba(16, 185, 129, 0.9));
+            background: linear-gradient(135deg, var(--brand-primary-blue) 0%, var(--brand-blue) 52%, var(--brand-primary-orange) 115%);
             backdrop-filter: blur(12px);
             -webkit-backdrop-filter: blur(12px);
             border: 1px solid rgba(255, 255, 255, 0.38);
             color: #fff;
             font-weight: 700;
-            border-radius: 14px;
+            border-radius: 16px;
             padding: 14px;
             font-size: 1rem;
-            box-shadow: 0 12px 28px -6px rgba(16, 185, 129, 0.48), inset 0 1px 1px rgba(255, 255, 255, 0.55);
+            box-shadow: 0 14px 28px -6px rgba(11, 59, 140, 0.42), inset 0 1px 1px rgba(255, 255, 255, 0.55);
             transition: transform 0.2s ease, box-shadow 0.2s ease;
         }
         .btn-pay:not(:disabled):hover {
-            transform: translateY(-1px);
+            transform: translateY(-2px);
             color: #fff;
-            box-shadow: 0 16px 34px -6px rgba(16, 185, 129, 0.6), inset 0 1px 2px rgba(255, 255, 255, 0.65);
+            box-shadow: 0 18px 34px -6px rgba(255, 106, 0, 0.45), inset 0 1px 2px rgba(255, 255, 255, 0.65);
         }
         .btn-pay:not(:disabled)::after {
             content: '';
@@ -185,24 +607,50 @@
             animation: payGlassSweep 2.8s ease-in-out infinite;
             pointer-events: none;
         }
+        .btn-pay:disabled { background: #94a3b8; border-color: transparent; box-shadow: none; }
         @keyframes payGlassSweep {
             0% { left: -60%; }
             55%, 100% { left: 130%; }
         }
-        .btn-pay:disabled { background: #94a3b8; border-color: transparent; box-shadow: none; }
+        @keyframes portalFadeUp {
+            from { opacity: 0; transform: translateY(12px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes cloudFloat {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-4px); }
+        }
+        @keyframes topOrbFloat {
+            0% { transform: translate(0, 0) scale(1); }
+            100% { transform: translate(-18px, 12px) scale(1.08); }
+        }
+        @keyframes readyPing {
+            0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.75); }
+            70% { box-shadow: 0 0 0 7px rgba(34, 197, 94, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
     </style>
 </head>
 <body>
 
 <header class="cool-topbar">
-    <div class="container" style="max-width: 580px;">
+    <div class="container" style="max-width: 590px;">
         <div class="d-flex justify-content-between align-items-start gap-2">
             <div class="d-flex align-items-center gap-3">
                 <span class="shop-avatar"><i class="bi bi-printer-fill"></i></span>
                 <div>
-                    <div class="d-flex align-items-center gap-2">
-                        <span class="small fw-semibold text-info">{{ $brandName ?? "EazyPrynt" }} Express</span>
-                        <span class="badge bg-success-subtle text-success rounded-pill" style="font-size: 0.68rem;">● Ready</span>
+                    <div class="d-flex align-items-center gap-2 mb-1">
+                        <span class="small fw-bold" style="color: #fed7aa;">{{ $brandName ?? "EazyPrynt" }} Express</span>
+                        <span class="badge bg-white text-dark rounded-pill d-inline-flex align-items-center gap-1 px-2" style="font-size: 0.68rem;">
+                            <span class="ready-dot"></span> Ready
+                        </span>
                     </div>
                     <h4 class="fw-bold mb-0">{{ $shop->name }}</h4>
                     <div class="small opacity-75"><i class="bi bi-geo-alt-fill me-1"></i>{{ $shop->city }}, {{ $shop->state }}</div>
@@ -213,9 +661,9 @@
             </span>
         </div>
         <div class="step-strip">
-            <span class="step-chip">1. Upload</span>
-            <span class="step-chip">2. Crop / Passport Auto-Fill</span>
-            <span class="step-chip">3. Pay &amp; Print</span>
+            <span class="step-chip is-active" id="portalStep1"><span class="step-num">1</span><span>Upload File</span></span>
+            <span class="step-chip" id="portalStep2"><span class="step-num">2</span><span>Customize</span></span>
+            <span class="step-chip" id="portalStep3"><span class="step-num">3</span><span>Pay &amp; Print</span></span>
         </div>
     </div>
 </header>
@@ -375,10 +823,18 @@
             <span class="small text-muted">PDF, JPG, PNG, WEBP, HEIC</span>
         </div>
 
-        <label for="docFile" class="upload-zone d-block mb-0">
-            <i class="bi bi-cloud-arrow-up fs-1 text-primary d-block mb-1"></i>
-            <div class="fw-semibold">Tap to choose PDF(s) or Photo(s)</div>
-            <div class="small text-muted">Select 1 or multiple files &bull; Private storage &bull; Auto-deleted after printing</div>
+        <label for="docFile" class="upload-zone d-block mb-0" id="standardDropZone">
+            <div class="upload-pulse-ring"><i class="bi bi-cloud-arrow-up-fill"></i></div>
+            <div class="fw-bold text-dark fs-6 mb-1" id="uploadZoneHeadline">Tap or Drag &amp; Drop Files Here</div>
+            <div class="small text-muted mb-2">Upload 1 or multiple PDFs &amp; Photos at once</div>
+            <div class="d-flex flex-wrap justify-content-center gap-1 mb-2">
+                <span class="fmt-pill">PDF</span>
+                <span class="fmt-pill">JPG</span>
+                <span class="fmt-pill">PNG</span>
+                <span class="fmt-pill">WEBP</span>
+                <span class="fmt-pill">HEIC</span>
+            </div>
+            <div class="text-muted" style="font-size: 0.72rem;"><i class="bi bi-lock-fill text-success me-1"></i>Private &amp; automatically deleted after printing</div>
             <input type="file" id="docFile" class="d-none" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif">
         </label>
 
@@ -398,27 +854,29 @@
 
     <!-- Step 1.5: Photo & Passport Auto-Fill Studio (for JPG/PNG) -->
     <div class="md-card d-none" id="editStudioCard">
-        <div class="d-flex align-items-center justify-content-between mb-2">
+        <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
             <div class="d-flex align-items-center gap-2">
-                <span class="badge rounded-pill" style="background:#4338ca;">Studio</span>
-                <h6 class="fw-bold mb-0">Photo &amp; Passport Sheet Studio</h6>
+                <span class="badge rounded-pill studio-badge-pill">
+                    <i class="bi bi-stars me-1"></i>Studio
+                </span>
+                <h6 class="fw-bold mb-0" style="color: var(--brand-primary-blue);">Photo &amp; Passport Sheet Studio</h6>
             </div>
-            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" onclick="resetStudio()">
+            <button type="button" class="btn studio-reset-btn" onclick="resetStudio()">
                 <i class="bi bi-arrow-counterclockwise me-1"></i>Reset
             </button>
         </div>
-        <p class="small text-muted mb-2">Precision crop, adjust lighting, or auto-fill an A4 Passport Sheet without distortion.</p>
+        <p class="small text-muted mb-3">AI background change, precision crop, lighting &amp; A4 passport sheet layout.</p>
 
-        <div class="studio-canvas-wrap mb-2">
+        <div class="studio-canvas-wrap mb-3">
             <canvas id="studioCanvas" style="touch-action: none;"></canvas>
             <div id="cropDimBadge" class="badge bg-dark bg-opacity-75 position-absolute bottom-0 end-0 m-3 d-none" style="font-size: 0.72rem;"></div>
         </div>
 
-        <div id="cropControlsBar" class="border rounded-3 p-2 mb-2 bg-light d-none">
+        <div id="cropControlsBar" class="studio-glass-subcard p-3 mb-3 d-none">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <div class="d-flex align-items-center gap-2">
-                    <span class="small fw-semibold text-muted">Ratio:</span>
-                    <select id="cropAspectSelect" class="form-select form-select-sm" style="width: auto;" onchange="onCropAspectChange()">
+                    <span class="small fw-semibold text-muted"><i class="bi bi-aspect-ratio me-1 text-primary"></i>Ratio:</span>
+                    <select id="cropAspectSelect" class="form-select form-select-sm rounded-pill" style="width: auto;" onchange="onCropAspectChange()">
                         <option value="free" selected>Free Crop</option>
                         <option value="passport">Passport ({{ (float) ($passportCfg['photo_width_mm'] ?? 35) }}×{{ (float) ($passportCfg['photo_height_mm'] ?? 45) }}mm)</option>
                         <option value="square">Square (1:1)</option>
@@ -426,13 +884,13 @@
                     </select>
                 </div>
                 <div class="d-flex gap-2">
-                    <button type="button" class="btn btn-outline-secondary btn-sm" onclick="cancelManualCrop()">Cancel</button>
-                    <button type="button" class="btn btn-success btn-sm fw-semibold" onclick="applyManualCrop()">
+                    <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3" onclick="cancelManualCrop()">Cancel</button>
+                    <button type="button" class="btn btn-success btn-sm rounded-pill px-3 fw-semibold" onclick="applyManualCrop()">
                         <i class="bi bi-check-lg me-1"></i> Apply Crop
                     </button>
                 </div>
             </div>
-            <div class="text-muted mt-1" style="font-size: 0.72rem;">Drag corners/edges to resize or drag inside to reposition.</div>
+            <div class="text-muted mt-2" style="font-size: 0.72rem;">Drag corners/edges to resize or drag inside to reposition.</div>
         </div>
 
         <div class="row g-2 mb-3">
@@ -458,55 +916,87 @@
             </div>
         </div>
 
-        <div id="passportBgToolRow" class="mb-3 p-2 px-3 rounded-3 bg-light border">
+        <div id="passportBgToolRow" class="mb-3 p-3 studio-glass-subcard">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                <span class="small fw-semibold text-muted"><i class="bi bi-person-bounding-box me-1 text-primary"></i>Photo Background</span>
-                <span id="passportBgStatus" class="small text-muted">Original</span>
+                <div class="d-flex align-items-center gap-2">
+                    <span class="studio-adj-icon" style="background: rgba(25, 118, 255, 0.12); color: var(--brand-primary-blue);">
+                        <i class="bi bi-person-bounding-box"></i>
+                    </span>
+                    <span class="small fw-bold" style="color: #0f172a;">AI Photo Background</span>
+                </div>
+                <span id="passportBgStatus" class="studio-status-pill">Original</span>
             </div>
             <div class="d-flex flex-wrap gap-2 align-items-center">
-                <button type="button" class="btn btn-dark btn-sm rounded-pill px-3 passport-bg-btn active" data-bg="" onclick="applyPassportBg('')">
-                    Original
+                <button type="button" class="btn btn-dark btn-sm rounded-pill px-3 passport-bg-btn active d-inline-flex align-items-center gap-1" data-bg="" onclick="applyPassportBg('')">
+                    <i class="bi bi-image"></i>
+                    <span>Original</span>
                 </button>
-                <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 d-inline-flex align-items-center gap-1 passport-bg-btn" data-bg="#ffffff" onclick="applyPassportBg('#ffffff')">
-                    <span class="rounded-circle border d-inline-block" style="width:12px;height:12px;background:#ffffff;"></span>
-                    White
+                <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 d-inline-flex align-items-center gap-2 passport-bg-btn" data-bg="#ffffff" onclick="applyPassportBg('#ffffff')">
+                    <span class="passport-swatch-dot" style="background:#ffffff;"></span>
+                    <span>White</span>
                 </button>
-                <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 d-inline-flex align-items-center gap-1 passport-bg-btn" data-bg="#1d6fd6" onclick="applyPassportBg('#1d6fd6')">
-                    <span class="rounded-circle border d-inline-block" style="width:12px;height:12px;background:#1d6fd6;"></span>
-                    Passport Blue
+                <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 d-inline-flex align-items-center gap-2 passport-bg-btn" data-bg="#1d6fd6" onclick="applyPassportBg('#1d6fd6')">
+                    <span class="passport-swatch-dot" style="background:#1d6fd6;"></span>
+                    <span>Passport Blue</span>
                 </button>
-                <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 d-inline-flex align-items-center gap-1 passport-bg-btn" data-bg="#60a5fa" onclick="applyPassportBg('#60a5fa')">
-                    <span class="rounded-circle border d-inline-block" style="width:12px;height:12px;background:#60a5fa;"></span>
-                    Light Blue
+                <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3 d-inline-flex align-items-center gap-2 passport-bg-btn" data-bg="#60a5fa" onclick="applyPassportBg('#60a5fa')">
+                    <span class="passport-swatch-dot" style="background:#60a5fa;"></span>
+                    <span>Light Blue</span>
                 </button>
-                <label class="btn btn-outline-secondary btn-sm rounded-pill px-2 mb-0 d-inline-flex align-items-center gap-1" title="Custom Background Color" style="cursor:pointer;">
-                    <input type="color" id="passportBgCustomColor" value="#1d6fd6" class="border-0 p-0 bg-transparent" style="width:18px;height:18px;cursor:pointer;" onchange="applyPassportBg(this.value)">
-                    <span class="small">Custom</span>
+                <label class="btn btn-outline-secondary btn-sm rounded-pill mb-0 d-inline-flex align-items-center gap-2 passport-custom-pill" title="Custom Background Color">
+                    <span class="passport-color-ring">
+                        <input type="color" id="passportBgCustomColor" value="#1d6fd6" onchange="applyPassportBg(this.value)">
+                    </span>
+                    <span>Custom</span>
                 </label>
             </div>
         </div>
 
-        <div class="row g-3 mb-3 p-3 rounded-3 bg-light border mx-0">
-            <div class="col-6">
-                <label class="form-label mb-1 d-flex justify-content-between" style="font-size: 0.75rem;">
-                    <span class="fw-semibold text-muted">Brightness</span>
-                    <span id="brightnessVal" class="fw-bold text-primary">100%</span>
-                </label>
-                <input type="range" id="studioBrightness" class="form-range mb-0" min="70" max="140" value="100" oninput="onAdjustmentChange()">
+        <div class="p-3 mb-3 studio-glass-subcard">
+            <div class="d-flex align-items-center justify-content-between mb-2">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="studio-adj-icon" style="background: rgba(255, 106, 0, 0.12); color: var(--brand-primary-orange);">
+                        <i class="bi bi-sliders2"></i>
+                    </span>
+                    <span class="small fw-bold" style="color: #0f172a;">Lighting &amp; Clarity</span>
+                </div>
+                <span class="text-muted" style="font-size: 0.7rem;">Slide to enhance</span>
             </div>
-            <div class="col-6">
-                <label class="form-label mb-1 d-flex justify-content-between" style="font-size: 0.75rem;">
-                    <span class="fw-semibold text-muted">Contrast</span>
-                    <span id="contrastVal" class="fw-bold text-primary">100%</span>
-                </label>
-                <input type="range" id="studioContrast" class="form-range mb-0" min="75" max="140" value="100" oninput="onAdjustmentChange()">
+            <div class="row g-2">
+                <div class="col-12 col-sm-6">
+                    <div class="studio-adjust-tile">
+                        <label class="form-label mb-2 d-flex align-items-center justify-content-between" style="font-size: 0.76rem;">
+                            <span class="d-inline-flex align-items-center gap-1 fw-semibold text-dark">
+                                <i class="bi bi-brightness-high-fill" style="color: var(--brand-primary-orange);"></i>
+                                Brightness
+                            </span>
+                            <span id="brightnessVal" class="studio-adj-val is-warm">100%</span>
+                        </label>
+                        <input type="range" id="studioBrightness" class="studio-range is-brightness mb-0" min="70" max="140" value="100" oninput="onAdjustmentChange()">
+                    </div>
+                </div>
+                <div class="col-12 col-sm-6">
+                    <div class="studio-adjust-tile">
+                        <label class="form-label mb-2 d-flex align-items-center justify-content-between" style="font-size: 0.76rem;">
+                            <span class="d-inline-flex align-items-center gap-1 fw-semibold text-dark">
+                                <i class="bi bi-circle-half" style="color: var(--brand-blue);"></i>
+                                Contrast
+                            </span>
+                            <span id="contrastVal" class="studio-adj-val">100%</span>
+                        </label>
+                        <input type="range" id="studioContrast" class="studio-range is-contrast mb-0" min="75" max="140" value="100" oninput="onAdjustmentChange()">
+                    </div>
+                </div>
             </div>
         </div>
 
-        <div class="row g-2 mb-3 align-items-end p-3 rounded-3 bg-light border mx-0 d-none" id="passportGridControlsRow">
-            <div class="col-8">
-                <label for="passportCount" class="form-label mb-1 fw-semibold text-muted" style="font-size: 0.74rem;">Photos Per Sheet</label>
-                <select id="passportCount" class="form-select form-select-sm" onchange="onPassportCountChange()">
+        <div class="row g-2 mb-3 align-items-end p-3 studio-glass-subcard mx-0 d-none" id="passportGridControlsRow">
+            <div class="col-12 col-sm-8">
+                <label for="passportCount" class="form-label mb-1 fw-bold d-flex align-items-center gap-1" style="font-size: 0.76rem; color: #0f172a;">
+                    <i class="bi bi-grid-3x3-gap-fill text-primary"></i>
+                    <span>Photos Per Sheet</span>
+                </label>
+                <select id="passportCount" class="form-select form-select-sm rounded-3" onchange="onPassportCountChange()">
                     <option value="0" selected>Single Photo (No Grid)</option>
                     @foreach(($passportCfg['counts_by_size'] ?? ['A4' => [2,4,6,9]]) as $pSize => $pCounts)
                         @if(in_array($pSize, $passportCfg['enabled_sizes'] ?? ['A4', 'A3'], true))
@@ -519,26 +1009,26 @@
                     @endforeach
                 </select>
             </div>
-            <div class="col-4">
-                <div class="form-check form-switch d-flex align-items-center justify-content-end gap-2 bg-white border rounded-2 px-2" style="height: 31px;">
+            <div class="col-12 col-sm-4">
+                <div class="form-check form-switch d-flex align-items-center justify-content-between justify-content-sm-end gap-2 bg-white border rounded-3 px-2" style="height: 33px; border-color: var(--slate-200) !important;">
+                    <label class="form-check-label fw-semibold text-dark" for="passportCutBorder" style="font-size: 0.73rem;">Cut Border</label>
                     <input class="form-check-input m-0" type="checkbox" id="passportCutBorder" checked onchange="drawStudioPreview()">
-                    <label class="form-check-label fw-semibold" for="passportCutBorder" style="font-size: 0.73rem;">Cut Border</label>
                 </div>
             </div>
-            <div class="col-12 mt-2 pt-2 border-top">
+            <div class="col-12 mt-2 pt-2 border-top" style="border-color: rgba(25, 118, 255, 0.14) !important;">
                 <div class="row g-2">
                     <div class="col-sm-6">
-                        <input type="text" id="passportNameInput" maxlength="40" class="form-control form-control-sm" placeholder="Name on Photo (Optional)" oninput="drawStudioPreview()">
+                        <input type="text" id="passportNameInput" maxlength="40" class="form-control form-control-sm rounded-3" placeholder="Name on Photo (Optional)" oninput="drawStudioPreview()">
                     </div>
                     <div class="col-sm-6">
-                        <input type="text" id="passportDobInput" maxlength="25" class="form-control form-control-sm" placeholder="DOB e.g. 15-08-2002 (Optional)" oninput="drawStudioPreview()">
+                        <input type="text" id="passportDobInput" maxlength="25" class="form-control form-control-sm rounded-3" placeholder="DOB e.g. 15-08-2002 (Optional)" oninput="drawStudioPreview()">
                     </div>
                 </div>
                 <div class="text-muted mt-1" style="font-size: 0.7rem;">Add Name, DOB, or both to print in a clean white strip at the bottom of each photo.</div>
             </div>
         </div>
 
-        <button type="button" id="applyEditBtn" class="btn btn-primary btn-sm w-100 fw-semibold py-2" onclick="saveEditedImage()">
+        <button type="button" id="applyEditBtn" class="btn studio-apply-btn w-100" onclick="saveEditedImage()">
             <i class="bi bi-check2-circle me-1"></i> Use This Edited Image for Print
         </button>
         <div id="studioStatus" class="small mt-2"></div>
@@ -740,13 +1230,19 @@
                 <span id="summaryExtras">-</span>
             </div>
             <hr class="my-2">
-            <div class="d-flex justify-content-between align-items-center mb-3">
-                <span class="fw-bold">Payment Amount</span>
-                <span class="fw-bold fs-4 text-primary" id="summaryTotal">₹0.00</span>
+            <div class="total-highlight-box d-flex justify-content-between align-items-center mb-3">
+                <div>
+                    <div class="fw-bold text-dark">Payment Amount</div>
+                    <div class="text-muted" style="font-size: 0.72rem;">Instant shop counter pickup &bull; 0% customer fee</div>
+                </div>
+                <span class="fw-bold fs-3" id="summaryTotal">₹0.00</span>
             </div>
             <button type="button" id="payNowBtn" class="btn btn-pay w-100" disabled>
                 <i class="bi bi-lock-fill me-1"></i> Pay &amp; Print Now
             </button>
+            <div class="text-center text-muted mt-2" style="font-size: 0.72rem;">
+                <i class="bi bi-shield-lock-fill text-success me-1"></i>100% secure checkout &bull; Documents auto-deleted after print
+            </div>
         @endif
     </div>
 
@@ -805,6 +1301,9 @@ let studioEditsDirty = false;
 let rmbgModuleCache = null;
 let rmbgModelCache = null;
 let rmbgProcessorCache = null;
+let rmbgInitPromise = null;
+let rmbgActiveStatusEl = null;
+let rmbgActiveBackend = 'wasm';
 
 function onPrintSideChange() {
     const side = document.getElementById('printSide')?.value || 'single';
@@ -928,58 +1427,113 @@ function updatePassportBgButtonsUI(colorHex) {
     });
 }
 
-async function computeForegroundViaRmbg14(rawCanvas, statusEl) {
+async function loadRmbgModelAndProcessor(forceWasm = false) {
     if (!rmbgModuleCache) {
-        if (statusEl) {
-            statusEl.innerHTML = '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Loading RMBG-1.4 engine...</span>';
+        if (rmbgActiveStatusEl) {
+            rmbgActiveStatusEl.innerHTML = '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Loading AI background engine...</span>';
         }
         rmbgModuleCache = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.4.0/+esm');
         rmbgModuleCache.env.allowLocalModels = false;
     }
 
-    const { AutoModel, AutoProcessor, RawImage } = rmbgModuleCache;
+    const { AutoModel, AutoProcessor } = rmbgModuleCache;
+    const useWebGpu = !forceWasm && typeof navigator !== 'undefined' && !!navigator.gpu;
+    const targetDevice = useWebGpu ? 'webgpu' : 'wasm';
+    const targetDtype = useWebGpu ? 'fp16' : 'q8';
 
-    if (!rmbgModelCache || !rmbgProcessorCache) {
-        const progressMap = new Map();
-        const [model, processor] = await Promise.all([
-            AutoModel.from_pretrained('briaai/RMBG-1.4', {
-                config: { model_type: 'custom' },
-                dtype: 'q8',
-                progress_callback: (info) => {
-                    if (!statusEl || !info) return;
-                    if (info.status === 'progress' && typeof info.progress === 'number') {
-                        progressMap.set(info.file || 'model', info.progress);
-                        const vals = Array.from(progressMap.values());
-                        const avgPct = Math.min(99, Math.round(vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length)));
-                        statusEl.innerHTML = `<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Downloading RMBG-1.4 AI (${avgPct}%)...</span>`;
-                    }
-                },
-            }),
-            AutoProcessor.from_pretrained('briaai/RMBG-1.4', {
-                config: {
-                    do_normalize: true,
-                    do_pad: false,
-                    do_rescale: true,
-                    do_resize: true,
-                    image_mean: [0.5, 0.5, 0.5],
-                    feature_extractor_type: 'ImageFeatureExtractor',
-                    image_std: [1, 1, 1],
-                    resample: 2,
-                    rescale_factor: 0.00392156862745098,
-                    size: { width: 1024, height: 1024 },
-                },
-            }),
+    const progressMap = new Map();
+    const buildModelPromise = (device, dtype) => AutoModel.from_pretrained('briaai/RMBG-1.4', {
+        config: { model_type: 'custom' },
+        device,
+        dtype,
+        progress_callback: (info) => {
+            if (!rmbgActiveStatusEl || !info) return;
+            if (info.status === 'progress' && typeof info.progress === 'number') {
+                progressMap.set(info.file || 'model', info.progress);
+                const vals = Array.from(progressMap.values());
+                const avgPct = Math.min(99, Math.round(vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length)));
+                rmbgActiveStatusEl.innerHTML = `<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Downloading AI model (${avgPct}%)...</span>`;
+            }
+        },
+    });
+
+    const processorPromise = rmbgProcessorCache
+        ? Promise.resolve(rmbgProcessorCache)
+        : AutoProcessor.from_pretrained('briaai/RMBG-1.4', {
+            config: {
+                do_normalize: true,
+                do_pad: false,
+                do_rescale: true,
+                do_resize: true,
+                image_mean: [0.5, 0.5, 0.5],
+                feature_extractor_type: 'ImageFeatureExtractor',
+                image_std: [1, 1, 1],
+                resample: 2,
+                rescale_factor: 0.00392156862745098,
+                size: { width: 640, height: 640 },
+            },
+        });
+
+    let model;
+    let processor;
+    try {
+        [model, processor] = await Promise.all([
+            buildModelPromise(targetDevice, targetDtype),
+            processorPromise,
         ]);
-        rmbgModelCache = model;
-        rmbgProcessorCache = processor;
+        rmbgActiveBackend = targetDevice;
+    } catch (gpuErr) {
+        if (!useWebGpu) {
+            throw gpuErr;
+        }
+        progressMap.clear();
+        [model, processor] = await Promise.all([
+            buildModelPromise('wasm', 'q8'),
+            processorPromise,
+        ]);
+        rmbgActiveBackend = 'wasm';
     }
+
+    rmbgModelCache = model;
+    rmbgProcessorCache = processor;
+}
+
+function ensureRmbgEngineReady(statusEl = null) {
+    if (statusEl) {
+        rmbgActiveStatusEl = statusEl;
+    }
+    if (rmbgModelCache && rmbgProcessorCache && rmbgModuleCache) {
+        return Promise.resolve();
+    }
+    if (!rmbgInitPromise) {
+        rmbgInitPromise = loadRmbgModelAndProcessor(false).catch((err) => {
+            rmbgInitPromise = null;
+            throw err;
+        });
+    }
+    return rmbgInitPromise;
+}
+
+function preloadPassportBgEngine() {
+    if (rmbgModelCache || rmbgInitPromise) return;
+    ensureRmbgEngineReady(null).catch(() => {
+        // Silent background warmup; on-demand click handles fallback cleanly
+    });
+}
+
+async function computeForegroundViaRmbg14(rawCanvas, statusEl) {
+    await ensureRmbgEngineReady(statusEl);
+    rmbgActiveStatusEl = statusEl;
+
+    const { RawImage } = rmbgModuleCache;
 
     if (statusEl) {
-        statusEl.innerHTML = '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Cutting out portrait (RMBG-1.4)...</span>';
+        const accelLabel = rmbgActiveBackend === 'webgpu' ? 'GPU Fast' : 'AI';
+        statusEl.innerHTML = `<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Cutting out portrait (${accelLabel})...</span>`;
     }
 
-    // Feed capped 1024px canvas to processor for fast inference, then apply alpha onto full-resolution original canvas
-    const maxDim = 1024;
+    // Feed capped 640px canvas to processor for 2.5x faster inference, then apply alpha onto full-resolution original canvas
+    const maxDim = 640;
     const scale = Math.min(1, maxDim / Math.max(rawCanvas.width, rawCanvas.height));
     const inCanvas = document.createElement('canvas');
     inCanvas.width = Math.max(1, Math.round(rawCanvas.width * scale));
@@ -988,7 +1542,21 @@ async function computeForegroundViaRmbg14(rawCanvas, statusEl) {
 
     const rawImg = RawImage.fromCanvas(inCanvas);
     const { pixel_values } = await rmbgProcessorCache(rawImg);
-    const { output } = await rmbgModelCache({ input: pixel_values });
+
+    let output;
+    try {
+        ({ output } = await rmbgModelCache({ input: pixel_values }));
+    } catch (inferErr) {
+        if (rmbgActiveBackend === 'webgpu') {
+            rmbgModelCache = null;
+            rmbgInitPromise = loadRmbgModelAndProcessor(true);
+            await rmbgInitPromise;
+            ({ output } = await rmbgModelCache({ input: pixel_values }));
+        } else {
+            throw inferErr;
+        }
+    }
+
     const mask = await RawImage.fromTensor(output[0].mul(255).to('uint8')).resize(rawCanvas.width, rawCanvas.height);
 
     const fgCanvas = document.createElement('canvas');
@@ -1816,8 +2384,35 @@ function renderMultiDocList() {
     });
 }
 
+async function parseApiJsonSafely(res, fallbackMessage = 'Request failed') {
+    const rawText = await res.text();
+    let data = null;
+    try {
+        data = rawText ? JSON.parse(rawText) : null;
+    } catch {
+        data = null;
+    }
+
+    if (data && typeof data === 'object') {
+        if (!data.message && data.errors && typeof data.errors === 'object') {
+            const firstErr = Object.values(data.errors).flat()[0];
+            if (firstErr) data.message = String(firstErr);
+        }
+        return data;
+    }
+
+    if (res.status === 413) {
+        return { success: false, message: 'File exceeds server upload size limit.' };
+    }
+    if (res.status === 429) {
+        return { success: false, message: 'Too many upload requests. Please wait a few seconds and retry.' };
+    }
+    return { success: false, message: `${fallbackMessage} (HTTP ${res.status})` };
+}
+
 document.getElementById('docFile').addEventListener('change', async (e) => {
     const rawFiles = Array.from(e.target.files || []);
+    e.target.value = '';
     if (!rawFiles.length) return;
 
     const status = document.getElementById('uploadStatus');
@@ -1850,6 +2445,9 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
                     originalImage = img;
                     document.getElementById('editStudioCard').classList.remove('d-none');
                     resetStudio();
+                    if (window.activeTopPrintMode === 'passport_photo' && typeof preloadPassportBgEngine === 'function') {
+                        preloadPassportBgEngine();
+                    }
                 };
                 img.src = ev.target.result;
             };
@@ -1869,9 +2467,9 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
                 headers: { 'Accept': 'application/json' },
                 body: formData,
             });
-            const data = await res.json();
+            const data = await parseApiJsonSafely(res, 'Upload failed');
 
-            if (!res.ok || !data.success) {
+            if (!res.ok || !data.success || !data.data) {
                 const errSpan = document.createElement('span');
                 errSpan.className = 'text-danger';
                 errSpan.textContent = data.message || 'Upload failed';
@@ -1921,14 +2519,22 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
     // Multi-file upload in PDF / Image mode
     document.getElementById('editStudioCard').classList.add('d-none');
     originalImage = null;
-    status.innerHTML = `<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Uploading ${rawFiles.length} file(s)...</span>`;
 
     let uploadedCount = 0;
-    for (const rawFile of rawFiles) {
+    const failedErrors = [];
+    for (let i = 0; i < rawFiles.length; i++) {
+        const rawFile = rawFiles[i];
+        status.textContent = '';
+        const spin = document.createElement('span');
+        spin.className = 'text-primary';
+        spin.textContent = `Uploading ${i + 1} of ${rawFiles.length}: ${rawFile.name}...`;
+        status.appendChild(spin);
+
         let file = rawFile;
         try {
             file = await window.normalizeUploadImageFile(rawFile);
-        } catch {
+        } catch (convErr) {
+            failedErrors.push(`${rawFile.name}: ${convErr?.message || 'Image conversion failed.'}`);
             continue;
         }
         const formData = new FormData();
@@ -1940,25 +2546,43 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
                 headers: { 'Accept': 'application/json' },
                 body: formData,
             });
-            const data = await res.json();
+            const data = await parseApiJsonSafely(res, 'Upload failed');
             if (res.ok && data.success && data.data) {
                 window.uploadedDocs.push(data.data);
                 uploadedCount++;
+            } else {
+                failedErrors.push(`${rawFile.name}: ${data.message || 'Upload rejected'}`);
             }
-        } catch {
-            // continue remaining files
+        } catch (err) {
+            failedErrors.push(`${rawFile.name}: ${err?.message || 'Network error'}`);
         }
     }
 
-    e.target.value = '';
+    status.textContent = '';
     if (window.uploadedDocs.length > 0) {
         uploadedDocId = window.uploadedDocs[0].id;
         uploadedDocToken = window.uploadedDocs[0].upload_token || null;
         renderMultiDocList();
-        status.innerHTML = `<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>${window.uploadedDocs.length} document(s) ready!</span>`;
+
+        const okSpan = document.createElement('div');
+        okSpan.className = 'text-success fw-semibold';
+        okSpan.textContent = `${window.uploadedDocs.length} document(s) ready!`;
+        status.appendChild(okSpan);
+
+        if (failedErrors.length > 0) {
+            const warnDiv = document.createElement('div');
+            warnDiv.className = 'text-danger mt-1';
+            warnDiv.textContent = `${failedErrors.length} file(s) failed — ${failedErrors.join(' | ')}`;
+            status.appendChild(warnDiv);
+        }
         await calculatePrice();
     } else if (uploadedCount === 0) {
-        status.innerHTML = '<span class="text-danger">Could not upload selected files.</span>';
+        const errDiv = document.createElement('div');
+        errDiv.className = 'text-danger';
+        errDiv.textContent = failedErrors.length > 0
+            ? `Upload failed — ${failedErrors.join(' | ')}`
+            : 'Could not upload selected files.';
+        status.appendChild(errDiv);
     }
 });
 
@@ -2041,9 +2665,14 @@ async function calculatePrice() {
             const res = await fetch(`${API_BASE}/orders/calculate`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-                body: JSON.stringify({ ...payload, document_id: docItem.id, upload_token: docItem.upload_token }),
+                body: JSON.stringify({
+                    ...payload,
+                    document_id: docItem.id,
+                    upload_token: docItem.upload_token,
+                    clamp_color_pages: docsToCalc.length > 1,
+                }),
             });
-            const data = await res.json();
+            const data = await parseApiJsonSafely(res, 'Unable to calculate price.');
             if (!res.ok || !data.success) {
                 errBox.textContent = data.message || 'Unable to calculate price.';
                 errBox.classList.remove('d-none');
@@ -2075,7 +2704,14 @@ async function calculatePrice() {
         document.getElementById('summarySides').textContent = `${totalPages}p × ${copiesVal} (${totalSides} sides)`;
         document.getElementById('summarySheets').textContent = `${totalSheets} sheet(s)`;
         document.getElementById('summaryExtras').textContent = `-₹${totalDiscount.toFixed(2)} / +₹${totalTax.toFixed(2)} tax`;
-        document.getElementById('summaryTotal').textContent = `₹${grandTotal.toFixed(2)}`;
+        const totalEl = document.getElementById('summaryTotal');
+        totalEl.textContent = `₹${grandTotal.toFixed(2)}`;
+        totalEl.classList.remove('price-pop');
+        void totalEl.offsetWidth;
+        totalEl.classList.add('price-pop');
+        if (typeof updatePortalJourneyStep === 'function') {
+            updatePortalJourneyStep(3);
+        }
         const payBtn = document.getElementById('payNowBtn');
         if (payBtn) {
             payBtn.disabled = false;
@@ -2343,6 +2979,9 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
 
                 const passportSelect = document.getElementById('passportCount');
                 if (mode === 'passport_photo') {
+                    if (typeof preloadPassportBgEngine === 'function') {
+                        preloadPassportBgEngine();
+                    }
                     // Default crop ratio to Passport 3.5x4.5 (shop-configured mm)
                     if (typeof setAspectRatio === 'function') {
                         setAspectRatio({{ ($passportCfg['photo_width_mm'] ?? 35) / max(1, ($passportCfg['photo_height_mm'] ?? 45)) }});
@@ -2825,7 +3464,7 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
                 headers: { 'Accept': 'application/json' },
                 body: fd,
             });
-            const data = await res.json();
+            const data = await parseApiJsonSafely(res, 'Could not generate Macro Print PDF.');
             if (res.ok && data.success && data.data) {
                 uploadedDocId = data.data.id;
                 uploadedDocToken = data.data.upload_token || null;
@@ -2940,6 +3579,52 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
         previewLink?.classList.add('d-none');
         if (statusEl) statusEl.textContent = '';
         renderSelectedState();
+    });
+})();
+
+function updatePortalJourneyStep(stepNum) {
+    const s1 = document.getElementById('portalStep1');
+    const s2 = document.getElementById('portalStep2');
+    const s3 = document.getElementById('portalStep3');
+    const steps = [s1, s2, s3];
+    steps.forEach((el, i) => {
+        if (!el) return;
+        const idx = i + 1;
+        el.classList.remove('is-active', 'is-done');
+        if (idx < stepNum) {
+            el.classList.add('is-done');
+        } else if (idx === stepNum) {
+            el.classList.add('is-active');
+        }
+    });
+}
+
+(function () {
+    const dropZone = document.getElementById('standardDropZone');
+    const fileInput = document.getElementById('docFile');
+    if (!dropZone || !fileInput) return;
+
+    ['dragenter', 'dragover'].forEach((evt) => {
+        dropZone.addEventListener(evt, (e) => {
+            e.preventDefault();
+            dropZone.classList.add('is-dragover');
+        });
+    });
+    ['dragleave', 'drop'].forEach((evt) => {
+        dropZone.addEventListener(evt, (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('is-dragover');
+        });
+    });
+    dropZone.addEventListener('drop', (e) => {
+        const files = e.dataTransfer?.files;
+        if (!files || !files.length) return;
+        try {
+            const dt = new DataTransfer();
+            Array.from(files).forEach((f) => dt.items.add(f));
+            fileInput.files = dt.files;
+            fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+        } catch (_) {}
     });
 })();
 </script>

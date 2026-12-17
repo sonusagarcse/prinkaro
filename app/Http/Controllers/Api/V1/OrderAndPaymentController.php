@@ -149,8 +149,10 @@ class OrderAndPaymentController extends Controller
 
         $orderEntries = [];
         $pricingService = app(\App\Services\PricingService::class);
+        $entryConfig = $validated;
+        $entryConfig['clamp_color_pages'] = count($documentsList) > 1;
         foreach ($documentsList as $docItem) {
-            foreach ($pricingService->buildSplitEntries($shop, $docItem, $validated) as $splitEntry) {
+            foreach ($pricingService->buildSplitEntries($shop, $docItem, $entryConfig) as $splitEntry) {
                 $orderEntries[] = $splitEntry;
             }
         }

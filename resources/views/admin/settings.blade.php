@@ -335,6 +335,78 @@
             </div>
         </div>
 
+        <div class="glass-card p-4 mb-4">
+            <h5 class="fw-bold mb-1"><i class="bi bi-whatsapp text-success me-2"></i>Shop Panel Help &amp; Support (WhatsApp &amp; FAQs)</h5>
+            <p class="small text-muted mb-3">
+                Configure the WhatsApp support number and FAQs shown on the <strong>Help &amp; Support</strong> page inside every shop's panel.
+            </p>
+            <form method="POST" action="{{ route('admin.settings.shop-support.update') }}" id="shopSupportSettingsForm">
+                @csrf
+                @method('PUT')
+                <div class="row g-2 mb-3">
+                    <div class="col-md-5">
+                        <label class="form-label small fw-semibold mb-1">WhatsApp Support Number</label>
+                        <input type="text" name="whatsapp_number" class="form-control form-control-sm" value="{{ old('whatsapp_number', $shopSupport['whatsapp_number'] ?? '') }}" placeholder="+91 98765 43210">
+                        <div class="form-text">Include country code (e.g. +91...).</div>
+                    </div>
+                    <div class="col-md-7">
+                        <label class="form-label small fw-semibold mb-1">Default WhatsApp Pre-filled Message</label>
+                        <input type="text" name="whatsapp_message" class="form-control form-control-sm" value="{{ old('whatsapp_message', $shopSupport['whatsapp_message'] ?? '') }}" placeholder="Hello EazyPrynt Support, I need help with my shop.">
+                    </div>
+                </div>
+
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <label class="form-label small fw-semibold mb-0">Shop Panel FAQs</label>
+                    <button type="button" class="btn btn-outline-primary btn-sm py-1 px-2" onclick="addAdminFaqRow()">
+                        <i class="bi bi-plus-circle me-1"></i>Add FAQ
+                    </button>
+                </div>
+
+                <div id="adminFaqList" class="d-flex flex-column gap-2 mb-3">
+                    @php
+                        $faqItems = old('faqs', $shopSupport['faqs'] ?? []);
+                    @endphp
+                    @forelse($faqItems as $idx => $faq)
+                        <div class="border rounded p-2 bg-light admin-faq-row">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <span class="small fw-semibold text-muted">FAQ Item</span>
+                                <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" onclick="this.closest('.admin-faq-row').remove()">Remove</button>
+                            </div>
+                            <input type="text" name="faqs[{{ $idx }}][question]" class="form-control form-control-sm mb-2" value="{{ $faq['question'] ?? '' }}" placeholder="Question (e.g. How do I connect my printer?)">
+                            <textarea name="faqs[{{ $idx }}][answer]" rows="2" class="form-control form-control-sm" placeholder="Answer...">{{ $faq['answer'] ?? '' }}</textarea>
+                        </div>
+                    @empty
+                        <div class="text-muted small fst-italic" id="adminFaqEmptyNote">No FAQs added yet. Click "Add FAQ" to add one.</div>
+                    @endforelse
+                </div>
+
+                <button type="submit" class="btn btn-pk-primary btn-sm w-100 py-2 fw-semibold">
+                    <i class="bi bi-check2-circle me-1"></i> Save Shop Help &amp; Support Settings
+                </button>
+            </form>
+        </div>
+
+        <script>
+        let adminFaqIndex = {{ count($faqItems ?? []) }};
+        function addAdminFaqRow() {
+            const emptyNote = document.getElementById('adminFaqEmptyNote');
+            if (emptyNote) emptyNote.remove();
+            const list = document.getElementById('adminFaqList');
+            const idx = adminFaqIndex++;
+            const row = document.createElement('div');
+            row.className = 'border rounded p-2 bg-light admin-faq-row';
+            row.innerHTML = `
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <span class="small fw-semibold text-muted">FAQ Item</span>
+                    <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" onclick="this.closest('.admin-faq-row').remove()">Remove</button>
+                </div>
+                <input type="text" name="faqs[${idx}][question]" class="form-control form-control-sm mb-2" placeholder="Question (e.g. How do I connect my printer?)">
+                <textarea name="faqs[${idx}][answer]" rows="2" class="form-control form-control-sm" placeholder="Answer..."></textarea>
+            `;
+            list.appendChild(row);
+        }
+        </script>
+
         <div class="glass-card p-4">
             <div class="d-flex justify-content-between align-items-center mb-2">
                 <h5 class="fw-bold mb-0"><i class="bi bi-database-check text-success me-2"></i>Database Migrations (No phpMyAdmin Needed)</h5>

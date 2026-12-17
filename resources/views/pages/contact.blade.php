@@ -2,7 +2,8 @@
 
 @section('title', 'Contact ' . ($brandName ?? 'EazyPrynt') . ' – Shopkeeper Support & Setup Help')
 @section('breadcrumb_name', 'Contact')
-@section('meta_description', 'Contact ' . ($brandName ?? 'EazyPrynt') . ' support for Windows Print Agent setup, printer routing, merchant KYC, or shop onboarding help across India.')
+@section('meta_description', 'Contact ' . ($brandName ?? 'EazyPrynt') . ' support for Windows Print Agent setup, QR print ordering onboarding, printer routing, and merchant help across India.')
+@section('meta_keywords', 'EazyPrynt support, Contact EazyPrynt, EazyPrynt for Print Shops')
 
 @section('content')
 <section class="py-5">
@@ -48,7 +49,7 @@
             </div>
 
             <div class="col-lg-7">
-                <form method="POST" action="{{ route('contact.submit') }}" class="stone-card p-4">
+                <form method="POST" action="{{ route('contact.submit') }}" class="stone-card p-4" id="contactInquiryForm">
                     @csrf
                     <h5 class="fw-bold mb-3">Send an Inquiry</h5>
                     @if($errors->any())
@@ -72,10 +73,37 @@
                             <textarea name="message" rows="4" class="form-control" placeholder="Tell us about your shop and printer setup..." required>{{ old('message') }}</textarea>
                         </div>
                     </div>
-                    <button type="submit" class="btn btn-rose mt-4 px-4 py-2">Submit Inquiry</button>
+                    <button type="submit" id="contactSubmitBtn" class="btn btn-rose mt-4 px-4 py-2 fw-semibold">Submit Inquiry</button>
                 </form>
             </div>
         </div>
     </div>
 </section>
+
+<script>
+(function () {
+    const form = document.getElementById('contactInquiryForm');
+    const btn = document.getElementById('contactSubmitBtn');
+    if (!form || !btn) return;
+    const defaultHtml = btn.innerHTML;
+
+    form.addEventListener('submit', function (e) {
+        if (form.dataset.submitting === '1') {
+            e.preventDefault();
+            return;
+        }
+        form.dataset.submitting = '1';
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Submitting...';
+    });
+
+    window.addEventListener('pageshow', function (ev) {
+        if (ev.persisted) {
+            delete form.dataset.submitting;
+            btn.disabled = false;
+            btn.innerHTML = defaultHtml;
+        }
+    });
+})();
+</script>
 @endsection

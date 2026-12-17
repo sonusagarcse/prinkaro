@@ -1,6 +1,9 @@
 @extends('layouts.public')
 
 @section('title', 'Login – ' . ($brandName ?? 'EazyPrynt') . '')
+@section('canonical', route('login'))
+@section('meta_description', 'Sign in to your ' . ($brandName ?? 'EazyPrynt') . ' shop owner, staff, or customer account to manage QR print ordering, live print queues, and online payments.')
+@section('meta_keywords', 'EazyPrynt login, EazyPrynt shop dashboard login, QR print ordering login')
 
 @section('content')
 <div class="container py-5">

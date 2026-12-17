@@ -192,31 +192,11 @@
             @endif
         </a>
         <div class="sidebar-scroll">
-            <div class="sidebar-section">Overview</div>
+            <div class="sidebar-section">Daily Work</div>
             <a href="{{ route('shop.dashboard') }}" class="sidebar-link {{ request()->routeIs('shop.dashboard') ? 'active' : '' }}">
                 <i class="bi bi-grid-1x2-fill"></i><span>Dashboard</span>
             </a>
 
-            <div class="sidebar-section">Print Operations</div>
-            <a href="{{ route('shop.queue.index') }}" class="sidebar-link {{ request()->routeIs('shop.queue.*') ? 'active' : '' }}">
-                <i class="bi bi-list-check"></i><span>Live Print Queue</span>
-            </a>
-            <a href="{{ route('shop.orders.index') }}" class="sidebar-link {{ request()->routeIs('shop.orders.*') ? 'active' : '' }}">
-                <i class="bi bi-receipt"></i><span>Orders</span>
-            </a>
-            @if(isset($shop) && auth()->user()->can('manageStaff', $shop))
-                <a href="{{ route('shop.printers.index') }}" class="sidebar-link {{ request()->routeIs('shop.printers.*') ? 'active' : '' }}">
-                    <i class="bi bi-printer"></i><span>Printers &amp; Agents</span>
-                </a>
-                <a href="{{ route('shop.routing.index') }}" class="sidebar-link {{ request()->routeIs('shop.routing.*') ? 'active' : '' }}">
-                    <i class="bi bi-diagram-3"></i><span>Smart Routing</span>
-                </a>
-                <a href="{{ route('shop.duplex.index') }}" class="sidebar-link {{ request()->routeIs('shop.duplex.*') ? 'active' : '' }}">
-                    <i class="bi bi-book-half"></i><span>Smart Duplex</span>
-                </a>
-            @endif
-
-            <div class="sidebar-section">Cash Order Management</div>
             @php
                 $navPendingCashCount = isset($shop)
                     ? \App\Models\Order::where('shop_id', $shop->id)
@@ -226,66 +206,44 @@
                         ->count()
                     : 0;
             @endphp
-            <a href="{{ route('shop.cash-orders.pending') }}" class="sidebar-link {{ request()->routeIs('shop.cash-orders.pending') || request()->routeIs('shop.cash-orders.show') ? 'active' : '' }}">
-                <i class="bi bi-cash-coin"></i>
-                <span>Pending Cash Orders</span>
+            <a href="{{ $navPendingCashCount > 0 ? route('shop.cash-orders.pending') : route('shop.queue.index') }}" class="sidebar-link {{ request()->routeIs('shop.cash-orders.*', 'shop.queue.*', 'shop.orders.*') ? 'active' : '' }}">
+                <i class="bi bi-list-check"></i>
+                <span>Orders &amp; Queue</span>
                 <span id="sidebarPendingCashBadge" class="badge rounded-pill bg-danger ms-auto {{ $navPendingCashCount > 0 ? '' : 'd-none' }}">{{ $navPendingCashCount }}</span>
             </a>
 
-            <div class="sidebar-section">Portal &amp; Billing</div>
             <a href="{{ route('shop.qr.index') }}" class="sidebar-link {{ request()->routeIs('shop.qr.*') ? 'active' : '' }}">
                 <i class="bi bi-qr-code"></i><span>Shop QR Code</span>
             </a>
+
+            <div class="sidebar-section">Setup &amp; Money</div>
             @if(isset($shop) && auth()->user()->can('manageStaff', $shop))
+                <a href="{{ route('shop.printers.index') }}" class="sidebar-link {{ request()->routeIs('shop.printers.*', 'shop.print-settings.*', 'shop.routing.*', 'shop.duplex.*') ? 'active' : '' }}">
+                    <i class="bi bi-printer"></i><span>Printers &amp; Agent</span>
+                </a>
                 <a href="{{ route('shop.pricing.index') }}" class="sidebar-link {{ request()->routeIs('shop.pricing.*') ? 'active' : '' }}">
                     <i class="bi bi-currency-rupee"></i><span>Pricing &amp; Coupons</span>
                 </a>
             @endif
-            <a href="{{ route('shop.payments.index') }}" class="sidebar-link {{ request()->routeIs('shop.payments.*') ? 'active' : '' }}">
-                <i class="bi bi-credit-card"></i><span>Payments &amp; Refunds</span>
+            <a href="{{ route('shop.payments.index') }}" class="sidebar-link {{ request()->routeIs('shop.payments.*', 'shop.settlements.*', 'shop.merchant.*') ? 'active' : '' }}">
+                <i class="bi bi-credit-card"></i><span>Payments &amp; Payouts</span>
             </a>
-            @if(isset($shop) && auth()->user()->can('manageStaff', $shop))
-                <a href="{{ route('shop.settlements.index') }}" class="sidebar-link {{ request()->routeIs('shop.settlements.*') ? 'active' : '' }}">
-                    <i class="bi bi-bank"></i><span>Settlements &amp; Payouts</span>
-                </a>
-                <a href="{{ route('shop.merchant.onboarding') }}" class="sidebar-link {{ request()->routeIs('shop.merchant.*') ? 'active' : '' }}">
-                    <i class="bi bi-person-vcard"></i><span>Merchant KYC</span>
-                </a>
-            @endif
-            <a href="{{ route('shop.reports.index') }}" class="sidebar-link {{ request()->routeIs('shop.reports.*') ? 'active' : '' }}">
-                <i class="bi bi-bar-chart-line"></i><span>Reports &amp; CSV</span>
-            </a>
-            @if(isset($shop) && auth()->user()->can('manageStaff', $shop))
-                <a href="{{ route('shop.reviews.index') }}" class="sidebar-link {{ request()->routeIs('shop.reviews.*') ? 'active' : '' }}">
-                    <i class="bi bi-star-half"></i><span>Share Review</span>
-                </a>
-            @endif
 
-            <div class="sidebar-section">Administration</div>
-            @if(isset($shop) && auth()->user()->can('manageStaff', $shop))
-                <a href="{{ route('shop.staff.index') }}" class="sidebar-link {{ request()->routeIs('shop.staff.*') ? 'active' : '' }}">
-                    <i class="bi bi-person-badge"></i><span>Staff</span>
-                </a>
-            @endif
-            <a href="{{ route('shop.license.index') }}" class="sidebar-link {{ request()->routeIs('shop.license.*') ? 'active' : '' }}">
-                <i class="bi bi-key"></i><span>License &amp; Devices</span>
+            <div class="sidebar-section">Account &amp; Reports</div>
+            <a href="{{ route('shop.reports.index') }}" class="sidebar-link {{ request()->routeIs('shop.reports.*', 'shop.reviews.*') ? 'active' : '' }}">
+                <i class="bi bi-bar-chart-line"></i><span>Reports &amp; Reviews</span>
             </a>
-            <a href="{{ route('shop.plans.index') }}" class="sidebar-link {{ request()->routeIs('shop.plans.*') ? 'active' : '' }}">
-                <i class="bi bi-bag-check"></i><span>Purchase Plan</span>
+            <a href="{{ route('shop.license.index') }}" class="sidebar-link {{ request()->routeIs('shop.license.*', 'shop.plans.*', 'shop.staff.*') ? 'active' : '' }}">
+                <i class="bi bi-key"></i><span>Plan, License &amp; Staff</span>
             </a>
-            @if(isset($shop) && auth()->user()->can('manageStaff', $shop))
-                <a href="{{ route('shop.print-settings.edit') }}" class="sidebar-link {{ request()->routeIs('shop.print-settings.*') ? 'active' : '' }}">
-                    <i class="bi bi-sliders"></i><span>Print &amp; Duplex</span>
-                </a>
-            @endif
             @if(isset($shop) && auth()->user()->can('update', $shop))
-                <a href="{{ route('shop.payment-settings.edit') }}" class="sidebar-link {{ request()->routeIs('shop.payment-settings.*') ? 'active' : '' }}">
-                    <i class="bi bi-wallet2"></i><span>Payment Settings</span>
-                </a>
                 <a href="{{ route('shop.profile.edit') }}" class="sidebar-link {{ request()->routeIs('shop.profile.*') ? 'active' : '' }}">
                     <i class="bi bi-gear"></i><span>Shop Settings</span>
                 </a>
             @endif
+            <a href="{{ route('shop.help-support') }}" class="sidebar-link {{ request()->routeIs('shop.help-support') ? 'active' : '' }}">
+                <i class="bi bi-life-preserver"></i><span>Help &amp; Support</span>
+            </a>
 
             <div class="mt-3 px-2">
                 <a href="{{ route('agent.download') }}" class="btn btn-pk-accent btn-sm w-100 fw-semibold d-flex align-items-center justify-content-center gap-2 py-2">
@@ -336,6 +294,8 @@
                     <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
                 </div>
             @endif
+
+            @include('shop.partials.section-tabs')
 
             @yield('content')
         </main>

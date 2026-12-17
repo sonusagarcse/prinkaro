@@ -244,6 +244,7 @@ class ShopDemoAndPlanPurchaseTest extends TestCase
             'account_type' => 'shop_owner',
             'password' => 'SecretPass@123',
             'password_confirmation' => 'SecretPass@123',
+            'terms' => '1',
             'plan' => 'professional',
             'cycle' => 'annual',
         ])->assertRedirect(route('shop.onboarding.create'));

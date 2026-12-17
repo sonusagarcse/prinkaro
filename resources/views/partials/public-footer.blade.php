@@ -4,7 +4,7 @@
             <div class="col-lg-5 text-center text-lg-start">
                 <div>
                     &copy; {{ date('Y') }} <strong>{{ $site['site_brand_name'] ?? ($brandName ?? 'EazyPrynt') }}</strong>
-                    &middot; {{ $site['footer_tagline'] ?? 'Scan. Upload. Pay. Print.' }}
+                    &middot; {{ $site['footer_tagline'] ?? 'Online Print • Local Pickup' }}
                 </div>
                 @if(!empty($site['contact_phone']) || !empty($site['contact_email']))
                     <div class="mt-1" style="font-size: 0.78rem;">
