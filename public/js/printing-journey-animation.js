@@ -43,6 +43,10 @@
 
         if (!pinContainer || !stage || !phone || !standee || !printer) return;
 
+        if (flightPortal && flightPortal.parentNode !== document.body) {
+            document.body.appendChild(flightPortal);
+        }
+
         const reducedMotion = global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches;
         if (reducedMotion) {
             stage.classList.add('d-none');
