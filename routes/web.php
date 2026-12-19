@@ -217,6 +217,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::middleware('tenant')->group(function () {
             Route::get('/dashboard', [ShopDashboardController::class, 'index'])->name('dashboard');
             Route::get('/setup-guide', [ShopDashboardController::class, 'setupGuide'])->name('setup-guide');
+            Route::get('/setup-guide/status', [ShopDashboardController::class, 'setupGuideStatus'])->name('setup-guide.status');
             Route::get('/revenue/live', [ShopDashboardController::class, 'liveRevenue'])->name('revenue.live');
             Route::get('/profile', [ShopProfileController::class, 'edit'])->name('profile.edit');
             Route::put('/profile', [ShopProfileController::class, 'update'])->name('profile.update');

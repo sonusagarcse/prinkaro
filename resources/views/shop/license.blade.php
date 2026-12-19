@@ -20,6 +20,10 @@
         </div>
     </div>
 
+    <div class="mb-4">
+        @include('partials.agent-trust-guide')
+    </div>
+
     @if($license)
         <div class="row g-3 mb-4">
             <div class="col-md-3">

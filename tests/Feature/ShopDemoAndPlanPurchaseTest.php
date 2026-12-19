@@ -70,13 +70,17 @@ class ShopDemoAndPlanPurchaseTest extends TestCase
 
         $this->actingAs($user)
             ->get(route('shop.dashboard'))
-            ->assertOk()
-            ->assertSee('Claim Your Free Free Demo Plan')
-            ->assertSee('Claim Free Demo');
+            ->assertRedirect(route('shop.setup-guide'));
 
         $this->actingAs($user)
-            ->post(route('shop.plans.claim-demo'))
-            ->assertRedirect(route('shop.plans.index'));
+            ->get(route('shop.setup-guide'))
+            ->assertOk()
+            ->assertSee('Free Demo Now');
+
+        $this->actingAs($user)
+            ->post(route('shop.plans.claim-demo'), ['redirect_to' => 'setup_guide'])
+            ->assertRedirect(route('shop.setup-guide'))
+            ->assertSessionHas('plan_activated_popup');
 
         $license = License::where('shop_id', $shop->id)->first();
         $this->assertNotNull($license);
@@ -85,11 +89,10 @@ class ShopDemoAndPlanPurchaseTest extends TestCase
         $this->assertNotNull($license->decryptPlainKey());
 
         $this->actingAs($user)
-            ->get(route('shop.plans.index'))
+            ->get(route('shop.setup-guide'))
             ->assertOk()
-            ->assertSee($license->license_code)
             ->assertSee($license->decryptPlainKey())
-            ->assertDontSee('Claim Free Demo &amp; Get License', false);
+            ->assertDontSee('Free Demo Now');
 
         // Second claim attempt must fail
         $this->actingAs($user)
@@ -105,10 +108,13 @@ class ShopDemoAndPlanPurchaseTest extends TestCase
 
         $this->actingAs($user)
             ->get(route('shop.dashboard'))
+            ->assertRedirect(route('shop.setup-guide'));
+
+        $this->actingAs($user)
+            ->get(route('shop.setup-guide'))
             ->assertOk()
-            ->assertSee('No Active Plan / License Yet')
-            ->assertSee('Purchase Plan')
-            ->assertDontSee('Claim Free Demo');
+            ->assertSee('Choose a Subscription Plan')
+            ->assertDontSee('Free Demo Now');
     }
 
     public function test_shop_can_purchase_paid_plan_and_see_generated_license_code(): void

@@ -84,7 +84,7 @@ class ShopProfileController extends Controller
             'gst_number' => $validated['gst_number'] ?? null,
             'opening_hours' => [
                 'display' => $displayHours,
-                'schedule_enabled' => $request->boolean('schedule_enabled'),
+                'schedule_enabled' => true,
                 'sunday_open' => $request->boolean('sunday_open'),
                 'open_time' => $openTime,
                 'close_time' => $closeTime,

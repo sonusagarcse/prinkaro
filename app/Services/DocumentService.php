@@ -18,9 +18,12 @@ class DocumentService
         'image/jpeg',
         'image/png',
         'image/webp',
+        'image/bmp',
+        'image/gif',
+        'image/avif',
     ];
 
-    private const ALLOWED_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'webp'];
+    private const ALLOWED_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'jpe', 'jfif', 'png', 'webp', 'bmp', 'gif', 'avif'];
 
     public function upload(Shop $shop, UploadedFile $file, ?Customer $customer = null): Document
     {
@@ -50,11 +53,34 @@ class DocumentService
             if (in_array($mime, ['application/pdf', 'application/x-pdf', 'application/octet-stream', 'binary/octet-stream', 'application/x-download', 'text/plain', ''], true)) {
                 $mime = 'application/pdf';
             }
+        } elseif (in_array($extension, ['jpg', 'jpeg', 'jpe', 'jfif', 'png', 'webp', 'bmp', 'gif', 'avif'], true)) {
+            $realPath = $file->getRealPath();
+            // Normalize browser/OS image MIME variants (e.g. .jfif -> image/jpeg, image/pjpeg -> image/jpeg, image/x-png -> image/png)
+            $imgInfo = ($realPath && is_file($realPath)) ? @getimagesize($realPath) : false;
+            if ($imgInfo && !empty($imgInfo['mime'])) {
+                $detectedMime = strtolower((string) $imgInfo['mime']);
+                if (in_array($detectedMime, self::ALLOWED_MIMES, true)) {
+                    $mime = $detectedMime;
+                }
+            }
+            if (in_array($mime, ['image/pjpeg', 'image/jpg', 'image/jfif'], true)) {
+                $mime = 'image/jpeg';
+            } elseif (in_array($mime, ['image/x-png'], true)) {
+                $mime = 'image/png';
+            } elseif (in_array($mime, ['image/x-ms-bmp', 'image/x-bmp'], true)) {
+                $mime = 'image/bmp';
+            }
+            if ($extension === 'avif' && in_array($mime, ['application/octet-stream', ''], true)) {
+                $head = ($realPath && is_file($realPath)) ? (string) @file_get_contents($realPath, false, null, 0, 16) : '';
+                if (str_contains($head, 'ftypavif') || str_contains($head, 'ftypavis')) {
+                    $mime = 'image/avif';
+                }
+            }
         }
 
         if (!in_array($extension, self::ALLOWED_EXTENSIONS, true) || !in_array($mime, self::ALLOWED_MIMES, true)) {
             throw ValidationException::withMessages([
-                'file' => 'Unsupported file format. Only PDF, JPG, JPEG, PNG, and WEBP files are allowed.',
+                'file' => 'Unsupported file format. Allowed formats: PDF, JPG, JPEG, JFIF, PNG, WEBP, BMP, GIF, and AVIF.',
             ]);
         }
 

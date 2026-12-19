@@ -53,8 +53,8 @@ class ShopDashboardOperationsTest extends TestCase
         Storage::fake('local');
         [$owner, $shop] = $this->setupShopOwner();
 
-        // Dashboard should not show Manual Print or Active Demo / Trial Plan card
-        $this->actingAs($owner)->get(route('shop.dashboard'))
+        // Dashboard redirects to Setup Guide until setup is complete, and neither shows Manual Print or Active Demo / Trial Plan card
+        $this->actingAs($owner)->followingRedirects()->get(route('shop.dashboard'))
             ->assertOk()
             ->assertDontSee('New Manual Print')
             ->assertDontSee('Active Demo / Trial Plan');
@@ -161,7 +161,7 @@ class ShopDashboardOperationsTest extends TestCase
         ]);
 
         // Owner sees simplified grouped sidebar and owner tabs, but no Customers or Search Print Code
-        $this->actingAs($owner)->get(route('shop.dashboard'))
+        $this->actingAs($owner)->followingRedirects()->get(route('shop.dashboard'))
             ->assertOk()
             ->assertSee('Pricing &amp; Coupons', false)
             ->assertSee('Printers &amp; Agent', false)
@@ -358,6 +358,122 @@ class ShopDashboardOperationsTest extends TestCase
         // Delete rule
         $this->actingAs($owner)->delete(route('shop.pricing.rule.destroy', $rule))->assertRedirect();
         $this->assertDatabaseMissing('pricing_rules', ['id' => $rule->id]);
+    }
+
+    public function test_shop_can_configure_bulk_min_pages_slabs_and_calculate_flat_bulk_rate(): void
+    {
+        [$owner, $shop] = $this->setupShopOwner();
+
+        // Save Normal (₹3.00) + multiple bulk slabs (10+ => ₹2.00, 20+ => ₹1.00) in ONE grouped form submit
+        $this->actingAs($owner)->post(route('shop.pricing.rule'), [
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'min_pages' => 1,
+            'price_per_side' => 3.00,
+            'sync_bulk_tiers' => '1',
+            'bulk_tiers' => [
+                ['min_pages' => 10, 'price_per_side' => 2.00],
+                ['min_pages' => 20, 'price_per_side' => 1.00],
+            ],
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('pricing_rules', ['shop_id' => $shop->id, 'paper_size' => 'A4', 'print_mode' => 'bw', 'print_side' => 'single', 'min_pages' => 1, 'price_per_side' => 3.00]);
+        $this->assertDatabaseHas('pricing_rules', ['shop_id' => $shop->id, 'paper_size' => 'A4', 'print_mode' => 'bw', 'print_side' => 'single', 'min_pages' => 10, 'price_per_side' => 2.00]);
+        $this->assertDatabaseHas('pricing_rules', ['shop_id' => $shop->id, 'paper_size' => 'A4', 'print_mode' => 'bw', 'print_side' => 'single', 'min_pages' => 20, 'price_per_side' => 1.00]);
+
+        // Pricing page shows grouped row with Add Bulk Slab, Edit Slabs, and both slab badges
+        $this->actingAs($owner)->get(route('shop.pricing.index'))
+            ->assertOk()
+            ->assertSee('Add Bulk Slab')
+            ->assertSee('Edit Slabs')
+            ->assertSee('10+')
+            ->assertSee('20+');
+
+        $doc = \App\Models\Document::create([
+            'shop_id' => $shop->id,
+            'original_name' => 'notes.pdf',
+            'stored_path' => 'private/test/notes.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size_bytes' => 1024,
+            'page_count' => 5,
+            'file_hash' => hash('sha256', 'notes-bulk'),
+            'status' => 'uploaded',
+        ]);
+
+        // 5 sides -> ₹3/side (₹15) + next tip 10+ -> ₹2
+        $this->postJson('/api/v1/orders/calculate', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 1,
+        ])->assertOk()
+            ->assertJsonPath('data.unit_price', 3)
+            ->assertJsonPath('data.applied_min_pages', 1)
+            ->assertJsonPath('data.next_bulk_tier.min_pages', 10)
+            ->assertJsonPath('data.next_bulk_tier.price_per_side', 2)
+            ->assertJsonPath('data.total_amount', 15);
+
+        // 15 sides -> ₹2/side (₹30) + next tip 20+ -> ₹1
+        $this->postJson('/api/v1/orders/calculate', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 3,
+        ])->assertOk()
+            ->assertJsonPath('data.unit_price', 2)
+            ->assertJsonPath('data.applied_min_pages', 10)
+            ->assertJsonPath('data.next_bulk_tier.min_pages', 20)
+            ->assertJsonPath('data.next_bulk_tier.price_per_side', 1)
+            ->assertJsonPath('data.total_amount', 30);
+
+        // 25 sides -> ₹1/side (₹25) + no higher slab
+        $this->postJson('/api/v1/orders/calculate', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 5,
+        ])->assertOk()
+            ->assertJsonPath('data.unit_price', 1)
+            ->assertJsonPath('data.applied_min_pages', 20)
+            ->assertJsonPath('data.next_bulk_tier', null)
+            ->assertJsonPath('data.total_amount', 25);
+
+        // Remove 20+ slab -> 25 sides stays cleanly on 10+ slab (₹2/side = ₹50)
+        $this->actingAs($owner)->post(route('shop.pricing.rule'), [
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'min_pages' => 1,
+            'price_per_side' => 3.00,
+            'sync_bulk_tiers' => '1',
+            'bulk_tiers' => [
+                ['min_pages' => 10, 'price_per_side' => 2.00],
+            ],
+        ])->assertRedirect();
+
+        $this->postJson('/api/v1/orders/calculate', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $doc->id,
+            'upload_token' => $doc->uploadToken(),
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 5,
+        ])->assertOk()
+            ->assertJsonPath('data.unit_price', 2)
+            ->assertJsonPath('data.applied_min_pages', 10)
+            ->assertJsonPath('data.next_bulk_tier', null)
+            ->assertJsonPath('data.total_amount', 50);
     }
 
     public function test_shop_qr_poster_renders_template_with_dynamic_bold_shop_name_and_qr(): void
@@ -566,11 +682,15 @@ class ShopDashboardOperationsTest extends TestCase
     {
         [$owner, $shop] = $this->setupShopOwner();
 
-        // Incomplete setup shows clean banner on dashboard & sidebar does not include Setup Guide link
+        // Incomplete setup auto-redirects dashboard to Setup Guide & sidebar does not include Setup Guide link
         $this->actingAs($owner)
             ->get(route('shop.dashboard'))
+            ->assertRedirect(route('shop.setup-guide'));
+
+        $this->actingAs($owner)
+            ->followingRedirects()
+            ->get(route('shop.dashboard'))
             ->assertOk()
-            ->assertSee('Open Complete Setup Guide')
             ->assertDontSee('<span>Setup Guide</span>', false)
             ->assertSee('Orders &amp; Queue', false)
             ->assertSee('Printers &amp; Agent', false)
@@ -616,12 +736,10 @@ class ShopDashboardOperationsTest extends TestCase
         Printer::create(['shop_id' => $shop->id, 'name' => 'HP 1020', 'status' => 'online', 'is_enabled' => true]);
         app(\App\Services\PricingService::class)->ensureDefaultRules($shop);
 
-        // Before any agent has ever been installed/registered, Setup Guide remains visible
+        // Before any agent has ever been installed/registered, Dashboard still redirects to Setup Guide
         $this->actingAs($owner)
             ->get(route('shop.dashboard'))
-            ->assertOk()
-            ->assertSee('Agent: Offline')
-            ->assertSee('Open Complete Setup Guide');
+            ->assertRedirect(route('shop.setup-guide'));
 
         // Stale PrintAgent row (installed earlier, currently offline) keeps Agent pill Offline
         // while keeping Setup Guide hidden once shop has already been set up

@@ -108,7 +108,9 @@ class AdminModulesAndCmsTest extends TestCase
             ->assertSee('https://youtube.com/@eazyprynt', false)
             ->assertSee('https://instagram.com/eazyprynt', false)
             ->assertSee('https://facebook.com/eazyprynt', false)
-            ->assertSee('https://x.com/eazyprynt', false);
+            ->assertSee('https://x.com/eazyprynt', false)
+            ->assertSee('https://wa.me/919000011111', false)
+            ->assertSee('bi-whatsapp', false);
 
         // Announcement banner also appears consistently with shining blue highlight on About, Contact & Login
         $this->get(route('about'))

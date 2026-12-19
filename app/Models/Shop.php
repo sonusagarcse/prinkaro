@@ -224,21 +224,18 @@ class Shop extends Model
         $raw = is_array($this->opening_hours) ? $this->opening_hours : [];
 
         return [
-            'schedule_enabled' => !empty($raw['schedule_enabled']),
+            'schedule_enabled' => true,
             'sunday_open' => array_key_exists('sunday_open', $raw) ? (bool) $raw['sunday_open'] : true,
-            'open_time' => (string) ($raw['open_time'] ?? '09:00'),
+            'open_time' => (string) ($raw['open_time'] ?? '08:00'),
             'close_time' => (string) ($raw['close_time'] ?? '21:00'),
             'closed_note' => (string) ($raw['closed_note'] ?? 'Please visit again during our working hours.'),
-            'display' => (string) ($raw['display'] ?? '09:00 AM - 09:00 PM'),
+            'display' => (string) ($raw['display'] ?? '08:00 AM - 09:00 PM'),
         ];
     }
 
     public function isCurrentlyClosed(?\Carbon\CarbonInterface $now = null): bool
     {
         $hours = $this->getScheduleSettings();
-        if (!$hours['schedule_enabled']) {
-            return false;
-        }
 
         $istNow = ($now ?? now('Asia/Kolkata'))->copy()->setTimezone('Asia/Kolkata');
         if (!$hours['sunday_open'] && $istNow->isSunday()) {

@@ -208,7 +208,7 @@ class AuthAndRbacTest extends TestCase
         $this->actingAs($customer)->get(route('customer.dashboard'))->assertStatus(200);
 
         $this->actingAs($shopOwner)->get(route('admin.dashboard'))->assertStatus(403);
-        $this->actingAs($shopOwner)->get(route('shop.dashboard'))->assertStatus(200);
+        $this->actingAs($shopOwner)->followingRedirects()->get(route('shop.dashboard'))->assertStatus(200);
 
         $this->actingAs($admin)->get(route('admin.dashboard'))->assertStatus(200);
     }

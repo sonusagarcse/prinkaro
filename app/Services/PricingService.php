@@ -25,7 +25,6 @@ class PricingService
         $defaults = [
             ['paper_size' => 'A4', 'print_mode' => 'bw', 'print_side' => 'single', 'price_per_side' => 2.00],
             ['paper_size' => 'A4', 'print_mode' => 'bw', 'print_side' => 'double', 'price_per_side' => 1.50],
-            ['paper_size' => 'A4', 'print_mode' => 'grayscale', 'print_side' => 'single', 'price_per_side' => 2.00],
             ['paper_size' => 'A4', 'print_mode' => 'color', 'print_side' => 'single', 'price_per_side' => 10.00],
             ['paper_size' => 'A4', 'print_mode' => 'color', 'print_side' => 'double', 'price_per_side' => 9.00],
             ['paper_size' => 'A3', 'print_mode' => 'bw', 'print_side' => 'single', 'price_per_side' => 5.00],
@@ -140,14 +139,27 @@ class PricingService
             ? (int) ceil($selectedPages / 2) * $copies
             : $printedSidesCount;
 
-        $rule = PricingRule::where('shop_id', $shop->id)
+        $baseRuleQuery = fn () => PricingRule::where('shop_id', $shop->id)
             ->where('is_active', true)
             ->where('paper_size', $paperSize)
             ->where('print_mode', $printMode)
             ->where('print_side', $printSide)
-            ->when($printerId, fn ($q) => $q->where(fn ($sub) => $sub->where('printer_id', $printerId)->orWhereNull('printer_id')))
+            ->when($printerId, fn ($q) => $q->where(fn ($sub) => $sub->where('printer_id', $printerId)->orWhereNull('printer_id')));
+
+        // Pick highest eligible min_pages slab (Flat Bulk Rate on total printed sides)
+        $rule = $baseRuleQuery()
+            ->where('min_pages', '<=', $printedSidesCount)
             ->orderByDesc('printer_id')
+            ->orderByDesc('min_pages')
             ->first();
+
+        if (!$rule) {
+            // Safe fallback if a shop configured only a min_pages > printedSidesCount rule
+            $rule = $baseRuleQuery()
+                ->orderByDesc('printer_id')
+                ->orderBy('min_pages')
+                ->first();
+        }
 
         if (!$rule) {
             // Fallback to single-side rule for the same paper_size + print_mode
@@ -155,7 +167,15 @@ class PricingService
                 ->where('is_active', true)
                 ->where('paper_size', $paperSize)
                 ->where('print_mode', $printMode)
-                ->first();
+                ->where('min_pages', '<=', $printedSidesCount)
+                ->orderByDesc('min_pages')
+                ->first()
+                ?? PricingRule::where('shop_id', $shop->id)
+                    ->where('is_active', true)
+                    ->where('paper_size', $paperSize)
+                    ->where('print_mode', $printMode)
+                    ->orderBy('min_pages')
+                    ->first();
         }
 
         if (!$rule) {
@@ -165,6 +185,17 @@ class PricingService
         }
 
         $unitPrice = (float) $rule->price_per_side;
+        $appliedMinPages = max(1, (int) ($rule->min_pages ?? 1));
+        $nextBulkRule = $baseRuleQuery()
+            ->where('min_pages', '>', $printedSidesCount)
+            ->where('price_per_side', '<', $unitPrice)
+            ->orderBy('min_pages')
+            ->orderBy('price_per_side')
+            ->first();
+        $nextBulkTier = $nextBulkRule ? [
+            'min_pages' => (int) $nextBulkRule->min_pages,
+            'price_per_side' => (float) $nextBulkRule->price_per_side,
+        ] : null;
         $printSubtotal = round(($printedSidesCount * $unitPrice) + ($sheetsCount * (float) $rule->price_per_sheet), 2);
 
         $serviceCharge = 0.0;
@@ -242,6 +273,8 @@ class PricingService
             'printed_sides_count' => $printedSidesCount,
             'sheets_count' => $sheetsCount,
             'unit_price' => $unitPrice,
+            'applied_min_pages' => $appliedMinPages,
+            'next_bulk_tier' => $nextBulkTier,
             'service_charge' => $serviceCharge,
             'subtotal' => $subtotal,
             'discount_amount' => $discountAmount,

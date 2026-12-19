@@ -33,8 +33,8 @@ class PassportPhotoService
             throw ValidationException::withMessages(['passport' => 'PHP GD extension is required for passport sheet generation.']);
         }
 
-        if (!in_array($document->mime_type, ['image/jpeg', 'image/png'], true)) {
-            throw ValidationException::withMessages(['passport' => 'Passport Photo mode requires a JPG, JPEG, or PNG image.']);
+        if (!in_array($document->mime_type, ['image/jpeg', 'image/png', 'image/webp'], true)) {
+            throw ValidationException::withMessages(['passport' => 'Passport Photo mode requires a JPG, JPEG, JFIF, PNG, or WEBP image.']);
         }
 
         $shop->loadMissing('settings');

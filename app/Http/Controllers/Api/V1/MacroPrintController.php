@@ -23,7 +23,7 @@ class MacroPrintController extends Controller
         $validated = $request->validate([
             'shop_slug' => ['required', 'string', 'exists:shops,slug'],
             'images' => ['required', 'array', 'min:1', 'max:48'],
-            'images.*' => ['required', 'file', 'mimes:jpg,jpeg,png', 'max:10240'],
+            'images.*' => ['required', 'file', 'mimetypes:image/jpeg,image/pjpeg,image/jpg,image/jfif,image/png,image/x-png,image/webp,image/bmp,image/gif', 'max:10240'],
             'per_page' => ['nullable', 'integer', 'in:2,4,6,8,10,12'],
         ]);
 

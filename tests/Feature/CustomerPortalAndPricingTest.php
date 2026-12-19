@@ -326,11 +326,25 @@ class CustomerPortalAndPricingTest extends TestCase
             @unlink($tmpPath);
         }
 
-        // Portal UI exposes WEBP & HEIC/HEIF conversion support on standard, passport, and ID card inputs
+        // Portal UI exposes WEBP, JFIF, BMP, GIF, AVIF & HEIC/HEIF support on standard, passport, and ID card inputs
         $this->get(route('customer.portal', $shop->slug))
             ->assertOk()
-            ->assertSee('.webp,.heic,.heif', false)
+            ->assertSee('.jfif', false)
+            ->assertSee('.webp,.bmp,.gif,.avif,.heic,.heif', false)
             ->assertSee('normalizeUploadImageFile', false);
+
+        // Backend accepts direct .jfif (JPEG stream) upload seamlessly
+        $jim = imagecreatetruecolor(8, 8);
+        ob_start();
+        imagejpeg($jim, null, 90);
+        $jfifBytes = (string) ob_get_clean();
+        imagedestroy($jim);
+
+        $jfifFile = UploadedFile::fake()->createWithContent('scan.jfif', $jfifBytes);
+        $this->postJson('/api/v1/documents/upload', [
+            'shop_slug' => $shop->slug,
+            'file' => $jfifFile,
+        ])->assertStatus(201)->assertJsonPath('data.page_count', 1);
 
         // Backend also safely accepts image/webp upload directly if browser did not convert
         if (function_exists('imagewebp')) {
@@ -345,6 +359,13 @@ class CustomerPortalAndPricingTest extends TestCase
                 'shop_slug' => $shop->slug,
                 'file' => $webpFile,
             ])->assertStatus(201)->assertJsonPath('data.page_count', 1);
+
+            // ID Card endpoint also accepts webp + jfif cleanly
+            $this->postJson('/api/v1/documents/upload-id-card', [
+                'shop_slug' => $shop->slug,
+                'front_image' => UploadedFile::fake()->createWithContent('front.webp', $webpBytes),
+                'back_image' => UploadedFile::fake()->createWithContent('back.jfif', $jfifBytes),
+            ])->assertStatus(201);
         }
     }
 

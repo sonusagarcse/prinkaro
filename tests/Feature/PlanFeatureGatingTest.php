@@ -97,7 +97,10 @@ class PlanFeatureGatingTest extends TestCase
             ->assertStatus(200);
 
         // Business allows 2nd branch & displays Priority Support badge
-        [$bizOwner] = $this->createShopOwnerWithPlan('business');
+        [$bizOwner, $bizShop] = $this->createShopOwnerWithPlan('business');
+        \App\Models\Printer::create(['shop_id' => $bizShop->id, 'name' => 'Biz Printer', 'status' => 'online', 'is_enabled' => true]);
+        \App\Models\PrintAgent::create(['shop_id' => $bizShop->id, 'name' => 'Biz PC', 'status' => \App\Models\PrintAgent::STATUS_ONLINE, 'last_heartbeat_at' => now()]);
+        app(\App\Services\PricingService::class)->ensureDefaultRules($bizShop);
 
         $this->actingAs($bizOwner)
             ->get('/shop/dashboard')

@@ -16,14 +16,22 @@
                 </p>
             </div>
             <div class="text-md-end flex-shrink-0">
-                <div class="fw-bold fs-5 text-primary">{{ $setupDoneCount }} / {{ count($setupChecklist) }} Completed</div>
-                <a href="{{ route('shop.dashboard') }}" class="btn btn-outline-secondary btn-sm mt-1">
-                    Go to Live Dashboard <i class="bi bi-arrow-right ms-1"></i>
-                </a>
+                <div class="fw-bold fs-5 text-primary" id="setupProgressCounter">{{ $setupDoneCount }} / {{ count($setupChecklist) }} Completed</div>
+                <div id="setupHeaderAction">
+                    @if($setupAllDone)
+                        <a href="{{ route('shop.dashboard') }}" class="btn btn-success btn-sm mt-1 fw-semibold">
+                            Go to Live Dashboard <i class="bi bi-arrow-right ms-1"></i>
+                        </a>
+                    @else
+                        <div class="small text-muted mt-1">
+                            <i class="bi bi-lock me-1"></i>Complete all {{ count($setupChecklist) }} steps to unlock Dashboard
+                        </div>
+                    @endif
+                </div>
             </div>
         </div>
         <div class="progress mt-3" style="height: 8px;">
-            <div class="progress-bar bg-success" style="width: {{ round(($setupDoneCount / max(1, count($setupChecklist))) * 100) }}%;"></div>
+            <div class="progress-bar bg-success" id="setupProgressBar" style="width: {{ round(($setupDoneCount / max(1, count($setupChecklist))) * 100) }}%;"></div>
         </div>
     </div>
 
@@ -40,10 +48,11 @@
                     <p class="text-muted small mb-2">Every shop needs an active license key to connect the Windows Print Agent.</p>
 
                     @if($step1Done && $license)
+                        @php $plainLicenseKey = $license->decryptPlainKey() ?: $license->license_code; @endphp
                         <div class="d-flex flex-wrap align-items-center gap-2 bg-light border rounded-3 px-3 py-2">
                             <span class="small text-muted">Your License Key:</span>
-                            <code class="fw-bold fs-6 text-dark" id="setupGuideLicenseKey">{{ $license->license_key }}</code>
-                            <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" onclick="copySetupLicenseKey()">
+                            <code class="fw-bold fs-6 text-dark user-select-all" id="setupGuideLicenseKey">{{ $plainLicenseKey }}</code>
+                            <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" onclick="copySetupLicenseKey(this)">
                                 <i class="bi bi-clipboard me-1"></i>Copy Key
                             </button>
                             <span class="badge bg-success ms-1">{{ $license->plan?->name ?? 'Active' }}</span>
@@ -52,6 +61,7 @@
                         <div class="d-flex flex-wrap gap-2">
                             <form method="POST" action="{{ route('shop.plans.claim-demo') }}">
                                 @csrf
+                                <input type="hidden" name="redirect_to" value="setup_guide">
                                 <button type="submit" class="btn btn-success btn-sm fw-semibold">
                                     <i class="bi bi-gift me-1"></i>Claim {{ (int) ($availableDemoPlan->demo_days ?? 14) }}-Day Free Demo Now
                                 </button>
@@ -76,7 +86,7 @@
     <div class="md-card p-4 mb-3">
         <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
             <div class="d-flex gap-3">
-                <div class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold flex-shrink-0 {{ $step2Done ? 'bg-success text-white' : 'bg-dark text-white' }}" style="width: 36px; height: 36px;">
+                <div id="step2Circle" class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold flex-shrink-0 {{ $step2Done ? 'bg-success text-white' : 'bg-dark text-white' }}" style="width: 36px; height: 36px;">
                     {!! $step2Done ? '<i class="bi bi-check-lg"></i>' : '2' !!}
                 </div>
                 <div>
@@ -93,10 +103,11 @@
                         </a>
                         <a href="{{ route('shop.license.index') }}" class="btn btn-outline-secondary btn-sm">View Connected Devices</a>
                     </div>
+                    @include('partials.agent-trust-guide')
                 </div>
             </div>
-            <span class="badge {{ $step2Done ? 'bg-success-subtle text-success' : 'bg-danger-subtle text-danger' }}">
-                {{ $step2Done ? "{$onlineAgents} Agent Online" : 'Agent Offline' }}
+            <span id="step2Badge" class="badge {{ $step2Done ? 'bg-success-subtle text-success' : 'bg-danger-subtle text-danger' }}">
+                {{ $step2Done ? ($onlineAgents > 0 ? "Completed ({$onlineAgents} Online)" : 'Completed') : 'Agent Offline' }}
             </span>
         </div>
     </div>
@@ -106,7 +117,7 @@
     <div class="md-card p-4 mb-3">
         <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
             <div class="d-flex gap-3">
-                <div class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold flex-shrink-0 {{ $step3Done ? 'bg-success text-white' : 'bg-dark text-white' }}" style="width: 36px; height: 36px;">
+                <div id="step3Circle" class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold flex-shrink-0 {{ $step3Done ? 'bg-success text-white' : 'bg-dark text-white' }}" style="width: 36px; height: 36px;">
                     {!! $step3Done ? '<i class="bi bi-check-lg"></i>' : '3' !!}
                 </div>
                 <div>
@@ -119,7 +130,7 @@
                     </a>
                 </div>
             </div>
-            <span class="badge {{ $step3Done ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-secondary' }}">
+            <span id="step3Badge" class="badge {{ $step3Done ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-secondary' }}">
                 {{ $step3Done ? "{$activePrinters} Printer(s) Ready" : 'Pending' }}
             </span>
         </div>
@@ -200,10 +211,114 @@
 </div>
 
 <script>
-function copySetupLicenseKey() {
+function copyTextWithFallback(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+        return navigator.clipboard.writeText(text).catch(function () {
+            return legacyCopy(text);
+        });
+    }
+    return legacyCopy(text);
+}
+
+function legacyCopy(text) {
+    return new Promise(function (resolve, reject) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, text.length);
+        try {
+            const ok = document.execCommand('copy');
+            document.body.removeChild(ta);
+            ok ? resolve() : reject();
+        } catch (err) {
+            document.body.removeChild(ta);
+            reject(err);
+        }
+    });
+}
+
+function copySetupLicenseKey(btn) {
     const key = document.getElementById('setupGuideLicenseKey')?.textContent?.trim();
     if (!key) return;
-    navigator.clipboard?.writeText(key);
+    copyTextWithFallback(key).then(function () {
+        if (!btn) return;
+        const originalHtml = btn.dataset.originalHtml || btn.innerHTML;
+        btn.dataset.originalHtml = originalHtml;
+        btn.innerHTML = '<i class="bi bi-check2 me-1"></i>Copied';
+        btn.classList.remove('btn-outline-primary');
+        btn.classList.add('btn-success');
+        setTimeout(function () {
+            btn.innerHTML = originalHtml;
+            btn.classList.remove('btn-success');
+            btn.classList.add('btn-outline-primary');
+        }, 2000);
+    });
 }
+
+(function startSetupLivePolling() {
+    const statusUrl = @json(route('shop.setup-guide.status'));
+    const dashboardUrl = @json(route('shop.dashboard'));
+
+    function setCircleState(el, done, numberLabel) {
+        if (!el) return;
+        el.classList.toggle('bg-success', done);
+        el.classList.toggle('bg-dark', !done);
+        el.innerHTML = done ? '<i class="bi bi-check-lg"></i>' : numberLabel;
+    }
+
+    async function pollStatus() {
+        if (document.hidden) return;
+        try {
+            const res = await fetch(statusUrl, {
+                headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                credentials: 'same-origin',
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+
+            const counter = document.getElementById('setupProgressCounter');
+            if (counter) counter.textContent = `${data.done_count} / ${data.total_count} Completed`;
+
+            const bar = document.getElementById('setupProgressBar');
+            if (bar) {
+                const pct = Math.round((data.done_count / Math.max(1, data.total_count)) * 100);
+                bar.style.width = pct + '%';
+            }
+
+            setCircleState(document.getElementById('step2Circle'), !!data.step2_done, '2');
+            const step2Badge = document.getElementById('step2Badge');
+            if (step2Badge) {
+                step2Badge.className = 'badge ' + (data.step2_done ? 'bg-success-subtle text-success' : 'bg-danger-subtle text-danger');
+                step2Badge.textContent = data.step2_done
+                    ? (data.online_agents > 0 ? `Completed (${data.online_agents} Online)` : 'Completed')
+                    : 'Agent Offline';
+            }
+
+            setCircleState(document.getElementById('step3Circle'), !!data.step3_done, '3');
+            const step3Badge = document.getElementById('step3Badge');
+            if (step3Badge) {
+                step3Badge.className = 'badge ' + (data.step3_done ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-secondary');
+                step3Badge.textContent = data.step3_done ? `${data.active_printers} Printer(s) Ready` : 'Pending';
+            }
+
+            const headerAction = document.getElementById('setupHeaderAction');
+            if (headerAction && data.all_done) {
+                headerAction.innerHTML = `<a href="${dashboardUrl}" class="btn btn-success btn-sm mt-1 fw-semibold">Go to Live Dashboard <i class="bi bi-arrow-right ms-1"></i></a>`;
+            }
+        } catch (_) {
+            // Silent retry on transient network hiccup
+        }
+    }
+
+    setInterval(pollStatus, 4000);
+    document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) pollStatus();
+    });
+})();
 </script>
+@include('shop.partials.plan-activated-modal', ['inSetupGuide' => true])
 @endsection

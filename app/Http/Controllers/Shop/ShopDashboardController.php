@@ -14,13 +14,14 @@ use App\Models\ShopRevenueEntry;
 use App\Models\Subscription;
 use App\Services\RevenueLedgerService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
 class ShopDashboardController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request): View|RedirectResponse
     {
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
@@ -85,6 +86,10 @@ class ShopDashboardController extends Controller
 
         $shop->loadMissing('settings');
         $setupData = $this->buildSetupProgress($shop, $license, $activePrinters, $onlineAgents);
+        if (!$setupData['all_done'] && $canManageLicense) {
+            return redirect()->route('shop.setup-guide');
+        }
+
         $setupChecklist = $setupData['checklist'];
         $setupDoneCount = $setupData['done_count'];
         $setupAllDone = $setupData['all_done'];
@@ -139,6 +144,31 @@ class ShopDashboardController extends Controller
             'setupDoneCount' => $setupData['done_count'],
             'setupAllDone' => $setupData['all_done'],
             'whatsappUrl' => $support['whatsapp_url'] ?? null,
+        ]);
+    }
+
+    public function setupGuideStatus(Request $request): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('manageStaff', $shop);
+        $shop->loadMissing('settings');
+
+        $activePrinters = $shop->printers()->where('is_enabled', true)->count();
+        $onlineAgents = $shop->onlineAgentsCount();
+        $license = License::with('plan')->where('shop_id', $shop->id)->latest()->first();
+        $setupData = $this->buildSetupProgress($shop, $license, $activePrinters, $onlineAgents);
+
+        return response()->json([
+            'done_count' => $setupData['done_count'],
+            'total_count' => count($setupData['checklist']),
+            'all_done' => $setupData['all_done'],
+            'online_agents' => $onlineAgents,
+            'active_printers' => $activePrinters,
+            'step2_done' => (bool) ($setupData['checklist'][1]['done'] ?? false),
+            'step3_done' => (bool) ($setupData['checklist'][2]['done'] ?? false),
+            'step4_done' => (bool) ($setupData['checklist'][3]['done'] ?? false),
+            'step5_done' => (bool) ($setupData['checklist'][4]['done'] ?? false),
         ]);
     }
 

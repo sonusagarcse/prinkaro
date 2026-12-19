@@ -36,9 +36,26 @@
                                 <div class="text-white-50">Location</div>
                                 <div class="fw-semibold">{{ $site['contact_address'] }}</div>
                             </div>
+                            @php
+                                $waSupport = \App\Services\SiteSettingsService::getShopSupportSettings();
+                                $waUrl = $waSupport['whatsapp_url'] ?? null;
+                            @endphp
                             <div class="pt-2">
-                                <div class="text-white-50 mb-2">Follow Us</div>
-                                @include('partials.social-links', ['variant' => 'dark', 'justify' => 'start'])
+                                <div class="text-white-50 mb-2">Follow Us &amp; WhatsApp</div>
+                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                    @include('partials.social-links', ['variant' => 'dark', 'justify' => 'start'])
+                                    @if($waUrl)
+                                        <a href="{{ $waUrl }}"
+                                           target="_blank"
+                                           rel="noopener noreferrer"
+                                           aria-label="Chat on WhatsApp"
+                                           title="Chat on WhatsApp"
+                                           class="d-inline-flex align-items-center justify-content-center rounded-circle text-decoration-none border"
+                                           style="width: 34px; height: 34px; color: #25D366; background: rgba(37, 211, 102, 0.14); border-color: rgba(37, 211, 102, 0.45) !important;">
+                                            <i class="bi bi-whatsapp"></i>
+                                        </a>
+                                    @endif
+                                </div>
                             </div>
                         </div>
                     </div>

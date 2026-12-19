@@ -11,6 +11,7 @@ use App\Models\ShopSetting;
 use App\Services\PricingService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
@@ -29,14 +30,43 @@ class PricingController extends Controller
         $this->pricingService->ensureDefaultRules($shop);
         $shop->load('settings');
 
-        $rules = $shop->pricingRules()->with('printer')->orderBy('paper_size')->orderBy('print_mode')->get();
+        $rules = $shop->pricingRules()
+            ->with('printer')
+            ->orderBy('paper_size')
+            ->orderBy('print_mode')
+            ->orderBy('print_side')
+            ->orderBy('min_pages')
+            ->get();
+
+        // Group global rules by (paper_size, print_mode, print_side) for clean single-row UI
+        // Hide unused legacy 'grayscale' rows from Shop UI while keeping backend compatibility
+        $groupedRules = $rules
+            ->whereNull('printer_id')
+            ->reject(fn (PricingRule $r) => $r->print_mode === 'grayscale')
+            ->groupBy(fn (PricingRule $r) => "{$r->paper_size}|{$r->print_mode}|{$r->print_side}")
+            ->map(function ($group) {
+                $sorted = $group->sortBy('min_pages')->values();
+                $base = $sorted->first(fn (PricingRule $r) => (int) $r->min_pages <= 1) ?? $sorted->first();
+                $slabs = $sorted->filter(fn (PricingRule $r) => $r->id !== $base?->id)->values();
+
+                return [
+                    'key' => $base ? "{$base->paper_size}|{$base->print_mode}|{$base->print_side}" : '',
+                    'paper_size' => $base->paper_size,
+                    'print_mode' => $base->print_mode,
+                    'print_side' => $base->print_side,
+                    'base' => $base,
+                    'slabs' => $slabs,
+                ];
+            })
+            ->values();
+
         $services = $shop->services()->latest()->get();
         $coupons = $shop->coupons()->latest()->get();
         $passportConfig = $shop->settings
             ? $shop->settings->effectivePassportConfig()
             : ShopSetting::defaultPassportConfig();
 
-        return view('shop.pricing.index', compact('shop', 'rules', 'services', 'coupons', 'passportConfig'));
+        return view('shop.pricing.index', compact('shop', 'rules', 'groupedRules', 'services', 'coupons', 'passportConfig'));
     }
 
     public function storeRule(Request $request): RedirectResponse
@@ -49,26 +79,74 @@ class PricingController extends Controller
             'paper_size' => ['required', PricingRule::paperSizeValidationRule()],
             'print_mode' => ['required', 'in:bw,grayscale,color'],
             'print_side' => ['required', 'in:single,double'],
+            'min_pages' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'price_per_side' => ['required', 'numeric', 'min:0', 'max:1000'],
             'price_per_sheet' => ['nullable', 'numeric', 'min:0', 'max:1000'],
+            'sync_bulk_tiers' => ['nullable', 'boolean'],
+            'bulk_tiers' => ['nullable', 'array'],
+            'bulk_tiers.*.min_pages' => ['nullable', 'integer', 'min:2', 'max:10000'],
+            'bulk_tiers.*.price_per_side' => ['nullable', 'numeric', 'min:0', 'max:1000'],
         ]);
 
-        PricingRule::updateOrCreate(
-            [
-                'shop_id' => $shop->id,
-                'printer_id' => null,
-                'paper_size' => $validated['paper_size'],
-                'print_mode' => $validated['print_mode'],
-                'print_side' => $validated['print_side'],
-            ],
-            [
-                'price_per_side' => $validated['price_per_side'],
-                'price_per_sheet' => $validated['price_per_sheet'] ?? 0,
-                'is_active' => true,
-            ]
-        );
+        $minPages = max(1, (int) ($validated['min_pages'] ?? 1));
+        $syncBulk = $request->boolean('sync_bulk_tiers');
 
-        return back()->with('success', 'Pricing rule saved.');
+        DB::transaction(function () use ($shop, $validated, $minPages, $syncBulk): void {
+            PricingRule::updateOrCreate(
+                [
+                    'shop_id' => $shop->id,
+                    'printer_id' => null,
+                    'paper_size' => $validated['paper_size'],
+                    'print_mode' => $validated['print_mode'],
+                    'print_side' => $validated['print_side'],
+                    'min_pages' => $minPages,
+                ],
+                [
+                    'price_per_side' => $validated['price_per_side'],
+                    'price_per_sheet' => $validated['price_per_sheet'] ?? 0,
+                    'is_active' => true,
+                ]
+            );
+
+            if ($syncBulk && $minPages === 1) {
+                $keptMins = [];
+                foreach ((array) ($validated['bulk_tiers'] ?? []) as $tier) {
+                    $tierMin = isset($tier['min_pages']) && $tier['min_pages'] !== '' ? (int) $tier['min_pages'] : 0;
+                    $tierPrice = isset($tier['price_per_side']) && $tier['price_per_side'] !== '' ? (float) $tier['price_per_side'] : null;
+                    if ($tierMin < 2 || $tierPrice === null) {
+                        continue;
+                    }
+                    $keptMins[] = $tierMin;
+                    PricingRule::updateOrCreate(
+                        [
+                            'shop_id' => $shop->id,
+                            'printer_id' => null,
+                            'paper_size' => $validated['paper_size'],
+                            'print_mode' => $validated['print_mode'],
+                            'print_side' => $validated['print_side'],
+                            'min_pages' => $tierMin,
+                        ],
+                        [
+                            'price_per_side' => $tierPrice,
+                            'price_per_sheet' => 0,
+                            'is_active' => true,
+                        ]
+                    );
+                }
+
+                // Remove deleted bulk slabs for this exact (paper_size, print_mode, print_side) group
+                PricingRule::where('shop_id', $shop->id)
+                    ->whereNull('printer_id')
+                    ->where('paper_size', $validated['paper_size'])
+                    ->where('print_mode', $validated['print_mode'])
+                    ->where('print_side', $validated['print_side'])
+                    ->where('min_pages', '>', 1)
+                    ->when(!empty($keptMins), fn ($q) => $q->whereNotIn('min_pages', $keptMins))
+                    ->delete();
+            }
+        });
+
+        return back()->with('success', $syncBulk ? 'Document rate and bulk slabs saved.' : 'Pricing rule saved.');
     }
 
     public function updateRule(Request $request, PricingRule $rule): RedirectResponse
@@ -85,6 +163,7 @@ class PricingController extends Controller
             'paper_size' => ['required', PricingRule::paperSizeValidationRule()],
             'print_mode' => ['required', 'in:bw,grayscale,color'],
             'print_side' => ['required', 'in:single,double'],
+            'min_pages' => ['nullable', 'integer', 'min:1', 'max:10000'],
             'price_per_side' => ['required', 'numeric', 'min:0', 'max:1000'],
             'is_active' => ['nullable', 'boolean'],
         ]);
@@ -93,6 +172,7 @@ class PricingController extends Controller
             'paper_size' => $validated['paper_size'],
             'print_mode' => $validated['print_mode'],
             'print_side' => $validated['print_side'],
+            'min_pages' => isset($validated['min_pages']) ? max(1, (int) $validated['min_pages']) : max(1, (int) ($rule->min_pages ?? 1)),
             'price_per_side' => $validated['price_per_side'],
             'is_active' => $request->has('is_active') ? $request->boolean('is_active') : $rule->is_active,
         ]);

@@ -149,8 +149,8 @@ class CustomerPortalApiController extends Controller
     {
         $validated = $request->validate([
             'shop_slug' => ['required', 'string', 'exists:shops,slug'],
-            'front_image' => ['required', 'file', 'mimes:jpg,jpeg,png', 'max:10240'],
-            'back_image' => ['required', 'file', 'mimes:jpg,jpeg,png', 'max:10240'],
+            'front_image' => ['required', 'file', 'mimetypes:image/jpeg,image/pjpeg,image/jpg,image/jfif,image/png,image/x-png,image/webp,image/bmp,image/gif', 'max:10240'],
+            'back_image' => ['required', 'file', 'mimetypes:image/jpeg,image/pjpeg,image/jpg,image/jfif,image/png,image/x-png,image/webp,image/bmp,image/gif', 'max:10240'],
         ]);
 
         $shop = Shop::with('settings')->where('slug', $validated['shop_slug'])->firstOrFail();

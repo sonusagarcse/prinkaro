@@ -108,8 +108,12 @@ class ShopPlanController extends Controller
             return back()->withErrors($e->errors());
         }
 
+        $redirectRoute = $request->input('redirect_to') === 'setup_guide'
+            ? 'shop.setup-guide'
+            : 'shop.plans.index';
+
         return redirect()
-            ->route('shop.plans.index')
+            ->route($redirectRoute)
             ->with('success', "Demo plan claimed! Your license code is {$issued['license']->license_code}.")
             ->with('plan_activated_popup', [
                 'shop_name' => $shop->name,

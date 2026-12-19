@@ -49,6 +49,7 @@ class MultiTenantShopTest extends TestCase
         $this->assertDatabaseHas('shop_staff', ['shop_id' => $shop->id, 'user_id' => $owner->id]);
 
         $this->actingAs($owner->fresh())
+            ->followingRedirects()
             ->get(route('shop.dashboard'))
             ->assertStatus(200)
             ->assertSee('Imamganj Digital Cafe');
