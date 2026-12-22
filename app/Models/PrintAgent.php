@@ -10,6 +10,14 @@ class PrintAgent extends Model
 {
     public const STATUS_ONLINE = 'online';
     public const STATUS_OFFLINE = 'offline';
+    public const HEARTBEAT_STALE_SECONDS = 20;
+
+    public function isLiveOnline(int $staleSeconds = self::HEARTBEAT_STALE_SECONDS): bool
+    {
+        return $this->status === self::STATUS_ONLINE
+            && $this->last_heartbeat_at !== null
+            && $this->last_heartbeat_at->gte(now()->subSeconds($staleSeconds));
+    }
 
     protected $fillable = [
         'shop_id',

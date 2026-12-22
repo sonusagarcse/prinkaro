@@ -12,9 +12,11 @@ use App\Models\Order;
 use App\Models\Payment;
 use App\Models\PrintAgent;
 use App\Models\PrintJob;
+use App\Models\Role;
 use App\Models\Shop;
 use App\Models\Subscription;
 use App\Models\SystemSetting;
+use App\Models\User;
 use App\Services\ShopDeletionService;
 use App\Services\ShopOnlineResetService;
 use App\Services\SiteSettingsService;
@@ -55,7 +57,7 @@ class AdminDashboardController extends Controller
     public function shops(Request $request): View
     {
         $planFilter = (string) $request->query('plan_filter', 'all');
-        if (!in_array($planFilter, ['all', 'paid', 'demo', 'none'], true)) {
+        if (!in_array($planFilter, ['all', 'paid', 'demo', 'none', 'pending_onboarding'], true)) {
             $planFilter = 'all';
         }
         $statusFilter = (string) $request->query('status', 'all');
@@ -75,6 +77,10 @@ class AdminDashboardController extends Controller
                 ->whereHas('plan', fn ($p) => $p->where('is_demo', false));
         };
 
+        $pendingOwnersBase = User::whereHas('role', fn ($r) => $r->where('slug', Role::SHOP_OWNER))
+            ->whereDoesntHave('ownedShops')
+            ->whereDoesntHave('staffMemberships');
+
         $summaryCounts = [
             'total' => Shop::count(),
             'paid' => Shop::whereHas('latestLicense', $applyPaidScope)->count(),
@@ -82,50 +88,155 @@ class AdminDashboardController extends Controller
             'none' => Shop::whereDoesntHave('latestLicense')->count(),
             'active' => Shop::where('status', Shop::STATUS_ACTIVE)->count(),
             'suspended' => Shop::where('status', Shop::STATUS_SUSPENDED)->count(),
+            'pending_onboarding' => (clone $pendingOwnersBase)->count(),
         ];
 
-        $shops = Shop::with(['owner', 'latestLicense.plan'])
-            ->withCount([
-                'orders',
-                'printers',
-                'orders as online_orders_count' => fn ($q) => $q->where('payment_mode', 'online'),
-            ])
-            ->when($planFilter === 'paid', fn ($q) => $q->whereHas('latestLicense', $applyPaidScope))
-            ->when($planFilter === 'demo', fn ($q) => $q->whereHas('latestLicense', $applyDemoScope))
-            ->when($planFilter === 'none', fn ($q) => $q->whereDoesntHave('latestLicense'))
-            ->when($statusFilter !== 'all', fn ($q) => $q->where('status', $statusFilter))
-            ->when($search !== '', function ($q) use ($search): void {
-                $like = '%' . $search . '%';
-                $q->where(function ($sub) use ($like): void {
-                    $sub->where('name', 'like', $like)
-                        ->orWhere('slug', 'like', $like)
-                        ->orWhere('city', 'like', $like)
-                        ->orWhere('mobile', 'like', $like)
-                        ->orWhere('email', 'like', $like)
-                        ->orWhereHas('owner', fn ($oq) => $oq->where('name', 'like', $like)->orWhere('email', 'like', $like));
-                });
-            })
-            ->latest()
-            ->paginate(20)
-            ->withQueryString();
+        $pendingUsers = null;
+        if ($planFilter === 'pending_onboarding') {
+            $pendingUsers = (clone $pendingOwnersBase)
+                ->when($statusFilter === Shop::STATUS_ACTIVE, fn ($q) => $q->where('is_active', true))
+                ->when($statusFilter === Shop::STATUS_SUSPENDED, fn ($q) => $q->where('is_active', false))
+                ->when($search !== '', function ($q) use ($search): void {
+                    $like = '%' . $search . '%';
+                    $q->where(function ($sub) use ($like): void {
+                        $sub->where('name', 'like', $like)
+                            ->orWhere('email', 'like', $like)
+                            ->orWhere('phone', 'like', $like);
+                    });
+                })
+                ->latest()
+                ->paginate(20)
+                ->withQueryString();
 
-        $shopIds = $shops->getCollection()->pluck('id')->all();
-        $onlineRevenueMap = !empty($shopIds)
-            ? \App\Models\ShopRevenueEntry::whereIn('shop_id', $shopIds)
-                ->where('payment_mode', 'online')
-                ->groupBy('shop_id')
-                ->selectRaw('shop_id, SUM(amount) as total_amount')
-                ->pluck('total_amount', 'shop_id')
-            : collect();
+            $shops = Shop::whereRaw('1 = 0')->paginate(20);
+            $onlineRevenueMap = collect();
+        } else {
+            $shops = Shop::with(['owner', 'latestLicense.plan'])
+                ->withCount([
+                    'orders',
+                    'printers',
+                    'orders as online_orders_count' => fn ($q) => $q->where('payment_mode', 'online'),
+                ])
+                ->when($planFilter === 'paid', fn ($q) => $q->whereHas('latestLicense', $applyPaidScope))
+                ->when($planFilter === 'demo', fn ($q) => $q->whereHas('latestLicense', $applyDemoScope))
+                ->when($planFilter === 'none', fn ($q) => $q->whereDoesntHave('latestLicense'))
+                ->when($statusFilter !== 'all', fn ($q) => $q->where('status', $statusFilter))
+                ->when($search !== '', function ($q) use ($search): void {
+                    $like = '%' . $search . '%';
+                    $q->where(function ($sub) use ($like): void {
+                        $sub->where('name', 'like', $like)
+                            ->orWhere('slug', 'like', $like)
+                            ->orWhere('city', 'like', $like)
+                            ->orWhere('mobile', 'like', $like)
+                            ->orWhere('email', 'like', $like)
+                            ->orWhereHas('owner', fn ($oq) => $oq->where('name', 'like', $like)->orWhere('email', 'like', $like));
+                    });
+                })
+                ->latest()
+                ->paginate(20)
+                ->withQueryString();
+
+            $shopIds = $shops->getCollection()->pluck('id')->all();
+            $onlineRevenueMap = !empty($shopIds)
+                ? \App\Models\ShopRevenueEntry::whereIn('shop_id', $shopIds)
+                    ->where('payment_mode', 'online')
+                    ->groupBy('shop_id')
+                    ->selectRaw('shop_id, SUM(amount) as total_amount')
+                    ->pluck('total_amount', 'shop_id')
+                : collect();
+        }
 
         return view('admin.shops.index', compact(
             'shops',
+            'pendingUsers',
             'onlineRevenueMap',
             'summaryCounts',
             'planFilter',
             'statusFilter',
             'search'
         ));
+    }
+
+    private function isPendingShopOwner(User $user): bool
+    {
+        $user->loadMissing('role');
+        return $user->role?->slug === Role::SHOP_OWNER
+            && $user->ownedShops()->doesntExist()
+            && $user->staffMemberships()->doesntExist();
+    }
+
+    public function showPendingUser(User $user): View|RedirectResponse
+    {
+        if (!$this->isPendingShopOwner($user)) {
+            return redirect()->route('admin.shops.index', ['plan_filter' => 'pending_onboarding'])
+                ->with('error', 'Pending registration user not found or already onboarded.');
+        }
+
+        return view('admin.shops.pending-show', compact('user'));
+    }
+
+    public function resetPendingUserPassword(Request $request, User $user): RedirectResponse
+    {
+        if (!$this->isPendingShopOwner($user)) {
+            return back()->with('error', 'Only shop owners without any onboarded shop can be updated here.');
+        }
+
+        $validated = $request->validate([
+            'new_password' => ['required', 'string', 'min:8', 'max:100'],
+        ]);
+
+        $user->update([
+            'password' => Hash::make($validated['new_password']),
+        ]);
+        $user->tokens()->delete();
+
+        AuditLog::record('admin.pending_user.password_reset', $request->user(), $user, null, [
+            'user_id' => $user->id,
+            'email' => $user->email,
+        ], $request);
+
+        return back()->with('success', "Password updated for {$user->email}. User can now log in and complete shop onboarding.");
+    }
+
+    public function togglePendingUserStatus(Request $request, User $user): RedirectResponse
+    {
+        if (!$this->isPendingShopOwner($user)) {
+            return back()->with('error', 'Only shop owners without any onboarded shop can be updated here.');
+        }
+
+        $old = (bool) $user->is_active;
+        $user->update(['is_active' => !$old]);
+
+        AuditLog::record(
+            'admin.pending_user.status_changed',
+            $request->user(),
+            $user,
+            ['is_active' => $old],
+            ['is_active' => !$old],
+            $request
+        );
+
+        return back()->with('success', "Account '{$user->name}' is now " . (!$old ? 'Active' : 'Suspended') . '.');
+    }
+
+    public function destroyPendingUser(Request $request, User $user): RedirectResponse
+    {
+        if (!$this->isPendingShopOwner($user)) {
+            return back()->with('error', 'Only shop owners without any onboarded shop can be removed from pending leads.');
+        }
+
+        AuditLog::record(
+            'admin.pending_user.deleted',
+            $request->user(),
+            $user,
+            ['user_id' => $user->id, 'name' => $user->name, 'email' => $user->email, 'phone' => $user->phone],
+            null,
+            $request
+        );
+
+        $user->delete();
+
+        return back()->with('success', 'Incomplete registration user removed successfully.');
     }
 
     public function showShop(Shop $shop): View

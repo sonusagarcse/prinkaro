@@ -1,12 +1,19 @@
 import ctypes
 import sys
 import threading
+import time
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from agent_worker import AgentWorker
 from api_client import PrintKaroApiClient
-from config import APP_VERSION, AgentConfig, create_desktop_shortcut, get_app_data_dir
+from config import (
+    APP_VERSION,
+    AgentConfig,
+    create_desktop_shortcut,
+    get_app_data_dir,
+    set_windows_autostart,
+)
 from device_manager import DeviceManager
 from job_queue import LocalJobStore
 from license_manager import LicenseManager
@@ -22,19 +29,33 @@ from updater import (
 )
 
 
-def _acquire_single_instance_mutex():
+def _acquire_single_instance_mutex(wait_for_release: bool = False):
     """Prevent launching duplicate EazyPrynt Agent processes on the same Windows session."""
     if sys.platform != "win32":
         return None, True
+    attempts = 24 if wait_for_release else 1
     try:
         kernel32 = ctypes.windll.kernel32
-        mutex = kernel32.CreateMutexW(None, False, "Local\\EazyPryntAgentSingleInstanceMutex")
-        err = kernel32.GetLastError()
-        if err == 183:  # ERROR_ALREADY_EXISTS
-            return mutex, False
-        return mutex, True
+        for attempt in range(attempts):
+            mutex = kernel32.CreateMutexW(None, False, "Local\\EazyPryntAgentSingleInstanceMutex")
+            err = kernel32.GetLastError()
+            if err != 183:  # Not ERROR_ALREADY_EXISTS
+                return mutex, True
+            if mutex:
+                kernel32.CloseHandle(mutex)
+            if attempt < attempts - 1:
+                time.sleep(0.25)
+        return None, False
     except Exception:
         return None, True
+
+
+def _release_single_instance_mutex(mutex) -> None:
+    if sys.platform == "win32" and mutex:
+        try:
+            ctypes.windll.kernel32.CloseHandle(mutex)
+        except Exception:
+            pass
 
 
 def check_startup_update(api: PrintKaroApiClient, config: AgentConfig, logger) -> bool:
@@ -95,7 +116,8 @@ def main() -> int:
     qt_app = QApplication(sys.argv)
     qt_app.setStyle("Fusion")
 
-    _instance_mutex, is_primary = _acquire_single_instance_mutex()
+    just_updated = "--updated" in sys.argv
+    _instance_mutex, is_primary = _acquire_single_instance_mutex(wait_for_release=just_updated)
     if not is_primary:
         QMessageBox.information(
             None,
@@ -106,6 +128,16 @@ def main() -> int:
 
     worker = AgentWorker(config, api, license_mgr, device_mgr, printer_mgr, print_engine, job_store, logger)
     window = MainWindow(config, api, license_mgr, printer_mgr, job_store, worker)
+
+    # Enable Windows auto-start automatically on first packaged launch while respecting later manual opt-out
+    if sys.platform == "win32" and getattr(sys, "frozen", False) and not config.autostart_initialized:
+        try:
+            if config.auto_start:
+                set_windows_autostart(True)
+            config.autostart_initialized = True
+            config.save()
+        except Exception as exc:
+            logger.warning(f"Initial auto-start setup skipped: {exc}")
 
     # Auto-create Desktop shortcut on first run of packaged agent without blocking UI startup
     if sys.platform == "win32" and getattr(sys, "frozen", False) and not config.desktop_shortcut_created:
@@ -144,10 +176,18 @@ def main() -> int:
         )
     else:
         window.show()
+        if just_updated and window.tray.isVisible():
+            window.tray.showMessage(
+                "EazyPrynt Agent Updated",
+                f"Successfully updated and restarted (v{APP_VERSION}).",
+                window.tray.MessageIcon.Information,
+                3500,
+            )
 
     exit_code = qt_app.exec()
     worker.stop()
     worker.wait(3000)
+    _release_single_instance_mutex(_instance_mutex)
     return exit_code
 
 

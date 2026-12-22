@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\PrintAgent;
 use App\Models\Shop;
 use App\Services\ShopAnalyticsService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -60,6 +62,40 @@ class ShopAnalyticsController extends Controller
             'modeBreakdown' => $data['modeBreakdown'],
             'recentJobs' => $data['recentJobs'],
             'snapshots' => $data['snapshots'],
+        ]);
+    }
+
+    public function liveAgents(Request $request): JsonResponse
+    {
+        $selectedShopId = $request->filled('shop_id') ? (int) $request->query('shop_id') : null;
+        $search = trim((string) $request->query('q', ''));
+
+        $shops = Shop::with('printAgents')
+            ->when($selectedShopId, fn ($q) => $q->where('id', $selectedShopId))
+            ->when($search !== '', function ($q) use ($search): void {
+                $q->where(function ($sub) use ($search): void {
+                    $sub->where('name', 'like', "%{$search}%")
+                        ->orWhere('city', 'like', "%{$search}%")
+                        ->orWhere('slug', 'like', "%{$search}%");
+                });
+            })
+            ->get(['id']);
+
+        $totalOnline = 0;
+        $perShop = [];
+        foreach ($shops as $shop) {
+            $online = $shop->printAgents->filter(fn (PrintAgent $a) => $a->isLiveOnline())->count();
+            $total = $shop->printAgents->count();
+            $totalOnline += $online;
+            $perShop[(string) $shop->id] = [
+                'online' => $online,
+                'total' => $total,
+            ];
+        }
+
+        return response()->json([
+            'total_online_agents' => $totalOnline,
+            'shops' => $perShop,
         ]);
     }
 

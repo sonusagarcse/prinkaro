@@ -107,9 +107,15 @@
     </div>
     <div class="col-6 col-md-4 col-xl-2">
         <div class="glass-card p-3 h-100">
-            <div class="text-muted small">Active Shops</div>
+            <div class="text-muted small d-flex align-items-center justify-content-between">
+                <span>Active Shops</span>
+                <span class="badge bg-success-subtle text-success" style="font-size: 0.62rem;">LIVE</span>
+            </div>
             <div class="fs-4 fw-bold text-dark mt-1">{{ $totals['active_shops_with_orders'] }} <span class="fs-6 text-muted">/ {{ $totals['total_shops'] }}</span></div>
-            <div class="text-muted" style="font-size: 0.72rem;">{{ $totals['online_agents'] }} online PC agent(s)</div>
+            <div class="text-muted d-flex align-items-center gap-1" style="font-size: 0.72rem;">
+                <span id="liveOnlineAgentsDot" class="rounded-circle d-inline-block {{ $totals['online_agents'] > 0 ? 'bg-success' : 'bg-secondary' }}" style="width: 7px; height: 7px;"></span>
+                <span><strong id="liveOnlineAgentsCount" class="{{ $totals['online_agents'] > 0 ? 'text-success' : 'text-dark' }}">{{ $totals['online_agents'] }}</strong> online PC agent(s)</span>
+            </div>
         </div>
     </div>
     <div class="col-6 col-md-4 col-xl-2">
@@ -178,7 +184,7 @@
                             @endif
                         </td>
                         <td class="text-center">
-                            <span class="badge {{ $row['online_agents'] > 0 ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-dark' }}">
+                            <span id="shopAgentsBadge-{{ $s->id }}" class="badge {{ $row['online_agents'] > 0 ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-dark' }}">
                                 {{ $row['online_agents'] }}/{{ $row['total_agents'] }} Agents
                             </span>
                             <div class="text-muted mt-1" style="font-size: 0.72rem;">{{ $row['enabled_printers'] }} Printer(s)</div>
@@ -296,4 +302,57 @@
         </div>
     </div>
 </div>
+
+@php
+    $liveAgentsEndpoint = route('admin.analytics.live-agents', array_filter([
+        'shop_id' => $selectedShopId,
+        'q' => $search !== '' ? $search : null,
+    ]));
+@endphp
+<script>
+(function startLiveAgentAnalyticsPolling() {
+    const liveUrl = @json($liveAgentsEndpoint);
+
+    async function refreshLiveAgents() {
+        if (document.hidden) return;
+        try {
+            const res = await fetch(liveUrl, {
+                headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                credentials: 'same-origin',
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+
+            const countEl = document.getElementById('liveOnlineAgentsCount');
+            const dotEl = document.getElementById('liveOnlineAgentsDot');
+            const totalOnline = Number(data.total_online_agents || 0);
+            if (countEl) {
+                countEl.textContent = String(totalOnline);
+                countEl.className = totalOnline > 0 ? 'text-success' : 'text-dark';
+            }
+            if (dotEl) {
+                dotEl.className = 'rounded-circle d-inline-block ' + (totalOnline > 0 ? 'bg-success' : 'bg-secondary');
+            }
+
+            if (data.shops && typeof data.shops === 'object') {
+                Object.entries(data.shops).forEach(function ([shopId, stats]) {
+                    const badge = document.getElementById('shopAgentsBadge-' + shopId);
+                    if (!badge || !stats) return;
+                    const online = Number(stats.online || 0);
+                    const total = Number(stats.total || 0);
+                    badge.className = 'badge ' + (online > 0 ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-dark');
+                    badge.textContent = `${online}/${total} Agents`;
+                });
+            }
+        } catch (_) {
+            // Ignore transient polling failures
+        }
+    }
+
+    setInterval(refreshLiveAgents, 5000);
+    document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) refreshLiveAgents();
+    });
+})();
+</script>
 @endsection

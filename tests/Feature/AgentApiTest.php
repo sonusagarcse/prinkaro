@@ -86,6 +86,11 @@ class AgentApiTest extends TestCase
         $this->assertTrue($canon->fresh()->is_enabled);
 
         // Heartbeat
+        // Heartbeat also returns broadcast + jobs meta returns pending counts for smart lazy polling
+        $this->withHeaders($headers)->getJson('/api/v1/agent/jobs')
+            ->assertOk()
+            ->assertJsonStructure(['meta' => ['pending_duplex_count', 'pending_cash_count']]);
+
         $this->withHeaders($headers)->postJson('/api/v1/agent/heartbeat', [
             'cpu_percent' => 15.5,
             'memory_percent' => 42.0,
@@ -189,6 +194,11 @@ class AgentApiTest extends TestCase
             'total_price' => 15,
         ]);
 
+        // Heartbeat also returns broadcast + jobs meta returns pending counts for smart lazy polling
+        $this->withHeaders($headers)->getJson('/api/v1/agent/jobs')
+            ->assertOk()
+            ->assertJsonStructure(['meta' => ['pending_duplex_count', 'pending_cash_count']]);
+
         $this->withHeaders($headers)->postJson('/api/v1/agent/heartbeat', [
             'cpu_percent' => 10,
             'memory_percent' => 20,
@@ -258,5 +268,73 @@ class AgentApiTest extends TestCase
         $this->get(route('agent.download'))
             ->assertStatus(200)
             ->assertHeader('content-disposition', 'attachment; filename=EazyPrynt-Agent.exe');
+
+        // Admin Broadcast creation & delivery to targeted online agent via heartbeat
+        $adminRole = Role::where('slug', Role::SUPER_ADMIN)->firstOrFail();
+        $admin = User::factory()->create(['role_id' => $adminRole->id, 'is_active' => true]);
+
+        $this->actingAs($owner)
+            ->get(route('admin.broadcasts.index'))
+            ->assertStatus(403);
+
+        $this->actingAs($admin)
+            ->post(route('admin.broadcasts.store'), [
+                'title' => 'Unsafe CTA Blocked',
+                'message' => 'Should fail validation.',
+                'type' => 'promo',
+                'display_mode' => 'banner',
+                'target_audience' => 'all',
+                'cta_label' => 'Click',
+                'cta_url' => 'javascript:alert(1)',
+            ])
+            ->assertSessionHasErrors('cta_url');
+
+        $this->actingAs($admin)
+            ->post(route('admin.broadcasts.store'), [
+                'title' => 'Festive Renewal Offer',
+                'message' => 'Renew early and save 20% on Annual Plan!',
+                'type' => 'promo',
+                'display_mode' => 'popup',
+                'target_audience' => 'all',
+                'cta_label' => 'View Offer',
+                'cta_url' => 'https://eazyprynt.in/shop/plans',
+            ])
+            ->assertRedirect(route('admin.broadcasts.index'));
+
+        $this->actingAs($admin)
+            ->get(route('admin.broadcasts.index'))
+            ->assertOk()
+            ->assertSee('Festive Renewal Offer');
+
+        // Heartbeat also returns broadcast + jobs meta returns pending counts for smart lazy polling
+        $this->withHeaders($headers)->getJson('/api/v1/agent/jobs')
+            ->assertOk()
+            ->assertJsonStructure(['meta' => ['pending_duplex_count', 'pending_cash_count']]);
+
+        $this->withHeaders($headers)->postJson('/api/v1/agent/heartbeat', [
+            'cpu_percent' => 12,
+            'memory_percent' => 25,
+            'active_jobs_count' => 0,
+        ])->assertOk()
+            ->assertJsonPath('data.broadcast.title', 'Festive Renewal Offer')
+            ->assertJsonPath('data.broadcast.type', 'promo')
+            ->assertJsonPath('data.broadcast.display_mode', 'popup')
+            ->assertJsonPath('data.broadcast.cta_url', 'https://eazyprynt.in/shop/plans');
+
+        $broadcast = \App\Models\AgentBroadcast::latest('id')->firstOrFail();
+        $this->actingAs($admin)->patch(route('admin.broadcasts.toggle', $broadcast))->assertRedirect();
+        $this->assertFalse((bool) $broadcast->fresh()->is_active);
+
+        // Heartbeat also returns broadcast + jobs meta returns pending counts for smart lazy polling
+        $this->withHeaders($headers)->getJson('/api/v1/agent/jobs')
+            ->assertOk()
+            ->assertJsonStructure(['meta' => ['pending_duplex_count', 'pending_cash_count']]);
+
+        $this->withHeaders($headers)->postJson('/api/v1/agent/heartbeat', [
+            'cpu_percent' => 12,
+            'memory_percent' => 25,
+            'active_jobs_count' => 0,
+        ])->assertOk()
+            ->assertJsonPath('data.broadcast', null);
     }
 }

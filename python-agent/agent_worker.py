@@ -30,6 +30,7 @@ class AgentWorker(QThread):
     spooler_alert = Signal(str, str)
     log_message = Signal(str)
     update_available = Signal(dict)
+    broadcast_received = Signal(object)
 
     def __init__(
         self,
@@ -63,6 +64,8 @@ class AgentWorker(QThread):
         self._pending_spooler_checks: dict[int, dict] = {}
         self._seen_cash_ids: Optional[set[int]] = None
         self._seen_duplex_ids: Optional[set[int]] = None
+        self._has_active_cash = False
+        self._has_active_duplex = False
         self._printer_health_state: dict[str, dict] = {}
         self._auto_paused_printers: set[str] = set()
         self.temp_dir = (get_app_data_dir() / "temp").resolve()
@@ -306,11 +309,14 @@ class AgentWorker(QThread):
                             printers=[p.to_api_dict() for p in printers],
                         )
                         connected = True
-                        synced_cnt = res.get("data", {}).get("printers_synced", len(printers))
+                        connect_data = res.get("data", {}) or {}
+                        synced_cnt = connect_data.get("printers_synced", len(printers))
                         paused, pause_label = self.is_paused()
                         self.pause_state_changed.emit(paused, pause_label)
                         self.status_changed.emit(pause_label if paused else "Online")
                         self.log_message.emit(f"Connected to EazyPrynt server. Synced {synced_cnt} printer(s).")
+                        if "broadcast" in connect_data:
+                            self.broadcast_received.emit(connect_data.get("broadcast"))
                         if not self._update_checked:
                             self._update_checked = True
                             try:
@@ -344,29 +350,32 @@ class AgentWorker(QThread):
                         last_heartbeat = now
                         hb_data = hb_res.get("data") or {}
                         if "pending_cash_orders" in hb_data:
-                            self._emit_cash_orders(hb_data.get("pending_cash_orders") or [])
+                            hb_cash = hb_data.get("pending_cash_orders") or []
+                            self._has_active_cash = len(hb_cash) > 0
+                            self._emit_cash_orders(hb_cash)
                             last_cash_poll = now
+                        if "broadcast" in hb_data:
+                            self.broadcast_received.emit(hb_data.get("broadcast"))
                     except ApiError as exc:
                         self.logger.warning(f"Heartbeat failed: {exc}")
-
-                if now - last_cash_poll >= max(10, self.config.poll_interval_sec * 2):
-                    try:
-                        cash_orders = self.api.fetch_cash_orders()
-                        self._emit_cash_orders(cash_orders)
-                        last_cash_poll = now
-                    except ApiError:
-                        # Older servers without /agent/cash-orders still work cleanly
-                        last_cash_poll = now
 
                 self._poll_spooler_completions()
 
                 paused, pause_label = self.is_paused()
                 self.pause_state_changed.emit(paused, pause_label)
                 if paused:
+                    if now - last_cash_poll >= max(10, self.config.poll_interval_sec * 2):
+                        try:
+                            cash_orders = self.api.fetch_cash_orders()
+                            self._has_active_cash = len(cash_orders) > 0
+                            self._emit_cash_orders(cash_orders)
+                            last_cash_poll = now
+                        except ApiError:
+                            last_cash_poll = now
                     self.status_changed.emit(pause_label)
                 else:
                     try:
-                        pending_jobs = self.api.fetch_jobs()
+                        pending_jobs, jobs_meta = self.api.fetch_jobs_with_meta()
                         for job in pending_jobs:
                             if not self._running:
                                 break
@@ -379,9 +388,50 @@ class AgentWorker(QThread):
                                 self._in_flight_jobs.add(jid)
                             executor.submit(self._process_job, job)
                         self.jobs_updated.emit(self.job_store.list_recent())
-                        if now - last_duplex_poll >= max(8, self.config.poll_interval_sec):
+
+                        if "pending_cash_count" in jobs_meta:
+                            cash_cnt = int(jobs_meta.get("pending_cash_count") or 0)
+                            if cash_cnt > 0:
+                                if now - last_cash_poll >= max(8, self.config.poll_interval_sec):
+                                    try:
+                                        cash_orders = self.api.fetch_cash_orders()
+                                        self._has_active_cash = len(cash_orders) > 0
+                                        self._emit_cash_orders(cash_orders)
+                                        last_cash_poll = now
+                                    except ApiError:
+                                        last_cash_poll = now
+                            elif self._has_active_cash:
+                                self._has_active_cash = False
+                                self._emit_cash_orders([])
+                                last_cash_poll = now
+                        elif now - last_cash_poll >= max(10, self.config.poll_interval_sec * 2):
+                            try:
+                                cash_orders = self.api.fetch_cash_orders()
+                                self._has_active_cash = len(cash_orders) > 0
+                                self._emit_cash_orders(cash_orders)
+                                last_cash_poll = now
+                            except ApiError:
+                                last_cash_poll = now
+
+                        if "pending_duplex_count" in jobs_meta:
+                            duplex_cnt = int(jobs_meta.get("pending_duplex_count") or 0)
+                            if duplex_cnt > 0:
+                                if now - last_duplex_poll >= max(8, self.config.poll_interval_sec):
+                                    try:
+                                        duplex_jobs = self.api.fetch_duplex_jobs()
+                                        self._has_active_duplex = len(duplex_jobs) > 0
+                                        self._emit_duplex_jobs(duplex_jobs)
+                                        last_duplex_poll = now
+                                    except ApiError as exc:
+                                        self.logger.warning(f"Duplex poll failed: {exc}")
+                            elif self._has_active_duplex:
+                                self._has_active_duplex = False
+                                self._emit_duplex_jobs([])
+                                last_duplex_poll = now
+                        elif now - last_duplex_poll >= max(8, self.config.poll_interval_sec):
                             try:
                                 duplex_jobs = self.api.fetch_duplex_jobs()
+                                self._has_active_duplex = len(duplex_jobs) > 0
                                 self._emit_duplex_jobs(duplex_jobs)
                                 last_duplex_poll = now
                             except ApiError as exc:

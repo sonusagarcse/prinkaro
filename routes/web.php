@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\AdminAgentBroadcastController;
 use App\Http\Controllers\Admin\AdminDashboardController;
 use App\Http\Controllers\Admin\AdminModuleController;
 use App\Http\Controllers\Admin\FinancialDashboardController;
@@ -152,9 +153,14 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::prefix('admin')->name('admin.')->middleware('role:super_admin')->group(function () {
         Route::get('/dashboard', [AdminDashboardController::class, 'index'])->name('dashboard');
         Route::get('/analytics', [ShopAnalyticsController::class, 'index'])->name('analytics.index');
+        Route::get('/analytics/live-agents', [ShopAnalyticsController::class, 'liveAgents'])->name('analytics.live-agents');
         Route::get('/analytics/export', [ShopAnalyticsController::class, 'exportCsv'])->name('analytics.export');
         Route::get('/analytics/shop/{shop}', [ShopAnalyticsController::class, 'show'])->name('analytics.show');
         Route::get('/shops', [AdminDashboardController::class, 'shops'])->name('shops.index');
+        Route::get('/shops/pending-users/{user}', [AdminDashboardController::class, 'showPendingUser'])->name('shops.pending-users.show');
+        Route::post('/shops/pending-users/{user}/reset-password', [AdminDashboardController::class, 'resetPendingUserPassword'])->name('shops.pending-users.reset-password');
+        Route::post('/shops/pending-users/{user}/toggle-status', [AdminDashboardController::class, 'togglePendingUserStatus'])->name('shops.pending-users.toggle');
+        Route::delete('/shops/pending-users/{user}', [AdminDashboardController::class, 'destroyPendingUser'])->name('shops.pending-users.destroy');
         Route::get('/shops/{shop}', [AdminDashboardController::class, 'showShop'])->name('shops.show');
         Route::post('/shops/{shop}/toggle-status', [AdminDashboardController::class, 'toggleShopStatus'])->name('shops.toggle');
         Route::post('/shops/{shop}/reset-password', [AdminDashboardController::class, 'resetShopOwnerPassword'])->name('shops.reset-password');
@@ -171,6 +177,10 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::post('/settings/mail/test', [AdminDashboardController::class, 'sendTestEmail'])->name('settings.mail.test');
         Route::put('/settings/shop-support', [AdminDashboardController::class, 'updateShopSupportSettings'])->name('settings.shop-support.update');
         Route::post('/agent/sync-release', [AdminDashboardController::class, 'syncAgentRelease'])->name('agent.sync');
+        Route::get('/agent-broadcasts', [AdminAgentBroadcastController::class, 'index'])->name('broadcasts.index');
+        Route::post('/agent-broadcasts', [AdminAgentBroadcastController::class, 'store'])->name('broadcasts.store');
+        Route::patch('/agent-broadcasts/{broadcast}/toggle', [AdminAgentBroadcastController::class, 'toggle'])->name('broadcasts.toggle');
+        Route::delete('/agent-broadcasts/{broadcast}', [AdminAgentBroadcastController::class, 'destroy'])->name('broadcasts.destroy');
         Route::post('/system/migrate', [AdminDashboardController::class, 'runMigrations'])->name('system.migrate');
 
         Route::get('/finance', [FinancialDashboardController::class, 'index'])->name('finance.index');

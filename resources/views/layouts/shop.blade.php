@@ -577,5 +577,6 @@
 </script>
 @endif
 @stack('scripts')
+@include('partials.form-submit-guard')
 </body>
 </html>

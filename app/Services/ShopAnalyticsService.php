@@ -203,7 +203,7 @@ class ShopAnalyticsService
             $jobsFailed = $shopJobs->where('status', PrintJob::STATUS_FAILED)->count();
 
             $pagesPrinted = $pagesByShop[$shop->id] ?? 0;
-            $onlineAgents = $shop->printAgents->where('status', PrintAgent::STATUS_ONLINE)->count();
+            $onlineAgents = $shop->printAgents->filter(fn (PrintAgent $a) => $a->isLiveOnline())->count();
             $totalAgents = $shop->printAgents->count();
             $enabledPrinters = $shop->printers->where('is_enabled', true)->count();
             /** @var License|null $latestLicense */

@@ -144,13 +144,15 @@ class AgentConfig:
     key_protection_mode: str = ""
     poll_interval_sec: int = 5
     heartbeat_interval_sec: int = 30
-    auto_start: bool = False
+    auto_start: bool = True
+    autostart_initialized: bool = False
     start_minimized: bool = True
     cash_sound_enabled: bool = True
     paused_until: str = ""
     default_printer: str = ""
     skip_virtual_printers: bool = True
     desktop_shortcut_created: bool = False
+    dismissed_broadcast_ids: list[int] = field(default_factory=list)
 
     @classmethod
     def config_path(cls) -> Path:

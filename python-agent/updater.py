@@ -4,7 +4,7 @@ import secrets
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from api_client import PrintKaroApiClient
 from config import APP_VERSION, PINNED_PUBLIC_KEYS, get_app_data_dir, is_allowed_server_url
@@ -81,10 +81,22 @@ def download_and_verify_update(
     ver_data: dict[str, Any],
     trusted_public_keys: Optional[dict[str, str]] = None,
     require_authenticode: bool = False,
+    progress_callback: Optional[Callable[[int, int], None]] = None,
+    stage_callback: Optional[Callable[[str], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Path:
+    if stage_callback:
+        stage_callback("verifying_manifest")
     manifest = verify_update_manifest(ver_data, trusted_public_keys or {}, APP_VERSION)
     download_url = str(manifest["download_url"])
     expected_sha256 = str(manifest["sha256"]).strip().lower()
+
+    if getattr(sys, "frozen", False):
+        current_exe = Path(sys.executable)
+        if not os.access(current_exe.parent, os.W_OK):
+            raise PermissionError(
+                f"Install directory '{current_exe.parent}' is not writable without administrator rights. Run the EazyPrynt installer to upgrade."
+            )
 
     update_dir = get_app_data_dir() / "update"
     update_dir.mkdir(parents=True, exist_ok=True)
@@ -92,7 +104,21 @@ def download_and_verify_update(
     if not target.is_relative_to(update_dir.resolve()):
         raise UpdateVerificationError("Unsafe update staging path.")
 
-    api.download_file(download_url, target)
+    if stage_callback:
+        stage_callback("downloading")
+
+    if progress_callback is not None or cancel_check is not None:
+        api.download_file(
+            download_url,
+            target,
+            progress_callback=progress_callback,
+            cancel_check=cancel_check,
+        )
+    else:
+        api.download_file(download_url, target)
+
+    if stage_callback:
+        stage_callback("verifying_integrity")
 
     # Mandatory streaming SHA-256 verification
     sha = hashlib.sha256()
@@ -127,36 +153,46 @@ def apply_update_and_restart(new_exe: Path) -> bool:
             f"Install directory '{current_exe.parent}' is not writable without administrator rights. Run the PrintKaro installer to upgrade."
         )
 
-    bat_path = new_exe.parent / f"apply_update_{secrets.token_hex(6)}.bat"
-    bat_content = (
-        "@echo off\r\n"
-        "set \"_MEIPASS=\"\r\n"
-        "set \"_MEIPASS2=\"\r\n"
-        "set \"_PYI_APPLICATION_HOME_DIR=\"\r\n"
-        "set \"_PYI_PARENT_PROCESS_LEVEL=\"\r\n"
-        "set /a retries=0\r\n"
-        "ping 127.0.0.1 -n 3 > nul\r\n"
-        ":retry\r\n"
-        "set /a retries+=1\r\n"
-        "if %retries% GTR 15 goto fail\r\n"
-        f'move /Y "{new_exe}" "{current_exe}" > nul 2>&1\r\n'
-        "if errorlevel 1 (\r\n"
-        "    ping 127.0.0.1 -n 2 > nul\r\n"
-        "    goto retry\r\n"
-        ")\r\n"
-        f'start "" "{current_exe}"\r\n'
-        ":fail\r\n"
-        'del "%~f0"\r\n'
+    ps_cur = str(current_exe).replace("'", "''")
+    ps_new = str(new_exe).replace("'", "''")
+    ps_script = (
+        "$ErrorActionPreference = 'SilentlyContinue'; "
+        "Start-Sleep -Milliseconds 1200; "
+        f"$src = '{ps_new}'; $dst = '{ps_cur}'; "
+        "for ($i = 0; $i -lt 30; $i++) { "
+        "  try { "
+        "    Move-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop; "
+        "    Start-Sleep -Milliseconds 400; "
+        "    Start-Process -FilePath $dst -ArgumentList '--updated'; "
+        "    break "
+        "  } catch { Start-Sleep -Milliseconds 500 } "
+        "}"
     )
-    bat_path.write_text(bat_content, encoding="utf-8")
 
     clean_env = {
         k: v for k, v in os.environ.items()
         if not k.startswith("_MEI") and not k.startswith("_PYI_")
     }
+    startupinfo = subprocess.STARTUPINFO()
+    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startupinfo.wShowWindow = 0
+
     subprocess.Popen(
-        ["cmd.exe", "/c", str(bat_path)],
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            ps_script,
+        ],
         env=clean_env,
-        creationflags=0x08000000 | 0x00000008,
+        startupinfo=startupinfo,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        creationflags=0x08000000,
     )
     return True

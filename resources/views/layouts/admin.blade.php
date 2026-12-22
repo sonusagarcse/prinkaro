@@ -194,6 +194,9 @@
             </a>
 
             <div class="admin-nav-label">System &amp; Security</div>
+            <a href="{{ route('admin.broadcasts.index') }}" class="admin-nav-link {{ request()->routeIs('admin.broadcasts.*') ? 'active' : '' }}">
+                <i class="bi bi-megaphone"></i><span>Agent Broadcasts</span>
+            </a>
             <a href="{{ route('admin.audit-logs.index') }}" class="admin-nav-link {{ request()->routeIs('admin.audit-logs.*') ? 'active' : '' }}">
                 <i class="bi bi-journal-text"></i><span>Audit Logs</span>
             </a>
@@ -260,5 +263,6 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 @stack('scripts')
+@include('partials.form-submit-guard')
 </body>
 </html>

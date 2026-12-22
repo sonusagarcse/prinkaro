@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\AgentBroadcast;
 use App\Models\AgentHeartbeat;
 use App\Models\DuplexJob;
 use App\Models\DuplexProfile;
@@ -149,6 +150,7 @@ class AgentController extends Controller
                 'printers_synced' => count($syncedPrinters),
                 'max_printers' => $maxPrinters,
                 'printers' => $syncedPrinters,
+                'broadcast' => AgentBroadcast::resolveForShop($shop),
             ],
         ]);
     }
@@ -236,6 +238,7 @@ class AgentController extends Controller
                 'server_time' => now()->toIso8601String(),
                 'pending_cash_count' => $pendingCashCount,
                 'pending_cash_orders' => $pendingCashOrders,
+                'broadcast' => AgentBroadcast::resolveForShop($shop),
             ],
         ]);
     }
@@ -551,9 +554,24 @@ class AgentController extends Controller
                 'queued_at' => $job->queued_at?->toIso8601String(),
             ]);
 
+        $pendingDuplexCount = DuplexJob::where('shop_id', $shop->id)
+            ->where('duplex_mode', DuplexProfile::MODE_MANUAL)
+            ->whereNotIn('current_stage', [DuplexJob::STAGE_COMPLETED, DuplexJob::STAGE_CANCELLED])
+            ->count();
+
+        $pendingCashCount = Order::where('shop_id', $shop->id)
+            ->where('payment_mode', Order::MODE_CASH)
+            ->where('approval_status', Order::APPROVAL_PENDING)
+            ->whereNotIn('status', ['cancelled', 'rejected', 'refunded'])
+            ->count();
+
         return response()->json([
             'success' => true,
             'data' => $jobs,
+            'meta' => [
+                'pending_duplex_count' => $pendingDuplexCount,
+                'pending_cash_count' => $pendingCashCount,
+            ],
         ]);
     }
 
@@ -867,9 +885,24 @@ class AgentController extends Controller
                 ];
             });
 
+        $pendingDuplexCount = DuplexJob::where('shop_id', $shop->id)
+            ->where('duplex_mode', DuplexProfile::MODE_MANUAL)
+            ->whereNotIn('current_stage', [DuplexJob::STAGE_COMPLETED, DuplexJob::STAGE_CANCELLED])
+            ->count();
+
+        $pendingCashCount = Order::where('shop_id', $shop->id)
+            ->where('payment_mode', Order::MODE_CASH)
+            ->where('approval_status', Order::APPROVAL_PENDING)
+            ->whereNotIn('status', ['cancelled', 'rejected', 'refunded'])
+            ->count();
+
         return response()->json([
             'success' => true,
             'data' => $jobs,
+            'meta' => [
+                'pending_duplex_count' => $pendingDuplexCount,
+                'pending_cash_count' => $pendingCashCount,
+            ],
         ]);
     }
 

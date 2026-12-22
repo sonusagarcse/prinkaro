@@ -1,5 +1,6 @@
+import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from urllib.parse import urlparse
 import requests
 from requests.adapters import HTTPAdapter
@@ -12,6 +13,10 @@ class ApiError(Exception):
     def __init__(self, message: str, status_code: Optional[int] = None):
         super().__init__(message)
         self.status_code = status_code
+
+
+class DownloadCancelledError(Exception):
+    """Raised when a user cancels an in-progress download."""
 
 
 class PrintKaroApiClient:
@@ -201,6 +206,10 @@ class PrintKaroApiClient:
         res = self._request("GET", "/agent/jobs")
         return res.get("data", [])
 
+    def fetch_jobs_with_meta(self) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        res = self._request("GET", "/agent/jobs")
+        return res.get("data", []), (res.get("meta") or {})
+
     def fetch_cash_orders(self) -> list[dict[str, Any]]:
         res = self._request("GET", "/agent/cash-orders")
         return res.get("data", [])
@@ -262,7 +271,13 @@ class PrintKaroApiClient:
     def confirm_duplex_reinsertion(self, duplex_job_id: int) -> dict[str, Any]:
         return self._request("POST", f"/agent/duplex-jobs/{duplex_job_id}/confirm-reinsertion")
 
-    def download_file(self, download_url: str, dest_path: Path) -> Path:
+    def download_file(
+        self,
+        download_url: str,
+        dest_path: Path,
+        progress_callback: Optional[Callable[[int, int], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ) -> Path:
         if not is_allowed_server_url(download_url):
             raise ApiError("Blocked insecure or unsupported download URL scheme.")
 
@@ -280,14 +295,36 @@ class PrintKaroApiClient:
             if resp.is_redirect or resp.is_permanent_redirect:
                 raise ApiError("Redirects blocked during secure file download.")
             resp.raise_for_status()
+
+            try:
+                total_bytes = int(resp.headers.get("Content-Length") or 0)
+            except (TypeError, ValueError):
+                total_bytes = 0
+
+            downloaded_bytes = 0
+            last_emit_at = 0.0
             dest_path.parent.mkdir(parents=True, exist_ok=True)
             with open(dest_path, "wb") as f:
-                for chunk in resp.iter_content(chunk_size=8192):
+                for chunk in resp.iter_content(chunk_size=16384):
+                    if cancel_check and cancel_check():
+                        raise DownloadCancelledError("Update download cancelled by user.")
                     if chunk:
                         f.write(chunk)
+                        downloaded_bytes += len(chunk)
+                        if progress_callback:
+                            now = time.monotonic()
+                            if (now - last_emit_at) >= 0.05:
+                                progress_callback(downloaded_bytes, total_bytes)
+                                last_emit_at = now
+            if progress_callback:
+                progress_callback(downloaded_bytes, total_bytes or downloaded_bytes)
             return dest_path
+        except DownloadCancelledError:
+            dest_path.unlink(missing_ok=True)
+            raise
         except ApiError:
             raise
         except requests.RequestException as exc:
+            dest_path.unlink(missing_ok=True)
             status = getattr(getattr(exc, "response", None), "status_code", 0)
             raise ApiError(f"Download failed from {safe_url} (HTTP {status}).", status_code=status) from exc

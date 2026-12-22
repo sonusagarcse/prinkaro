@@ -49,7 +49,7 @@
                     Monitor onboarded shops, filter by Demo Trial vs Purchased Plans, and manage account status.
                 </p>
             </div>
-            <div class="d-flex align-items-center gap-2">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
                 <span class="badge rounded-pill bg-success-subtle text-success border border-success-subtle px-3 py-2">
                     {{ $summaryCounts['active'] }} Active
                 </span>
@@ -57,6 +57,12 @@
                     <span class="badge rounded-pill bg-danger-subtle text-danger border border-danger-subtle px-3 py-2">
                         {{ $summaryCounts['suspended'] }} Suspended
                     </span>
+                @endif
+                @if($summaryCounts['pending_onboarding'] > 0)
+                    <a href="{{ route('admin.shops.index', ['plan_filter' => 'pending_onboarding']) }}"
+                       class="badge rounded-pill bg-warning-subtle text-warning-emphasis border border-warning-subtle px-3 py-2 text-decoration-none">
+                        {{ $summaryCounts['pending_onboarding'] }} Pending Onboarding
+                    </a>
                 @endif
                 <a href="{{ route('admin.dashboard') }}" class="btn btn-light border rounded-pill btn-sm px-3">
                     <i class="bi bi-arrow-left me-1"></i> Back
@@ -66,25 +72,25 @@
     </div>
 
     <!-- Clickable Glass Filter Summary Cards -->
-    <div class="row g-3 mb-4">
-        <div class="col-6 col-xl-3">
+    <div class="row row-cols-2 row-cols-md-3 row-cols-xl-5 g-3 mb-4">
+        <div class="col">
             <a href="{{ route('admin.shops.index', array_filter(['plan_filter' => 'all', 'status' => $statusFilter !== 'all' ? $statusFilter : null, 'q' => $search ?: null])) }}"
                class="glass-card glass-kpi shop-filter-card p-3 h-100 {{ $planFilter === 'all' ? 'active-filter' : '' }}">
-                <div class="d-flex align-items-center justify-content-between gap-3">
+                <div class="d-flex align-items-center justify-content-between gap-2">
                     <div>
                         <div class="text-muted small fw-semibold text-uppercase">All Shops</div>
                         <div class="fs-3 fw-bold text-dark mt-1">{{ $summaryCounts['total'] }}</div>
-                        <div class="small text-muted">Total registered</div>
+                        <div class="small text-muted">Onboarded shops</div>
                     </div>
                     <div class="md-glass-icon grad-indigo"><i class="bi bi-shop-window"></i></div>
                 </div>
             </a>
         </div>
 
-        <div class="col-6 col-xl-3">
+        <div class="col">
             <a href="{{ route('admin.shops.index', array_filter(['plan_filter' => 'paid', 'status' => $statusFilter !== 'all' ? $statusFilter : null, 'q' => $search ?: null])) }}"
                class="glass-card glass-kpi shop-filter-card p-3 h-100 {{ $planFilter === 'paid' ? 'active-filter' : '' }}">
-                <div class="d-flex align-items-center justify-content-between gap-3">
+                <div class="d-flex align-items-center justify-content-between gap-2">
                     <div>
                         <div class="text-muted small fw-semibold text-uppercase">Plan Purchased</div>
                         <div class="fs-3 fw-bold text-success mt-1">{{ $summaryCounts['paid'] }}</div>
@@ -95,10 +101,10 @@
             </a>
         </div>
 
-        <div class="col-6 col-xl-3">
+        <div class="col">
             <a href="{{ route('admin.shops.index', array_filter(['plan_filter' => 'demo', 'status' => $statusFilter !== 'all' ? $statusFilter : null, 'q' => $search ?: null])) }}"
                class="glass-card glass-kpi shop-filter-card p-3 h-100 {{ $planFilter === 'demo' ? 'active-filter' : '' }}">
-                <div class="d-flex align-items-center justify-content-between gap-3">
+                <div class="d-flex align-items-center justify-content-between gap-2">
                     <div>
                         <div class="text-muted small fw-semibold text-uppercase">Demo Plan</div>
                         <div class="fs-3 fw-bold text-warning mt-1">{{ $summaryCounts['demo'] }}</div>
@@ -109,16 +115,30 @@
             </a>
         </div>
 
-        <div class="col-6 col-xl-3">
+        <div class="col">
             <a href="{{ route('admin.shops.index', array_filter(['plan_filter' => 'none', 'status' => $statusFilter !== 'all' ? $statusFilter : null, 'q' => $search ?: null])) }}"
                class="glass-card glass-kpi shop-filter-card p-3 h-100 {{ $planFilter === 'none' ? 'active-filter' : '' }}">
-                <div class="d-flex align-items-center justify-content-between gap-3">
+                <div class="d-flex align-items-center justify-content-between gap-2">
                     <div>
                         <div class="text-muted small fw-semibold text-uppercase">No Plan Yet</div>
                         <div class="fs-3 fw-bold text-danger mt-1">{{ $summaryCounts['none'] }}</div>
                         <div class="small text-muted">Unlicensed shops</div>
                     </div>
                     <div class="md-glass-icon grad-rose"><i class="bi bi-exclamation-circle-fill"></i></div>
+                </div>
+            </a>
+        </div>
+
+        <div class="col">
+            <a href="{{ route('admin.shops.index', array_filter(['plan_filter' => 'pending_onboarding', 'status' => $statusFilter !== 'all' ? $statusFilter : null, 'q' => $search ?: null])) }}"
+               class="glass-card glass-kpi shop-filter-card p-3 h-100 {{ $planFilter === 'pending_onboarding' ? 'active-filter' : '' }}">
+                <div class="d-flex align-items-center justify-content-between gap-2">
+                    <div>
+                        <div class="text-muted small fw-semibold text-uppercase">Pending Setup</div>
+                        <div class="fs-3 fw-bold text-primary mt-1">{{ $summaryCounts['pending_onboarding'] }}</div>
+                        <div class="small text-muted">Drop-off signups</div>
+                    </div>
+                    <div class="md-glass-icon grad-indigo"><i class="bi bi-person-lines-fill"></i></div>
                 </div>
             </a>
         </div>
@@ -138,6 +158,7 @@
                     <option value="paid" @selected($planFilter === 'paid')>Plan Purchased (Paid)</option>
                     <option value="demo" @selected($planFilter === 'demo')>Demo Plan (Trial)</option>
                     <option value="none" @selected($planFilter === 'none')>No Plan Yet</option>
+                    <option value="pending_onboarding" @selected($planFilter === 'pending_onboarding')>Pending Setup (Registered Only)</option>
                 </select>
             </div>
             <div class="col-6 col-md-2">
@@ -157,8 +178,84 @@
         </div>
     </form>
 
-    <!-- Glass Shops Table -->
+    <!-- Glass Shops / Pending Onboarding Table -->
     <div class="glass-card p-4">
+        @if($planFilter === 'pending_onboarding' && $pendingUsers)
+            <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+                <div>
+                    <h6 class="fw-bold mb-0">
+                        Registered Users — Pending Shop Onboarding
+                        <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1">{{ $pendingUsers->total() }}</span>
+                    </h6>
+                    <div class="small text-muted">Users who registered an account but left before completing Shop Details. Not counted in All Shops until onboarding completes.</div>
+                </div>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table glass-shops-table align-middle mb-0 small">
+                    <thead>
+                        <tr>
+                            <th>User</th>
+                            <th>Contact Details</th>
+                            <th>Registered</th>
+                            <th>Account Status</th>
+                            <th class="text-end">Follow-up &amp; Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse($pendingUsers as $pUser)
+                            @php
+                                $digits = preg_replace('/\D+/', '', (string) ($pUser->phone ?? ''));
+                                $waDigits = strlen($digits) === 10 ? ('91' . $digits) : $digits;
+                            @endphp
+                            <tr>
+                                <td>
+                                    <div class="fw-bold text-dark"><span class="text-muted fw-normal">#{{ $pUser->id }}</span> {{ $pUser->name }}</div>
+                                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Shop Details Incomplete</span>
+                                </td>
+                                <td>
+                                    <div class="fw-semibold text-dark">{{ $pUser->phone ?: 'No phone' }}</div>
+                                    <div class="text-muted" style="font-size: 0.76rem;">{{ $pUser->email }}</div>
+                                </td>
+                                <td>
+                                    <div class="fw-semibold text-dark">{{ $pUser->created_at?->timezone('Asia/Kolkata')->format('d M Y, h:i A') }}</div>
+                                    <div class="text-muted" style="font-size: 0.76rem;">{{ $pUser->created_at?->diffForHumans() }}</div>
+                                </td>
+                                <td>
+                                    <span class="badge {{ $pUser->is_active ? 'bg-success-subtle text-success' : 'bg-danger-subtle text-danger' }}">
+                                        {{ $pUser->is_active ? 'ACTIVE' : 'INACTIVE' }}
+                                    </span>
+                                </td>
+                                <td class="text-end text-nowrap">
+                                    <a href="{{ route('admin.shops.pending-users.show', $pUser) }}" class="btn btn-outline-primary btn-sm rounded-pill px-3 me-1">
+                                        <i class="bi bi-eye me-1"></i>View
+                                    </a>
+                                    @if(!empty($digits))
+                                        <a href="tel:{{ $pUser->phone }}" class="btn btn-outline-secondary btn-sm rounded-pill px-2 me-1" title="Call">
+                                            <i class="bi bi-telephone"></i>
+                                        </a>
+                                        <a href="https://wa.me/{{ $waDigits }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-success btn-sm rounded-pill px-2 me-1" title="WhatsApp">
+                                            <i class="bi bi-whatsapp"></i>
+                                        </a>
+                                    @endif
+                                    <form method="POST" action="{{ route('admin.shops.pending-users.destroy', $pUser) }}" class="d-inline"
+                                          onsubmit="return confirm('Remove incomplete signup {{ addslashes($pUser->name) }}?')">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="btn btn-outline-danger btn-sm rounded-pill px-3">Delete</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="5" class="text-center text-muted py-4">No pending onboarding users found.</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+            <div class="mt-3">{{ $pendingUsers->links() }}</div>
+        @else
         <div class="d-flex justify-content-between align-items-center mb-3">
             <h6 class="fw-bold mb-0">
                 @if($planFilter === 'paid')
@@ -264,6 +361,7 @@
             </table>
         </div>
         <div class="mt-3">{{ $shops->links() }}</div>
+        @endif
     </div>
 </div>
 

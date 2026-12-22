@@ -407,6 +407,7 @@ class AdminModulesAndCmsTest extends TestCase
             ->assertSee('<div>EazyPrynt</div>', false);
 
         $this->actingAs($owner)
+            ->followingRedirects()
             ->get(route('shop.dashboard'))
             ->assertOk()
             ->assertSee('<span>EazyPrynt</span>', false);
@@ -460,6 +461,7 @@ class AdminModulesAndCmsTest extends TestCase
             ->assertDontSee('<div>EazyPrynt</div>', false);
 
         $this->actingAs($owner)
+            ->followingRedirects()
             ->get(route('shop.dashboard'))
             ->assertOk()
             ->assertSee($dashLogo)
@@ -896,6 +898,76 @@ class AdminModulesAndCmsTest extends TestCase
             ->assertSee('Unlicensed Desk')
             ->assertDontSee('Paid Print Hub')
             ->assertDontSee('Demo Trial Cafe');
+
+        // Incomplete registration user (registered on /register, dropped off on /shop/onboarding)
+        $dropOffUser = \App\Models\User::factory()->create([
+            'name' => 'Ramesh Dropoff',
+            'email' => 'ramesh.dropoff@example.com',
+            'phone' => '9876501234',
+            'role_id' => $ownerRole->id,
+            'is_active' => true,
+        ]);
+
+        // Total shops remains 3 (strictly onboarded shops only), while pending_onboarding count = 1
+        $this->actingAs($admin)
+            ->get(route('admin.shops.index'))
+            ->assertOk()
+            ->assertViewHas('summaryCounts', fn ($counts) => $counts['total'] === 3 && $counts['pending_onboarding'] === 1)
+            ->assertSee('Pending Setup')
+            ->assertDontSee('ramesh.dropoff@example.com');
+
+        // Filter: pending_onboarding shows drop-off user's contact & follow-up actions, excludes onboarded owners
+        $this->actingAs($admin)
+            ->get(route('admin.shops.index', ['plan_filter' => 'pending_onboarding']))
+            ->assertOk()
+            ->assertSee('Ramesh Dropoff')
+            ->assertSee('ramesh.dropoff@example.com')
+            ->assertSee('9876501234')
+            ->assertSee('https://wa.me/919876501234')
+            ->assertSee(route('admin.shops.pending-users.show', $dropOffUser))
+            ->assertDontSee($paidOwner->email);
+
+        // Open pending user details & reset password
+        $this->actingAs($admin)
+            ->get(route('admin.shops.pending-users.show', $dropOffUser))
+            ->assertOk()
+            ->assertSee('Ramesh Dropoff')
+            ->assertSee('Set / Reset Login Password');
+
+        $this->actingAs($admin)
+            ->post(route('admin.shops.pending-users.reset-password', $dropOffUser), [
+                'new_password' => 'ResetPass123!',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertTrue(\Illuminate\Support\Facades\Hash::check('ResetPass123!', $dropOffUser->fresh()->password));
+
+        // Cannot access or reset password for an onboarded owner via pending-users routes
+        $this->actingAs($admin)
+            ->get(route('admin.shops.pending-users.show', $paidOwner))
+            ->assertRedirect(route('admin.shops.index', ['plan_filter' => 'pending_onboarding']));
+
+        $this->actingAs($admin)
+            ->post(route('admin.shops.pending-users.reset-password', $paidOwner), [
+                'new_password' => 'ResetPass123!',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('error');
+
+        // Cannot delete an onboarded shop owner via pending-users cleanup
+        $this->actingAs($admin)
+            ->delete(route('admin.shops.pending-users.destroy', $paidOwner))
+            ->assertRedirect()
+            ->assertSessionHas('error');
+        $this->assertDatabaseHas('users', ['id' => $paidOwner->id]);
+
+        // Can cleanly remove incomplete registration lead
+        $this->actingAs($admin)
+            ->delete(route('admin.shops.pending-users.destroy', $dropOffUser))
+            ->assertRedirect()
+            ->assertSessionHas('success');
+        $this->assertDatabaseMissing('users', ['id' => $dropOffUser->id]);
     }
 
     public function test_admin_inquiries_view_search_and_delete_with_otp_verification(): void

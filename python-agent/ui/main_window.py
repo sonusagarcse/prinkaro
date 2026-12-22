@@ -1,14 +1,17 @@
 import json
 import sys
+import threading
+import webbrowser
 import zipfile
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -30,7 +33,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from api_client import DownloadCancelledError
 from config import APP_VERSION, create_desktop_shortcut, get_app_data_dir, get_resource_path, is_allowed_server_url, mask_license_key, set_windows_autostart
+from ui.update_dialog import UpdateProgressDialog
 from updater import apply_update_and_restart, download_and_verify_update, is_newer_version, verify_update_manifest
 from voice_alert import HindiVoiceNotifier
 
@@ -114,7 +119,10 @@ class UpdateCheckThread(QThread):
 
 
 class UpdateDownloadThread(QThread):
+    progress = Signal(int, int)
+    stage = Signal(str)
     downloaded = Signal(str)
+    cancelled = Signal()
     failed = Signal(str)
 
     def __init__(self, api, ver_data: dict, trusted_public_keys: dict):
@@ -122,6 +130,10 @@ class UpdateDownloadThread(QThread):
         self.api = api
         self.ver_data = ver_data
         self.trusted_public_keys = trusted_public_keys
+        self._cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
 
     def run(self) -> None:
         try:
@@ -129,8 +141,13 @@ class UpdateDownloadThread(QThread):
                 self.api,
                 self.ver_data,
                 trusted_public_keys=self.trusted_public_keys,
+                progress_callback=lambda dl, total: self.progress.emit(int(dl), int(total)),
+                stage_callback=lambda st: self.stage.emit(str(st)),
+                cancel_check=self._cancel_event.is_set,
             )
             self.downloaded.emit(str(new_exe))
+        except DownloadCancelledError:
+            self.cancelled.emit()
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -297,6 +314,8 @@ class MainWindow(QMainWindow):
         self._selected_cash_id = None
         self._selected_job_id = None
         self._pending_tray_tab = None
+        self._active_broadcast = None
+        self._shown_broadcast_popups = set()
         self._voice_notifier = HindiVoiceNotifier()
 
         self.setWindowTitle(f"EazyPrynt Agent v{APP_VERSION}")
@@ -349,6 +368,75 @@ class MainWindow(QMainWindow):
         header.addWidget(self.status_label)
         root.addWidget(header_frame)
 
+        # Broadcast / Promo / Update Notice Banner (hidden unless admin publishes an active campaign)
+        self.broadcast_banner = QFrame()
+        self.broadcast_banner.setObjectName("BroadcastBanner")
+        self.broadcast_banner.setVisible(False)
+        bc_layout = QHBoxLayout(self.broadcast_banner)
+        bc_layout.setContentsMargins(14, 12, 14, 12)
+        bc_layout.setSpacing(12)
+
+        self.broadcast_icon = QLabel("📢")
+        self.broadcast_icon.setAlignment(Qt.AlignCenter)
+        self.broadcast_icon.setFixedSize(36, 36)
+        self.broadcast_icon.setStyleSheet(
+            "background: rgba(29, 78, 216, 0.12); color: #1D4ED8; border: none; "
+            "border-radius: 10px; font-size: 17px;"
+        )
+        bc_layout.addWidget(self.broadcast_icon, 0, Qt.AlignVCenter)
+
+        bc_text_col = QVBoxLayout()
+        bc_text_col.setSpacing(3)
+
+        bc_top_row = QHBoxLayout()
+        bc_top_row.setSpacing(8)
+        self.broadcast_badge = QLabel("NOTICE")
+        self.broadcast_badge.setStyleSheet(
+            "background: #1D4ED8; color: #FFFFFF; border: none; border-radius: 5px; "
+            "padding: 2px 7px; font-size: 10px; font-weight: 800; letter-spacing: 0.4px;"
+        )
+        self.broadcast_title = QLabel("")
+        self.broadcast_title.setStyleSheet(
+            "color: #0F172A; font-size: 13.5px; font-weight: 700; background: transparent; border: none;"
+        )
+        self.broadcast_title.setWordWrap(True)
+        bc_top_row.addWidget(self.broadcast_badge, 0, Qt.AlignVCenter)
+        bc_top_row.addWidget(self.broadcast_title, 1, Qt.AlignVCenter)
+        bc_text_col.addLayout(bc_top_row)
+
+        self.broadcast_msg = QLabel("")
+        self.broadcast_msg.setStyleSheet(
+            "color: #334155; font-size: 12.5px; background: transparent; border: none;"
+        )
+        self.broadcast_msg.setWordWrap(True)
+        bc_text_col.addWidget(self.broadcast_msg)
+        bc_layout.addLayout(bc_text_col, 1)
+
+        self.broadcast_cta_btn = QPushButton("Open →")
+        self.broadcast_cta_btn.setCursor(Qt.PointingHandCursor)
+        self.broadcast_cta_btn.setVisible(False)
+        self.broadcast_cta_btn.setStyleSheet(
+            "QPushButton { background: #FF6A00; color: #FFFFFF; border: none; border-radius: 8px; "
+            "padding: 7px 14px; font-size: 12px; font-weight: 700; }"
+            "QPushButton:hover { background: #E55E00; }"
+        )
+        self.broadcast_cta_btn.clicked.connect(self._open_broadcast_cta)
+        bc_layout.addWidget(self.broadcast_cta_btn, 0, Qt.AlignVCenter)
+
+        self.broadcast_dismiss_btn = QPushButton("✕")
+        self.broadcast_dismiss_btn.setToolTip("Dismiss notification")
+        self.broadcast_dismiss_btn.setCursor(Qt.PointingHandCursor)
+        self.broadcast_dismiss_btn.setFixedSize(28, 28)
+        self.broadcast_dismiss_btn.setStyleSheet(
+            "QPushButton { background: rgba(15, 23, 42, 0.07); color: #475569; border: none; "
+            "border-radius: 14px; padding: 0px; font-size: 13px; font-weight: 700; }"
+            "QPushButton:hover { background: rgba(15, 23, 42, 0.16); color: #0F172A; }"
+        )
+        self.broadcast_dismiss_btn.clicked.connect(self._dismiss_broadcast)
+        bc_layout.addWidget(self.broadcast_dismiss_btn, 0, Qt.AlignTop)
+
+        root.addWidget(self.broadcast_banner)
+
         self.tabs = QTabWidget()
         root.addWidget(self.tabs)
 
@@ -371,6 +459,7 @@ class MainWindow(QMainWindow):
         self.worker.spooler_alert.connect(self._on_spooler_alert)
         self.worker.log_message.connect(self._on_log)
         self.worker.update_available.connect(self._on_update_available)
+        self.worker.broadcast_received.connect(self._on_broadcast_received)
 
     def _build_queue_tab(self) -> None:
         tab = QWidget()
@@ -661,8 +750,168 @@ class MainWindow(QMainWindow):
 
     def _toggle_autostart(self, checked: bool) -> None:
         self.config.auto_start = checked
+        self.config.autostart_initialized = True
         self.config.save()
         set_windows_autostart(checked)
+
+    def _on_broadcast_received(self, payload) -> None:
+        if not isinstance(payload, dict) or not payload.get("id"):
+            self._active_broadcast = None
+            self.broadcast_banner.setVisible(False)
+            return
+
+        bc_id = int(payload["id"])
+        dismissed = set(int(x) for x in (self.config.dismissed_broadcast_ids or []))
+        if bc_id in dismissed:
+            self._active_broadcast = None
+            self.broadcast_banner.setVisible(False)
+            return
+
+        self._active_broadcast = payload
+        bc_type = str(payload.get("type") or "info").lower()
+        styles = {
+            "promo": ("OFFER", "🎁", "#FFF7ED", "#FFEDD5", "#FDBA74", "#EA580C", "#C2410C", "rgba(234, 88, 12, 0.14)"),
+            "update": ("UPDATE", "🚀", "#EFF6FF", "#DBEAFE", "#93C5FD", "#1D4ED8", "#1E40AF", "rgba(29, 78, 216, 0.12)"),
+            "urgent": ("URGENT", "⚠️", "#FEF2F2", "#FEE2E2", "#FCA5A5", "#DC2626", "#B91C1C", "rgba(220, 38, 38, 0.12)"),
+            "info": ("NOTICE", "📢", "#F0F9FF", "#E0F2FE", "#7DD3FC", "#0369A1", "#075985", "rgba(3, 105, 161, 0.12)"),
+        }
+        badge_txt, icon_txt, grad1, grad2, border_hex, accent_hex, hover_hex, chip_bg = styles.get(bc_type, styles["info"])
+
+        self.broadcast_banner.setStyleSheet(
+            f"QFrame#BroadcastBanner {{ "
+            f"background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {grad1}, stop:1 {grad2}); "
+            f"border: 1px solid {border_hex}; border-left: 5px solid {accent_hex}; border-radius: 12px; "
+            f"}}"
+        )
+        self.broadcast_icon.setText(icon_txt)
+        self.broadcast_icon.setStyleSheet(
+            f"background: {chip_bg}; color: {accent_hex}; border: none; border-radius: 10px; font-size: 17px;"
+        )
+        self.broadcast_badge.setText(badge_txt)
+        self.broadcast_badge.setStyleSheet(
+            f"background: {accent_hex}; color: #FFFFFF; border: none; border-radius: 5px; "
+            f"padding: 2px 7px; font-size: 10px; font-weight: 800; letter-spacing: 0.4px;"
+        )
+        self.broadcast_title.setText(str(payload.get("title") or ""))
+        self.broadcast_msg.setText(str(payload.get("message") or ""))
+
+        cta_url = str(payload.get("cta_url") or "").strip()
+        cta_label = str(payload.get("cta_label") or "View Details").strip()
+        if cta_url.lower().startswith(("http://", "https://")):
+            self.broadcast_cta_btn.setText(f"{cta_label} →")
+            self.broadcast_cta_btn.setStyleSheet(
+                f"QPushButton {{ background: {accent_hex}; color: #FFFFFF; border: none; border-radius: 8px; "
+                f"padding: 7px 14px; font-size: 12px; font-weight: 700; }}"
+                f"QPushButton:hover {{ background: {hover_hex}; }}"
+            )
+            self.broadcast_cta_btn.setVisible(True)
+        else:
+            self.broadcast_cta_btn.setVisible(False)
+
+        self.broadcast_banner.setVisible(True)
+
+        if str(payload.get("display_mode") or "banner") == "popup" and bc_id not in self._shown_broadcast_popups:
+            self._shown_broadcast_popups.add(bc_id)
+            if self.tray.isVisible():
+                self.tray.showMessage(
+                    str(payload.get("title") or "EazyPrynt Notice"),
+                    str(payload.get("message") or "")[:180],
+                    QSystemTrayIcon.Information,
+                    4500,
+                )
+            self._show_broadcast_popup(payload, badge_txt, icon_txt, accent_hex, hover_hex)
+
+    def _show_broadcast_popup(self, payload: dict, badge_txt: str, icon_txt: str, accent_hex: str, hover_hex: str) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("EazyPrynt Announcement")
+        dlg.setFixedWidth(430)
+        dlg.setStyleSheet("QDialog { background-color: #FFFFFF; }")
+        dlg.setWindowFlags(dlg.windowFlags() & ~Qt.WindowContextHelpButtonHint)
+
+        layout = QVBoxLayout(dlg)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(14)
+
+        hero = QFrame()
+        hero.setStyleSheet(
+            f"QFrame {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0B3B8C, stop:1 {accent_hex}); border-radius: 12px; }}"
+        )
+        hero_l = QHBoxLayout(hero)
+        hero_l.setContentsMargins(16, 14, 16, 14)
+        hero_l.setSpacing(12)
+
+        icon_lbl = QLabel(icon_txt)
+        icon_lbl.setAlignment(Qt.AlignCenter)
+        icon_lbl.setFixedSize(42, 42)
+        icon_lbl.setStyleSheet(
+            "background: rgba(255, 255, 255, 0.18); color: #FFFFFF; border: none; border-radius: 11px; font-size: 20px;"
+        )
+        hero_l.addWidget(icon_lbl)
+
+        hero_txt = QVBoxLayout()
+        hero_txt.setSpacing(2)
+        tag_lbl = QLabel(badge_txt)
+        tag_lbl.setStyleSheet("color: #DBEAFE; font-size: 10px; font-weight: 800; letter-spacing: 0.6px; background: transparent; border: none;")
+        title_lbl = QLabel(str(payload.get("title") or ""))
+        title_lbl.setWordWrap(True)
+        title_lbl.setStyleSheet("color: #FFFFFF; font-size: 15px; font-weight: 700; background: transparent; border: none;")
+        hero_txt.addWidget(tag_lbl)
+        hero_txt.addWidget(title_lbl)
+        hero_l.addLayout(hero_txt, 1)
+        layout.addWidget(hero)
+
+        msg_lbl = QLabel(str(payload.get("message") or ""))
+        msg_lbl.setWordWrap(True)
+        msg_lbl.setStyleSheet("color: #1E293B; font-size: 13px; line-height: 1.45; background: transparent; border: none;")
+        layout.addWidget(msg_lbl)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+
+        cta_url = str(payload.get("cta_url") or "").strip()
+        cta_label = str(payload.get("cta_label") or "View Details").strip()
+        if cta_url.lower().startswith(("http://", "https://")):
+            cta_btn = QPushButton(f"{cta_label} →")
+            cta_btn.setCursor(Qt.PointingHandCursor)
+            cta_btn.setStyleSheet(
+                f"QPushButton {{ background: {accent_hex}; color: #FFFFFF; border: none; border-radius: 8px; padding: 8px 16px; font-size: 13px; font-weight: 700; }}"
+                f"QPushButton:hover {{ background: {hover_hex}; }}"
+            )
+            cta_btn.clicked.connect(lambda: (self._open_broadcast_cta(), dlg.accept()))
+            btn_row.addWidget(cta_btn)
+
+        close_btn = QPushButton("Got It")
+        close_btn.setCursor(Qt.PointingHandCursor)
+        close_btn.setStyleSheet(
+            "QPushButton { background: #F1F5F9; color: #334155; border: 1px solid #CBD5E1; border-radius: 8px; padding: 8px 16px; font-size: 13px; font-weight: 600; }"
+            "QPushButton:hover { background: #E2E8F0; }"
+        )
+        close_btn.clicked.connect(dlg.accept)
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        self._active_broadcast_popup = dlg
+
+    def _open_broadcast_cta(self) -> None:
+        bc = self._active_broadcast or {}
+        url = str(bc.get("cta_url") or "").strip()
+        if url.lower().startswith(("http://", "https://")):
+            webbrowser.open(url)
+
+    def _dismiss_broadcast(self) -> None:
+        bc = self._active_broadcast or {}
+        bc_id = bc.get("id")
+        if bc_id:
+            ids = list(self.config.dismissed_broadcast_ids or [])
+            if int(bc_id) not in ids:
+                ids.append(int(bc_id))
+            self.config.dismissed_broadcast_ids = ids[-100:]
+            self.config.save()
+        self._active_broadcast = None
+        self.broadcast_banner.setVisible(False)
 
     def _make_shortcut(self) -> None:
         if create_desktop_shortcut():
@@ -741,31 +990,93 @@ class MainWindow(QMainWindow):
         if reply != QMessageBox.Yes:
             return
         if self._update_dl_thread and self._update_dl_thread.isRunning():
+            if getattr(self, "_update_dialog", None):
+                self._update_dialog.show()
+                self._update_dialog.raise_()
+                self._update_dialog.activateWindow()
             return
+
+        self._active_update_ver_data = ver_data
+        self._update_dialog = UpdateProgressDialog(APP_VERSION, str(latest), parent=self)
+        self._update_dialog.cancel_requested.connect(self._cancel_update_download)
+        self._update_dialog.retry_requested.connect(self._start_update_download)
+        self._update_dialog.show()
+        self._update_dialog.raise_()
+        self._update_dialog.activateWindow()
+        self._start_update_download()
+
+    def _start_update_download(self) -> None:
+        ver_data = getattr(self, "_active_update_ver_data", None)
+        if not ver_data:
+            return
+        latest = ver_data.get("latest_version", "")
         self.update_btn.setEnabled(False)
-        self.update_btn.setText("Downloading...")
-        self._on_log(f"Downloading EazyPrynt Agent v{latest} in background...")
+        self.update_btn.setText("Updating...")
+        self._on_log(f"Downloading EazyPrynt Agent v{latest}...")
         self._update_dl_thread = UpdateDownloadThread(self.api, ver_data, self.config.trusted_public_keys)
+        if getattr(self, "_update_dialog", None):
+            self._update_dl_thread.progress.connect(self._update_dialog.update_progress)
+            self._update_dl_thread.stage.connect(self._update_dialog.set_stage)
         self._update_dl_thread.downloaded.connect(self._on_update_downloaded)
+        self._update_dl_thread.cancelled.connect(self._on_update_download_cancelled)
         self._update_dl_thread.failed.connect(self._on_update_download_failed)
         self._update_dl_thread.start()
+
+    def _cancel_update_download(self) -> None:
+        if self._update_dl_thread and self._update_dl_thread.isRunning():
+            self._update_dl_thread.cancel()
+
+    def _on_update_download_cancelled(self) -> None:
+        self.update_btn.setEnabled(True)
+        self.update_btn.setText("Check for Updates")
+        self._on_log("Agent update cancelled.")
+        if getattr(self, "_update_dialog", None):
+            self._update_dialog._finished = True
+            self._update_dialog.reject()
 
     def _on_update_downloaded(self, exe_path_str: str) -> None:
         self.update_btn.setEnabled(True)
         self.update_btn.setText("Check for Updates")
-        try:
-            new_exe = Path(exe_path_str)
-            if apply_update_and_restart(new_exe):
-                QApplication.quit()
-            else:
-                QMessageBox.information(self, "Downloaded", f"Update verified and saved to:\n{new_exe}")
-        except Exception as exc:
-            QMessageBox.critical(self, "Update Failed", str(exc))
+        new_exe = Path(exe_path_str)
+        dlg = getattr(self, "_update_dialog", None)
+
+        if dlg:
+            dlg.set_installing()
+
+        def _apply_now() -> None:
+            try:
+                if apply_update_and_restart(new_exe):
+                    if dlg:
+                        dlg._installing = False
+                        dlg._finished = True
+                        dlg.accept()
+                    self.tray.hide()
+                    QApplication.quit()
+                else:
+                    if dlg:
+                        dlg.set_completed_dev_mode(str(new_exe))
+                    else:
+                        QMessageBox.information(self, "Downloaded", f"Update verified and saved to:\n{new_exe}")
+            except Exception as exc:
+                if dlg:
+                    dlg.set_error(str(exc))
+                else:
+                    QMessageBox.critical(self, "Update Failed", str(exc))
+
+        if dlg:
+            QTimer.singleShot(900, _apply_now)
+        else:
+            _apply_now()
 
     def _on_update_download_failed(self, err: str) -> None:
         self.update_btn.setEnabled(True)
         self.update_btn.setText("Check for Updates")
-        QMessageBox.critical(self, "Update Failed", err)
+        self._on_log(f"Update failed: {err}")
+        dlg = getattr(self, "_update_dialog", None)
+        if dlg:
+            dlg.set_error(err)
+        else:
+            QMessageBox.critical(self, "Update Failed", err)
 
     def _toggle_start_minimized(self, checked: bool) -> None:
         self.config.start_minimized = bool(checked)

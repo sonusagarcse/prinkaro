@@ -184,7 +184,21 @@ class AdminAnalyticsTest extends TestCase
         // Yesterday Shop B: ₹300 Cash (must appear ONLY when filtering Yesterday / 7d, NOT Today)
         $this->recordConfirmedOrder($shopB, $docB, 'PKO-B-YEST', Order::MODE_CASH, 300.00, 30, $yesterdayUtc);
 
-        // Admin views Today analytics: Total Online ₹165, Cash ₹80, Total ₹245
+        // Stale agent must NOT count as live online, while fresh agent counts accurately
+        \App\Models\PrintAgent::create([
+            'shop_id' => $shopA->id,
+            'name' => 'Stale PC',
+            'status' => \App\Models\PrintAgent::STATUS_ONLINE,
+            'last_heartbeat_at' => now()->subMinutes(10),
+        ]);
+        \App\Models\PrintAgent::create([
+            'shop_id' => $shopB->id,
+            'name' => 'Live PC',
+            'status' => \App\Models\PrintAgent::STATUS_ONLINE,
+            'last_heartbeat_at' => now(),
+        ]);
+
+        // Admin views Today analytics: Total Online ₹165, Cash ₹80, Total ₹245 & 1 live online PC agent
         $this->actingAs($admin)
             ->get(route('admin.analytics.index', ['range' => 'today']))
             ->assertOk()
@@ -197,6 +211,13 @@ class AdminAnalyticsTest extends TestCase
             ->assertSee('PKO-B1')
             ->assertDontSee('PKO-B-YEST')
             ->assertDontSee('999.00');
+
+        $this->actingAs($admin)
+            ->getJson(route('admin.analytics.live-agents'))
+            ->assertOk()
+            ->assertJsonPath('total_online_agents', 1)
+            ->assertJsonPath("shops.{$shopA->id}.online", 0)
+            ->assertJsonPath("shops.{$shopB->id}.online", 1);
 
         // Filter Yesterday shows PKO-B-YEST ₹300
         $this->actingAs($admin)
