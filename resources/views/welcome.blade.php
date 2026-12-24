@@ -1688,5 +1688,8 @@
 <script defer src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
 <script defer src="{{ asset('js/printing-journey-animation.js') }}?v={{ @filemtime(public_path('js/printing-journey-animation.js')) ?: '1' }}"></script>
+@if(config('festive.christmas_enabled'))
+    @includeIf('partials.festive-christmas')
+@endif
 </body>
 </html>

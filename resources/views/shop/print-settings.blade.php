@@ -9,7 +9,7 @@
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
     <div>
         <h4 class="fw-bold mb-0">Printer &amp; Duplex Configuration</h4>
-        <p class="text-muted small mb-0">Configure default printer, duplex flip direction, customer options, and Passport Photo sheet layout.</p>
+        <p class="text-muted small mb-0">Configure default printer, duplex flip direction, and customer print options.</p>
     </div>
     <form method="POST" action="{{ route('shop.print-settings.test-duplex') }}">
         @csrf
@@ -23,7 +23,7 @@
     @csrf
     @method('PUT')
 
-    <div class="col-lg-6">
+    <div class="col-lg-8">
         <div class="md-card p-4 h-100">
             <h6 class="fw-bold mb-3"><i class="bi bi-printer-fill text-primary me-2"></i>Default Printer &amp; Duplex Defaults</h6>
 
@@ -82,75 +82,7 @@
                     <span class="form-check-label">Hide / Disable Unsupported Printer Options</span>
                 </label>
             </div>
-        </div>
-    </div>
-
-    <div class="col-lg-6">
-        <div class="md-card p-4 h-100">
-            <div id="passport-photo-section" class="d-flex justify-content-between align-items-center mb-1">
-                <h6 class="fw-bold mb-0"><i class="bi bi-person-square text-success me-2"></i>Passport Photo Sheet Configuration</h6>
-                <div class="form-check form-switch mb-0">
-                    <input class="form-check-input" type="checkbox" name="passport_photo_enabled" value="1" @checked($s?->passport_photo_enabled ?? true)>
-                    <label class="form-check-label small fw-semibold">Show to Customers</label>
-                </div>
-            </div>
-            <p class="text-muted small mb-3">Turn ON to show a separate <strong>Passport Photo</strong> mode to customers. Only the counts &amp; sizes configured below will appear on your customer portal.</p>
-
-            <div class="row g-2 mb-3">
-                <div class="col-4">
-                    <label class="form-label small fw-semibold">A4 Photo Counts</label>
-                    <input type="text" name="passport_a4_counts" class="form-control form-control-sm" value="{{ implode(',', $passportConfig['counts_by_size']['A4'] ?? []) }}">
-                    <div class="form-text" style="font-size: 0.72rem;">e.g. 2,4,6,9 (blank = hide A4).</div>
-                </div>
-                <div class="col-4">
-                    <label class="form-label small fw-semibold">A3 Photo Counts</label>
-                    <input type="text" name="passport_a3_counts" class="form-control form-control-sm" value="{{ implode(',', $passportConfig['counts_by_size']['A3'] ?? []) }}">
-                    <div class="form-text" style="font-size: 0.72rem;">e.g. 8 (blank = hide A3).</div>
-                </div>
-                <div class="col-4">
-                    <label class="form-label small fw-semibold">4x6 Photo Counts</label>
-                    <input type="text" name="passport_4x6_counts" class="form-control form-control-sm" value="{{ implode(',', $passportConfig['counts_by_size']['4x6'] ?? []) }}" placeholder="e.g. 4,6">
-                    <div class="form-text" style="font-size: 0.72rem;">e.g. 4,6,8 (blank = hide 4x6).</div>
-                </div>
-                <div class="col-6">
-                    <label class="form-label small fw-semibold">Photo Width (mm)</label>
-                    <input type="number" step="0.5" name="photo_width_mm" class="form-control form-control-sm" value="{{ $passportConfig['photo_width_mm'] ?? 35 }}">
-                    <div class="form-text" style="font-size: 0.72rem;">Width of each passport photo (standard: 35 mm).</div>
-                </div>
-                <div class="col-6">
-                    <label class="form-label small fw-semibold">Photo Height (mm)</label>
-                    <input type="number" step="0.5" name="photo_height_mm" class="form-control form-control-sm" value="{{ $passportConfig['photo_height_mm'] ?? 45 }}">
-                    <div class="form-text" style="font-size: 0.72rem;">Height of each passport photo (standard: 45 mm).</div>
-                </div>
-                <div class="col-4">
-                    <label class="form-label small fw-semibold">Spacing (mm)</label>
-                    <input type="number" step="0.5" name="spacing_mm" class="form-control form-control-sm" value="{{ $passportConfig['spacing_mm'] ?? 4 }}">
-                    <div class="form-text" style="font-size: 0.72rem;">White gap between photos.</div>
-                </div>
-                <div class="col-4">
-                    <label class="form-label small fw-semibold">Margin (mm)</label>
-                    <input type="number" step="0.5" name="margin_mm" class="form-control form-control-sm" value="{{ $passportConfig['margin_mm'] ?? 10 }}">
-                    <div class="form-text" style="font-size: 0.72rem;">Safe outer border on paper.</div>
-                </div>
-                <div class="col-4">
-                    <label class="form-label small fw-semibold">Cut Gap (mm)</label>
-                    <input type="number" step="0.5" name="cutting_gap_mm" class="form-control form-control-sm" value="{{ $passportConfig['cutting_gap_mm'] ?? 2 }}">
-                    <div class="form-text" style="font-size: 0.72rem;">Extra scissor/cutter trim space.</div>
-                </div>
-                <div class="col-12">
-                    <label class="form-label small fw-semibold">Photos Per Row (0 = Auto-Fit)</label>
-                    <input type="number" min="0" max="20" name="photos_per_row" class="form-control form-control-sm" value="{{ $passportConfig['photos_per_row'] ?? 0 }}">
-                    <div class="form-text" style="font-size: 0.72rem;">How many passport photos to place in 1 horizontal row (set 0 for automatic fit).</div>
-                </div>
-                <div class="col-12 mt-2">
-                    <div class="alert alert-light border d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 mb-0 small">
-                        <span class="text-muted"><i class="bi bi-tags me-1 text-primary"></i>Passport Photo &amp; Aadhar/PAN rates are now managed in <strong>Pricing &amp; Coupons</strong>.</span>
-                        <a href="{{ route('shop.pricing.index') }}" class="btn btn-outline-primary btn-sm">Open Pricing &amp; Coupons</a>
-                    </div>
-                </div>
-            </div>
-
-            <button type="submit" class="btn btn-pk-primary btn-sm w-100 py-2 fw-semibold">
+            <button type="submit" class="btn btn-pk-primary btn-sm px-4 py-2 fw-semibold mt-2">
                 <i class="bi bi-check2-circle me-1"></i> Save Print &amp; Duplex Configuration
             </button>
         </div>

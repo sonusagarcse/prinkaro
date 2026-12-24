@@ -31,6 +31,7 @@ class AgentWorker(QThread):
     log_message = Signal(str)
     update_available = Signal(dict)
     broadcast_received = Signal(object)
+    waiting_confirmations_updated = Signal(list)
 
     def __init__(
         self,
@@ -317,6 +318,8 @@ class AgentWorker(QThread):
                         self.log_message.emit(f"Connected to EazyPrynt server. Synced {synced_cnt} printer(s).")
                         if "broadcast" in connect_data:
                             self.broadcast_received.emit(connect_data.get("broadcast"))
+                        if "waiting_confirmations" in connect_data:
+                            self.waiting_confirmations_updated.emit(connect_data.get("waiting_confirmations") or [])
                         if not self._update_checked:
                             self._update_checked = True
                             try:
@@ -356,6 +359,8 @@ class AgentWorker(QThread):
                             last_cash_poll = now
                         if "broadcast" in hb_data:
                             self.broadcast_received.emit(hb_data.get("broadcast"))
+                        if "waiting_confirmations" in hb_data:
+                            self.waiting_confirmations_updated.emit(hb_data.get("waiting_confirmations") or [])
                     except ApiError as exc:
                         self.logger.warning(f"Heartbeat failed: {exc}")
 
@@ -459,7 +464,11 @@ class AgentWorker(QThread):
 
         doc_info = job.get("document") or {}
         doc_name = self.safe_filename(doc_info.get("original_name") or f"{job_uid}.pdf")
-        printer_name = job.get("printer_name") or self.config.default_printer or ""
+        raw_printer_name = job.get("printer_name") or ""
+        if job.get("strict_printer") and not raw_printer_name:
+            self.log_message.emit(f"Skipped {job_uid}: waiting for compatible online printer (strict routing).")
+            return
+        printer_name = raw_printer_name or self.config.default_printer or ""
         temp_file = self.safe_temp_path(doc_name, prefix=f"{job_uid}_")
 
         with self._state_lock:

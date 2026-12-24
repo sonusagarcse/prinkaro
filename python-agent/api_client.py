@@ -224,6 +224,17 @@ class PrintKaroApiClient:
     def retry_job(self, job_id: int) -> dict[str, Any]:
         return self._request("POST", f"/agent/jobs/{int(job_id)}/retry")
 
+    def confirm_waiting_job(self, job_id: int, printer_id: Optional[int] = None) -> dict[str, Any]:
+        payload = {"printer_id": int(printer_id)} if printer_id else {}
+        return self._request("POST", f"/agent/jobs/{int(job_id)}/confirm-print", json=payload)
+
+    def mark_job_completed_manual(self, job_id: int) -> dict[str, Any]:
+        return self._request("POST", f"/agent/jobs/{int(job_id)}/mark-completed")
+
+    def cancel_waiting_job(self, job_id: int, reason: str = "") -> dict[str, Any]:
+        payload = {"reason": reason} if reason else {}
+        return self._request("POST", f"/agent/jobs/{int(job_id)}/cancel", json=payload)
+
     def accept_job(self, job_id: int) -> dict[str, Any]:
         res = self._request("POST", f"/agent/jobs/{job_id}/accept")
         return res.get("data", {})

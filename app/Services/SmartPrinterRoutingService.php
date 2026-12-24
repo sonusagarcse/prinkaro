@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\DuplexJob;
+use App\Models\DuplexProfile;
 use App\Models\Notification;
 use App\Models\PrintAgent;
 use App\Models\Printer;
@@ -68,6 +70,10 @@ class SmartPrinterRoutingService
             $eligible = $this->filterEligiblePrinters($printers, $config, $excludePrinterId);
 
             if ($eligible->isEmpty()) {
+                $lockedJob->update([
+                    'printer_id' => null,
+                    'waiting_for_printer' => true,
+                ]);
                 $this->recordHistory($shop, $lockedJob, null, $settings->routing_mode, null, 'No compatible online printer available.', $isFallback);
                 $this->notifyOwner($shop, 'routing.no_compatible_printer', 'No Compatible Printer Available', "Job {$lockedJob->job_uid} could not be routed to any online compatible printer.");
                 return null;
@@ -160,60 +166,88 @@ class SmartPrinterRoutingService
     }
 
     /**
-     * @param  Collection<int, Printer>  $printers
-     * @return Collection<int, Printer>
+     * Check whether the shop currently has at least one enabled online printer compatible with the job config.
+     * Shops with zero enabled printers yet return true so initial onboarding/testing flows remain unblocked.
      */
-    private function filterEligiblePrinters(Collection $printers, array $config, ?int $excludePrinterId = null): Collection
+    public function hasCompatibleOnlinePrinter(Shop $shop, array $config): bool
+    {
+        $enabledPrinters = Printer::with(['capabilities', 'duplexProfile', 'printAgent'])
+            ->where('shop_id', $shop->id)
+            ->where('is_enabled', true)
+            ->get();
+
+        if ($enabledPrinters->isEmpty()) {
+            return true;
+        }
+
+        return $enabledPrinters->contains(fn (Printer $p) => $this->isPrinterEligible($p, $config));
+    }
+
+    /**
+     * Check if a single printer is enabled, online, and capable of handling the given configuration.
+     */
+    public function isPrinterEligible(Printer $p, array $config, ?int $excludePrinterId = null): bool
     {
         $paperSize = $config['paper_size'] ?? 'A4';
         $printMode = $config['print_mode'] ?? 'bw';
         $printSide = $config['print_side'] ?? 'single';
 
-        return $printers->filter(function (Printer $p) use ($paperSize, $printMode, $printSide, $excludePrinterId) {
-            if ($excludePrinterId && (int) $p->id === (int) $excludePrinterId) {
+        if ($excludePrinterId && (int) $p->id === (int) $excludePrinterId) {
+            return false;
+        }
+        if (!$p->is_enabled) {
+            return false;
+        }
+        if (in_array($p->status, [Printer::STATUS_OFFLINE, Printer::STATUS_ERROR], true)) {
+            return false;
+        }
+        // Check authorized agent connection freshness if printer is linked to an agent
+        if ($p->print_agent_id && $p->printAgent) {
+            if ($p->printAgent->status !== PrintAgent::STATUS_ONLINE) {
                 return false;
             }
-            if (!$p->is_enabled) {
+            if ($p->printAgent->last_heartbeat_at && $p->printAgent->last_heartbeat_at->lt(now()->subMinutes(5))) {
                 return false;
             }
-            if (in_array($p->status, [Printer::STATUS_OFFLINE, Printer::STATUS_ERROR], true)) {
-                return false;
-            }
-            // Check authorized agent connection freshness if printer is linked to an agent
-            if ($p->print_agent_id && $p->printAgent) {
-                if ($p->printAgent->status !== PrintAgent::STATUS_ONLINE) {
-                    return false;
-                }
-                if ($p->printAgent->last_heartbeat_at && $p->printAgent->last_heartbeat_at->lt(now()->subMinutes(5))) {
-                    return false;
-                }
-            }
+        }
 
-            $caps = $p->capabilities;
-            $duplexProfile = $p->duplexProfile;
-            if ($caps) {
-                if ($printMode === 'color' && !$caps->supports_color) {
-                    return false;
-                }
-                if (in_array($printMode, ['bw', 'grayscale'], true) && !($caps->supports_bw ?? true)) {
-                    return false;
-                }
-                if ($printSide === 'double') {
-                    $hasAuto = (bool) $caps->supports_duplex;
-                    $hasManual = (bool) ($duplexProfile?->isManualDuplexReady());
-                    if (!$hasAuto && !$hasManual) {
-                        return false;
-                    }
-                }
-                if (!empty($caps->supported_paper_sizes) && !in_array($paperSize, $caps->supported_paper_sizes, true)) {
-                    return false;
-                }
-            } elseif ($printSide === 'double' && !($duplexProfile?->isManualDuplexReady())) {
+        $caps = $p->capabilities;
+        $duplexProfile = $p->duplexProfile;
+        if ($caps) {
+            if ($printMode === 'color' && !$caps->supports_color) {
                 return false;
             }
+            if (in_array($printMode, ['bw', 'grayscale'], true) && !($caps->supports_bw ?? true)) {
+                return false;
+            }
+            if ($printSide === 'double') {
+                $hasAuto = (bool) $caps->supports_duplex;
+                $hasManual = (bool) ($duplexProfile?->isManualDuplexReady());
+                if (!$hasAuto && !$hasManual) {
+                    return false;
+                }
+            }
+            if (!empty($caps->supported_paper_sizes) && !in_array($paperSize, $caps->supported_paper_sizes, true)) {
+                if (!($paperSize === '4x6' && in_array('A4', $caps->supported_paper_sizes, true))) {
+                    return false;
+                }
+            }
+        } elseif ($printSide === 'double' && !($duplexProfile?->isManualDuplexReady())) {
+            return false;
+        }
 
-            return true;
-        })->values();
+        return true;
+    }
+
+    /**
+     * @param  Collection<int, Printer>  $printers
+     * @return Collection<int, Printer>
+     */
+    private function filterEligiblePrinters(Collection $printers, array $config, ?int $excludePrinterId = null): Collection
+    {
+        return $printers
+            ->filter(fn (Printer $p) => $this->isPrinterEligible($p, $config, $excludePrinterId))
+            ->values();
     }
 
     /**
@@ -310,7 +344,11 @@ class SmartPrinterRoutingService
         string $reason,
         bool $isFallback
     ): void {
-        $job->update(['printer_id' => $printer->id]);
+        $job->update([
+            'printer_id' => $printer->id,
+            'waiting_for_printer' => false,
+            'awaiting_confirmation' => false,
+        ]);
 
         PrintJobLog::create([
             'print_job_id' => $job->id,
@@ -377,6 +415,159 @@ class SmartPrinterRoutingService
             return 'color';
         }
         return 'bw';
+    }
+
+    /**
+     * When a printer comes back online, auto-route fresh jobs (<= 5 min old)
+     * and flag older waiting jobs (> 5 min old) for shopkeeper confirmation.
+     *
+     * @return array{auto_routed: int, flagged_for_confirmation: int}
+     */
+    public function reconcileWaitingJobsOnPrinterOnline(Shop $shop): array
+    {
+        $waitingJobs = PrintJob::with(['printer', 'order'])
+            ->where('shop_id', $shop->id)
+            ->where('status', PrintJob::STATUS_QUEUED)
+            ->where('awaiting_confirmation', false)
+            ->where(function ($q): void {
+                $q->where('waiting_for_printer', true)
+                    ->orWhereHas('printer', fn ($pq) => $pq->whereIn('status', [Printer::STATUS_OFFLINE, Printer::STATUS_ERROR]));
+            })
+            ->whereHas('order', function ($q): void {
+                $q->where('payment_status', 'paid')
+                    ->where('approval_status', '!=', \App\Models\Order::APPROVAL_REJECTED);
+            })
+            ->orderBy('id')
+            ->limit(25)
+            ->get();
+
+        $autoRouted = 0;
+        $flagged = 0;
+        $cutoff = now()->subMinutes(PrintJob::AUTO_RECOVER_MAX_AGE_MINUTES);
+
+        foreach ($waitingJobs as $job) {
+            $config = $job->configuration ?? [];
+            if (!$this->hasCompatibleOnlinePrinter($shop, $config)) {
+                continue;
+            }
+
+            $queuedAt = $job->queued_at ?? $job->created_at;
+            if ($queuedAt && $queuedAt->gte($cutoff)) {
+                if ($this->routeJob($job->fresh())) {
+                    $autoRouted++;
+                }
+            } else {
+                $job->update([
+                    'awaiting_confirmation' => true,
+                    'waiting_for_printer' => false,
+                ]);
+                PrintJobLog::create([
+                    'print_job_id' => $job->id,
+                    'status' => PrintJob::STATUS_QUEUED,
+                    'message' => 'Compatible printer is back online after 5+ min wait. Confirmation required (Print Now / Mark Done / Cancel).',
+                    'created_at' => now(),
+                ]);
+                $this->notifyOwner(
+                    $shop,
+                    'routing.stale_job_confirmation',
+                    "Confirm Old Waiting Job: {$job->job_uid}",
+                    "Job {$job->job_uid} waited over 5 minutes while printer was offline. Choose Print Now, Mark Printed Manually, or Cancel."
+                );
+                $flagged++;
+            }
+        }
+
+        return [
+            'auto_routed' => $autoRouted,
+            'flagged_for_confirmation' => $flagged,
+        ];
+    }
+
+    /**
+     * Redirect an existing job to another enabled online printer on the same shop.
+     */
+    public function rerouteToPrinter(PrintJob $job, Printer $targetPrinter, string $reason = 'Manually routed to another online printer.'): PrintJob
+    {
+        $job->update([
+            'printer_id' => $targetPrinter->id,
+            'device_id' => null,
+            'status' => PrintJob::STATUS_QUEUED,
+            'waiting_for_printer' => false,
+            'awaiting_confirmation' => false,
+            'failure_reason' => null,
+            'queued_at' => now(),
+        ]);
+
+        PrintJobLog::create([
+            'print_job_id' => $job->id,
+            'status' => PrintJob::STATUS_QUEUED,
+            'message' => $reason . " Assigned to {$targetPrinter->name}.",
+            'metadata' => ['printer_id' => $targetPrinter->id],
+            'created_at' => now(),
+        ]);
+
+        $shop = Shop::findOrFail($job->shop_id);
+        $this->recordHistory($shop, $job, $targetPrinter->id, 'manual_override', 1.0, $reason, true);
+        $this->duplexJobService->ensureDuplexJobForPrintJob($job->fresh(), $targetPrinter);
+        $this->metricService->recalculateForPrinter($targetPrinter);
+
+        return $job->fresh('printer');
+    }
+
+    /**
+     * Confirm an old (>5 min) waiting job and route/re-queue it for immediate printing.
+     */
+    public function confirmAndPrintWaitingJob(PrintJob $job, ?Printer $targetPrinter = null): ?Printer
+    {
+        if ($targetPrinter !== null) {
+            $this->rerouteToPrinter($job, $targetPrinter, 'Shopkeeper confirmed waiting job and selected printer.');
+            return $targetPrinter;
+        }
+
+        $job->update([
+            'status' => PrintJob::STATUS_QUEUED,
+            'waiting_for_printer' => false,
+            'awaiting_confirmation' => false,
+            'failure_reason' => null,
+            'queued_at' => now(),
+        ]);
+
+        return $this->routeJob($job->fresh());
+    }
+
+    /**
+     * Mark a job as completed manually (e.g., printed outside EazyPrynt) so it never re-prints automatically.
+     */
+    public function markPrintedManually(PrintJob $job, string $message = 'Marked as printed manually by shop staff.'): PrintJob
+    {
+        $job->update([
+            'status' => PrintJob::STATUS_COMPLETED,
+            'waiting_for_printer' => false,
+            'awaiting_confirmation' => false,
+            'completed_at' => $job->completed_at ?? now(),
+        ]);
+
+        DuplexJob::where('print_job_id', $job->id)
+            ->update([
+                'first_pass_status' => DuplexJob::STAGE_COMPLETED,
+                'current_stage' => DuplexJob::STAGE_COMPLETED,
+            ]);
+
+        $job->loadMissing(['document', 'printer']);
+        app(DocumentService::class)->deleteIfAllPrintJobsCompleted($job->document);
+
+        PrintJobLog::create([
+            'print_job_id' => $job->id,
+            'status' => PrintJob::STATUS_COMPLETED,
+            'message' => $message,
+            'created_at' => now(),
+        ]);
+
+        if ($job->printer) {
+            $this->metricService->recalculateForPrinter($job->printer);
+        }
+
+        return $job->fresh();
     }
 
     private function notifyOwner(Shop $shop, string $type, string $title, string $body): void

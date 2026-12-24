@@ -51,6 +51,9 @@ Route::prefix('v1')->group(function () {
         Route::post('/agent/jobs/{job}/accept', [AgentController::class, 'acceptJob']);
         Route::post('/agent/jobs/{job}/status', [AgentController::class, 'updateJobStatus']);
         Route::post('/agent/jobs/{job}/retry', [AgentController::class, 'retryJob']);
+        Route::post('/agent/jobs/{job}/confirm-print', [AgentController::class, 'confirmWaitingJob']);
+        Route::post('/agent/jobs/{job}/mark-completed', [AgentController::class, 'markJobCompletedManually']);
+        Route::post('/agent/jobs/{job}/cancel', [AgentController::class, 'cancelWaitingJob']);
         Route::get('/agent/duplex-jobs', [AgentController::class, 'duplexJobs']);
         Route::post('/agent/duplex-jobs/{duplexJob}/status', [AgentController::class, 'updateDuplexJobStatus']);
         Route::post('/agent/duplex-jobs/{duplexJob}/confirm-reinsertion', [AgentController::class, 'confirmDuplexReinsertion']);

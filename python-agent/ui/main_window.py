@@ -223,6 +223,32 @@ class RetryJobThread(QThread):
             self.failed.emit(str(exc))
 
 
+class WaitingJobActionThread(QThread):
+    succeeded = Signal(dict, str)
+    failed = Signal(str)
+
+    def __init__(self, api, job_id: int, action: str, printer_id=None):
+        super().__init__()
+        self.api = api
+        self.job_id = int(job_id)
+        self.action = action
+        self.printer_id = printer_id
+
+    def run(self) -> None:
+        try:
+            if self.action == "confirm":
+                res = self.api.confirm_waiting_job(self.job_id, self.printer_id)
+            elif self.action == "complete":
+                res = self.api.mark_job_completed_manual(self.job_id)
+            elif self.action == "cancel":
+                res = self.api.cancel_waiting_job(self.job_id, "Cancelled from Windows Agent prompt.")
+            else:
+                raise ValueError(f"Unknown action: {self.action}")
+            self.succeeded.emit(res, self.action)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 QSS = """
 QWidget {
     color: #0f172a;
@@ -305,11 +331,14 @@ class MainWindow(QMainWindow):
         self._cash_thread = None
         self._cash_reject_thread = None
         self._retry_job_thread = None
+        self._waiting_action_thread = None
         self._test_print_thread = None
         self._duplex_jobs = []
         self._cash_orders = []
         self._filtered_cash_orders = []
         self._recent_jobs = []
+        self._waiting_confirmations = []
+        self._alerted_waiting_ids = set()
         self._selected_duplex_id = None
         self._selected_cash_id = None
         self._selected_job_id = None
@@ -437,6 +466,51 @@ class MainWindow(QMainWindow):
 
         root.addWidget(self.broadcast_banner)
 
+        # Old (>5 min) Waiting Job Confirmation Banner (shown when printer returns online with queued old jobs)
+        self.waiting_banner = QFrame()
+        self.waiting_banner.setObjectName("WaitingBanner")
+        self.waiting_banner.setVisible(False)
+        self.waiting_banner.setStyleSheet(
+            "QFrame#WaitingBanner { background: #FFFBEB; border: 1px solid #F59E0B; "
+            "border-left: 5px solid #D97706; border-radius: 12px; }"
+        )
+        wb_layout = QHBoxLayout(self.waiting_banner)
+        wb_layout.setContentsMargins(14, 10, 14, 10)
+        wb_layout.setSpacing(10)
+
+        wb_text_col = QVBoxLayout()
+        wb_text_col.setSpacing(2)
+        self.waiting_title = QLabel("Old Waiting Print Job (>5 min)")
+        self.waiting_title.setStyleSheet("color: #92400E; font-size: 13px; font-weight: 700; background: transparent;")
+        self.waiting_desc = QLabel("")
+        self.waiting_desc.setWordWrap(True)
+        self.waiting_desc.setStyleSheet("color: #78350F; font-size: 12px; background: transparent;")
+        wb_text_col.addWidget(self.waiting_title)
+        wb_text_col.addWidget(self.waiting_desc)
+        wb_layout.addLayout(wb_text_col, 1)
+
+        self.waiting_job_combo = QComboBox()
+        self.waiting_job_combo.setMinimumWidth(190)
+        self.waiting_job_combo.currentIndexChanged.connect(self._render_selected_waiting_job)
+        wb_layout.addWidget(self.waiting_job_combo)
+
+        self.btn_wait_print = QPushButton("Print Now")
+        self.btn_wait_print.setStyleSheet("QPushButton { background: #059669; color: #fff; border-radius: 8px; padding: 7px 12px; font-weight: 700; } QPushButton:hover { background: #047857; }")
+        self.btn_wait_print.clicked.connect(lambda: self._run_waiting_action("confirm"))
+        wb_layout.addWidget(self.btn_wait_print)
+
+        self.btn_wait_done = QPushButton("Already Printed (Done)")
+        self.btn_wait_done.setStyleSheet("QPushButton { background: #0284C7; color: #fff; border-radius: 8px; padding: 7px 12px; font-weight: 700; } QPushButton:hover { background: #0369A1; }")
+        self.btn_wait_done.clicked.connect(lambda: self._run_waiting_action("complete"))
+        wb_layout.addWidget(self.btn_wait_done)
+
+        self.btn_wait_cancel = QPushButton("Cancel")
+        self.btn_wait_cancel.setObjectName("DangerBtn")
+        self.btn_wait_cancel.clicked.connect(lambda: self._run_waiting_action("cancel"))
+        wb_layout.addWidget(self.btn_wait_cancel)
+
+        root.addWidget(self.waiting_banner)
+
         self.tabs = QTabWidget()
         root.addWidget(self.tabs)
 
@@ -460,6 +534,7 @@ class MainWindow(QMainWindow):
         self.worker.log_message.connect(self._on_log)
         self.worker.update_available.connect(self._on_update_available)
         self.worker.broadcast_received.connect(self._on_broadcast_received)
+        self.worker.waiting_confirmations_updated.connect(self._on_waiting_confirmations)
 
     def _build_queue_tab(self) -> None:
         tab = QWidget()
@@ -1451,6 +1526,85 @@ class MainWindow(QMainWindow):
     def _on_log(self, msg: str) -> None:
         import html
         self.log_box.append(html.escape(str(msg)))
+
+    def _on_waiting_confirmations(self, items: list) -> None:
+        self._waiting_confirmations = items or []
+        if not self._waiting_confirmations:
+            self.waiting_banner.setVisible(False)
+            self.waiting_job_combo.clear()
+            return
+
+        current_id = self.waiting_job_combo.currentData()
+        self.waiting_job_combo.blockSignals(True)
+        self.waiting_job_combo.clear()
+        for it in self._waiting_confirmations:
+            label = f"{it.get('job_uid', '')} • {str(it.get('print_mode') or 'bw').upper()} ({it.get('wait_minutes', 0)}m wait)"
+            self.waiting_job_combo.addItem(label, userData=int(it["id"]))
+        if current_id is not None:
+            idx = self.waiting_job_combo.findData(int(current_id))
+            if idx >= 0:
+                self.waiting_job_combo.setCurrentIndex(idx)
+        self.waiting_job_combo.blockSignals(False)
+
+        self._render_selected_waiting_job()
+        self.waiting_banner.setVisible(True)
+
+        new_ids = {int(it["id"]) for it in self._waiting_confirmations if int(it["id"]) not in self._alerted_waiting_ids}
+        if new_ids:
+            self._alerted_waiting_ids.update(new_ids)
+            if self.tray.isVisible():
+                self.tray.showMessage(
+                    "Confirm Old Waiting Print Job",
+                    f"{len(self._waiting_confirmations)} job(s) waited >5 min while printer was offline. Choose Print Now or Already Printed.",
+                    QSystemTrayIcon.Warning,
+                    5000,
+                )
+
+    def _render_selected_waiting_job(self) -> None:
+        jid = self.waiting_job_combo.currentData()
+        item = next((x for x in self._waiting_confirmations if int(x["id"]) == int(jid)), None) if jid is not None else None
+        if not item:
+            return
+        cnt = len(self._waiting_confirmations)
+        doc_name = str(item.get("document_name") or "Document")
+        order_no = str(item.get("order_number") or "")
+        wait_mins = int(item.get("wait_minutes") or 0)
+        mode = str(item.get("print_mode") or "bw").upper()
+        self.waiting_title.setText(f"Printer Back Online — {cnt} Waiting Job(s) (>5 min)")
+        self.waiting_desc.setText(f"{doc_name} ({mode}, {order_no}, waited {wait_mins} min) — Print now or mark Done if already printed manually?")
+
+    def _set_waiting_buttons_enabled(self, enabled: bool) -> None:
+        self.btn_wait_print.setEnabled(enabled)
+        self.btn_wait_done.setEnabled(enabled)
+        self.btn_wait_cancel.setEnabled(enabled)
+
+    def _run_waiting_action(self, action: str) -> None:
+        jid = self.waiting_job_combo.currentData()
+        if jid is None:
+            return
+        if action == "cancel":
+            ans = QMessageBox.question(self, "Cancel Waiting Job", "Cancel this waiting print job?")
+            if ans != QMessageBox.Yes:
+                return
+        self._set_waiting_buttons_enabled(False)
+        self._waiting_action_thread = WaitingJobActionThread(self.api, int(jid), action)
+        self._waiting_action_thread.succeeded.connect(self._on_waiting_action_done)
+        self._waiting_action_thread.failed.connect(self._on_waiting_action_failed)
+        self._waiting_action_thread.start()
+
+    def _on_waiting_action_done(self, res: dict, action: str) -> None:
+        self._set_waiting_buttons_enabled(True)
+        jid = res.get("data", {}).get("job_id")
+        if jid is not None:
+            if action == "confirm":
+                self.job_store.mark_queued(int(jid))
+            self._waiting_confirmations = [x for x in self._waiting_confirmations if int(x["id"]) != int(jid)]
+            self._on_waiting_confirmations(self._waiting_confirmations)
+        self._on_log(res.get("message") or f"Waiting job {action} completed.")
+
+    def _on_waiting_action_failed(self, err: str) -> None:
+        self._set_waiting_buttons_enabled(True)
+        QMessageBox.warning(self, "Waiting Job Action Failed", err)
 
     def _on_duplex_jobs(self, jobs: list) -> None:
         self._duplex_jobs = jobs or []

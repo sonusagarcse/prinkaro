@@ -279,7 +279,7 @@ class CustomerPortalApiController extends Controller
             'color_pages' => ['nullable', 'string', 'max:120'],
             'clamp_color_pages' => ['nullable', 'boolean'],
             'copies' => ['required', 'integer', 'min:1', 'max:200'],
-            'photo_count_per_sheet' => ['nullable', 'integer', 'min:1', 'max:36'],
+            'photo_count_per_sheet' => ['nullable', 'integer', 'min:1', 'max:48'],
             'service_id' => ['nullable', 'integer'],
             'coupon_code' => ['nullable', 'string', 'max:50'],
         ]);
@@ -310,6 +310,30 @@ class CustomerPortalApiController extends Controller
         }
 
         $calculation = $this->pricingService->calculateWithSplit($shop, $document, $validated);
+
+        /** @var \App\Services\SmartPrinterRoutingService $routingService */
+        $routingService = app(\App\Services\SmartPrinterRoutingService::class);
+        $splitEntries = $this->pricingService->buildSplitEntries($shop, $document, $validated);
+        $unavailableModes = [];
+        foreach ($splitEntries as $entry) {
+            $cfg = $entry['config'] ?? $validated;
+            if (!$routingService->hasCompatibleOnlinePrinter($shop, $cfg)) {
+                $modeLabel = match ($cfg['print_mode'] ?? 'bw') {
+                    'color' => 'Color',
+                    'grayscale' => 'Grayscale',
+                    default => 'B&W',
+                };
+                if (($cfg['print_side'] ?? 'single') === 'double') {
+                    $modeLabel .= ' (Double-Sided)';
+                }
+                $unavailableModes[$modeLabel] = true;
+            }
+        }
+
+        $calculation['printer_available'] = empty($unavailableModes);
+        $calculation['printer_warning'] = empty($unavailableModes)
+            ? null
+            : ('Selected printer mode (' . implode(' + ', array_keys($unavailableModes)) . ') is currently offline at the shop. Please switch print mode or ask the shopkeeper to turn ON that printer before paying online.');
 
         return response()->json([
             'success' => true,

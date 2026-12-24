@@ -23,19 +23,19 @@ class PricingService
         }
 
         $defaults = [
-            ['paper_size' => 'A4', 'print_mode' => 'bw', 'print_side' => 'single', 'price_per_side' => 2.00],
-            ['paper_size' => 'A4', 'print_mode' => 'bw', 'print_side' => 'double', 'price_per_side' => 1.50],
-            ['paper_size' => 'A4', 'print_mode' => 'color', 'print_side' => 'single', 'price_per_side' => 10.00],
-            ['paper_size' => 'A4', 'print_mode' => 'color', 'print_side' => 'double', 'price_per_side' => 9.00],
-            ['paper_size' => 'A3', 'print_mode' => 'bw', 'print_side' => 'single', 'price_per_side' => 5.00],
-            ['paper_size' => 'A3', 'print_mode' => 'color', 'print_side' => 'single', 'price_per_side' => 20.00],
+            ['paper_size' => 'A4', 'print_mode' => 'bw', 'print_side' => 'single', 'price_per_side' => 2.00, 'is_active' => true],
+            ['paper_size' => 'A4', 'print_mode' => 'bw', 'print_side' => 'double', 'price_per_side' => 1.50, 'is_active' => false],
+            ['paper_size' => 'A4', 'print_mode' => 'color', 'print_side' => 'single', 'price_per_side' => 10.00, 'is_active' => true],
+            ['paper_size' => 'A4', 'print_mode' => 'color', 'print_side' => 'double', 'price_per_side' => 9.00, 'is_active' => false],
+            ['paper_size' => 'A3', 'print_mode' => 'bw', 'print_side' => 'single', 'price_per_side' => 5.00, 'is_active' => false],
+            ['paper_size' => 'A3', 'print_mode' => 'color', 'print_side' => 'single', 'price_per_side' => 20.00, 'is_active' => false],
         ];
 
         foreach ($defaults as $rule) {
-            PricingRule::create(array_merge($rule, [
+            PricingRule::create(array_merge([
                 'shop_id' => $shop->id,
                 'is_active' => true,
-            ]));
+            ], $rule));
         }
     }
 
@@ -59,20 +59,64 @@ class PricingService
         $serviceId = $config['service_id'] ?? null;
         $couponCode = isset($config['coupon_code']) ? strtoupper(trim((string) $config['coupon_code'])) : null;
 
-        if (in_array($printCategory, ['passport_photo', 'id_card'], true)) {
+        $useSpecialRate = $printCategory === 'passport_photo';
+        $pCfg = null;
+        if ($printCategory === 'id_card') {
             $shop->loadMissing('settings');
             $pCfg = $shop->settings ? $shop->settings->effectivePassportConfig() : \App\Models\ShopSetting::defaultPassportConfig();
+            $configuredIdPrice = isset($pCfg['id_card_price']) ? (float) $pCfg['id_card_price'] : 0.0;
+            if ($configuredIdPrice > 0) {
+                $useSpecialRate = true;
+            }
+        }
+
+        if ($useSpecialRate) {
+            $shop->loadMissing('settings');
+            $pCfg ??= ($shop->settings ? $shop->settings->effectivePassportConfig() : \App\Models\ShopSetting::defaultPassportConfig());
+            $appliedMinQty = 1;
+            $nextBulkTier = null;
+
             if ($printCategory === 'id_card') {
                 $unitPrice = (float) ($pCfg['id_card_price'] ?? 20.0);
             } else {
                 $pricingMode = (string) ($pCfg['pricing_mode'] ?? 'per_sheet');
+                $photoCount = max(1, (int) ($config['photo_count_per_sheet'] ?? 1));
+                $bulkQty = $photoCount * $copies;
+                $bulkTiers = collect((array) ($pCfg['bulk_tiers'] ?? []))
+                    ->filter(fn ($t) => is_array($t) && (int) ($t['min_qty'] ?? 0) >= 2 && isset($t['price']))
+                    ->sortBy(fn ($t) => (int) $t['min_qty'])
+                    ->values();
+
+                $matchedTier = $bulkTiers->last(fn ($t) => (int) $t['min_qty'] <= $bulkQty);
+                $nextTierRaw = $bulkTiers->first(fn ($t) => (int) $t['min_qty'] > $bulkQty);
+                if ($matchedTier) {
+                    $appliedMinQty = (int) $matchedTier['min_qty'];
+                }
+                if ($nextTierRaw) {
+                    $nextBulkTier = [
+                        'min_pages' => (int) $nextTierRaw['min_qty'],
+                        'price_per_side' => (float) $nextTierRaw['price'],
+                    ];
+                }
+
                 if ($pricingMode === 'per_photo') {
-                    $photoCount = max(1, (int) ($config['photo_count_per_sheet'] ?? 1));
-                    $perPhotoPrice = (float) ($pCfg['price_per_photo'] ?? 5.0);
+                    $configuredPhoto = $matchedTier ? (float) $matchedTier['price'] : (float) ($pCfg['price_per_photo'] ?? 0);
+                    $perPhotoPrice = $configuredPhoto > 0 ? $configuredPhoto : 5.0;
                     $unitPrice = round($perPhotoPrice * $photoCount, 2);
                 } else {
-                    $sheetPrices = array_change_key_case((array) ($pCfg['price_per_sheet'] ?? []), CASE_LOWER);
-                    $unitPrice = (float) ($sheetPrices[strtolower((string) $paperSize)] ?? (strtoupper((string) $paperSize) === 'A3' ? 60.0 : 30.0));
+                    if ($matchedTier && (float) $matchedTier['price'] > 0) {
+                        $unitPrice = round((float) $matchedTier['price'], 2);
+                    } else {
+                        $sheetPrices = array_change_key_case((array) ($pCfg['price_per_sheet'] ?? []), CASE_LOWER);
+                        $sizeKey = strtolower((string) $paperSize);
+                        $configuredSheet = (float) ($sheetPrices[$sizeKey] ?? 0);
+                        $fallbackSheet = match (strtoupper((string) $paperSize)) {
+                            'A3' => 60.0,
+                            '4X6' => 20.0,
+                            default => 30.0,
+                        };
+                        $unitPrice = $configuredSheet > 0 ? $configuredSheet : $fallbackSheet;
+                    }
                 }
             }
             $subtotal = round($unitPrice * $copies, 2);
@@ -87,6 +131,8 @@ class PricingService
                 'printed_sides_count' => $copies,
                 'sheets_count' => $copies,
                 'unit_price' => $unitPrice,
+                'applied_min_pages' => $appliedMinQty,
+                'next_bulk_tier' => $nextBulkTier,
                 'service_charge' => 0.0,
                 'subtotal' => $subtotal,
                 'discount_amount' => 0.0,

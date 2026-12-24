@@ -81,8 +81,14 @@ class CustomerPortalController extends Controller
 
         $gatewayEnabled = \App\Services\SiteSettingsService::isGatewayEnabled();
         $agentOffline = $shop->isAgentOfflineForPrinting();
+        /** @var \App\Services\SmartPrinterRoutingService $routingService */
+        $routingService = app(\App\Services\SmartPrinterRoutingService::class);
+        $printerModeStatus = [
+            'bw_online' => $routingService->hasCompatibleOnlinePrinter($shop, ['print_mode' => 'bw', 'print_side' => 'single', 'paper_size' => 'A4']),
+            'color_online' => $routingService->hasCompatibleOnlinePrinter($shop, ['print_mode' => 'color', 'print_side' => 'single', 'paper_size' => 'A4']),
+        ];
 
-        return view('customer.portal', compact('shop', 'rules', 'printers', 'services', 'duplexAvailability', 'duplexLabel', 'duplexEta', 'gatewayEnabled', 'agentOffline'));
+        return view('customer.portal', compact('shop', 'rules', 'printers', 'services', 'duplexAvailability', 'duplexLabel', 'duplexEta', 'gatewayEnabled', 'agentOffline', 'printerModeStatus'));
     }
 
     public function passportPreview(Request $request, string $slug, PassportPhotoService $passportService): JsonResponse
@@ -91,7 +97,7 @@ class CustomerPortalController extends Controller
         $validated = $request->validate([
             'image' => ['required', 'file', 'mimes:jpg,jpeg,png', 'max:10240'],
             'paper_size' => ['required', 'string', 'in:A4,A3'],
-            'photo_count' => ['required', 'integer', 'min:1', 'max:36'],
+            'photo_count' => ['required', 'integer', 'min:1', 'max:48'],
         ]);
 
         $bytes = file_get_contents($validated['image']->getRealPath());

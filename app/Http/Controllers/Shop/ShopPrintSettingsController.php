@@ -54,11 +54,11 @@ class ShopPrintSettingsController extends Controller
             'photos_per_row' => ['nullable', 'integer', 'min:0', 'max:20'],
             'passport_a3_counts' => ['nullable', 'string', 'max:50'],
             'passport_4x6_counts' => ['nullable', 'string', 'max:50'],
-            'photo_width_mm' => ['required', 'numeric', 'min:20', 'max:100'],
-            'photo_height_mm' => ['required', 'numeric', 'min:20', 'max:120'],
-            'spacing_mm' => ['required', 'numeric', 'min:0', 'max:20'],
-            'margin_mm' => ['required', 'numeric', 'min:2', 'max:30'],
-            'cutting_gap_mm' => ['required', 'numeric', 'min:0', 'max:10'],
+            'photo_width_mm' => ['nullable', 'numeric', 'min:20', 'max:100'],
+            'photo_height_mm' => ['nullable', 'numeric', 'min:20', 'max:120'],
+            'spacing_mm' => ['nullable', 'numeric', 'min:0', 'max:20'],
+            'margin_mm' => ['nullable', 'numeric', 'min:2', 'max:30'],
+            'cutting_gap_mm' => ['nullable', 'numeric', 'min:0', 'max:10'],
             'price_per_sheet_a4' => ['nullable', 'numeric', 'min:0', 'max:1000'],
             'price_per_sheet_a3' => ['nullable', 'numeric', 'min:0', 'max:2000'],
             'price_per_sheet_4x6' => ['nullable', 'numeric', 'min:0', 'max:1000'],
@@ -81,59 +81,82 @@ class ShopPrintSettingsController extends Controller
             $nums = array_values(array_unique(array_filter(array_map(
                 static fn ($v) => (int) trim($v),
                 explode(',', (string) $raw)
-            ), static fn ($n) => $n >= 1 && $n <= 36)));
+            ), static fn ($n) => $n >= 1 && $n <= 48)));
 
             return !empty($nums) ? $nums : $fallback;
         };
 
-        $a4Raw = trim((string) ($validated['passport_a4_counts'] ?? ''));
-        $a4Counts = $request->has('passport_a4_counts') && $a4Raw === ''
-            ? []
-            : $parseCounts($a4Raw, [2, 4, 6, 9]);
-        $a3Raw = trim((string) ($validated['passport_a3_counts'] ?? ''));
-        $a3Counts = $request->has('passport_a3_counts') && $a3Raw === ''
-            ? []
-            : $parseCounts($a3Raw, [8]);
-        $x46Raw = trim((string) ($validated['passport_4x6_counts'] ?? ''));
-        $x46Counts = $x46Raw === '' ? [] : $parseCounts($x46Raw, [4, 6]);
-
-        $enabledSizes = array_values(array_intersect(['A4', 'A3', '4x6'], $validated['passport_enabled_sizes'] ?? []));
-        if (empty($enabledSizes)) {
-            $enabledSizes = [];
-            if (!empty($a4Counts)) $enabledSizes[] = 'A4';
-            if (!empty($a3Counts)) $enabledSizes[] = 'A3';
-            if (!empty($x46Counts)) $enabledSizes[] = '4x6';
-            if (empty($enabledSizes)) $enabledSizes = ['A4'];
-        }
         $shop->loadMissing('settings');
         $existingPassport = $shop->settings
             ? $shop->settings->effectivePassportConfig()
             : ShopSetting::defaultPassportConfig();
 
-        $passportConfig = [
-            'enabled_sizes' => $enabledSizes,
-            'counts_by_size' => [
-                'A4' => $a4Counts,
-                'A3' => $a3Counts,
-                '4x6' => $x46Counts,
-            ],
-            'photo_width_mm' => (float) $validated['photo_width_mm'],
-            'photos_per_row' => (int) ($validated['photos_per_row'] ?? 0),
-            'photo_height_mm' => (float) $validated['photo_height_mm'],
-            'dpi' => 300,
-            'spacing_mm' => (float) $validated['spacing_mm'],
-            'margin_mm' => (float) $validated['margin_mm'],
-            'cutting_gap_mm' => (float) $validated['cutting_gap_mm'],
-            'crop_mode' => 'center_cover',
-            'pricing_mode' => $validated['passport_pricing_mode'] ?? ($existingPassport['pricing_mode'] ?? 'per_sheet'),
-            'price_per_photo' => (float) ($validated['price_per_photo'] ?? ($existingPassport['price_per_photo'] ?? 5)),
-            'id_card_price' => (float) ($validated['id_card_price'] ?? ($existingPassport['id_card_price'] ?? 20)),
-            'price_per_sheet' => [
-                'A4' => (float) ($validated['price_per_sheet_a4'] ?? ($existingPassport['price_per_sheet']['A4'] ?? 30)),
-                'A3' => (float) ($validated['price_per_sheet_a3'] ?? ($existingPassport['price_per_sheet']['A3'] ?? 60)),
-                '4x6' => (float) ($validated['price_per_sheet_4x6'] ?? ($existingPassport['price_per_sheet']['4x6'] ?? 20)),
-            ],
-        ];
+        $hasPassportPayload = $request->hasAny([
+            'passport_photo_enabled',
+            'passport_a4_counts',
+            'passport_a3_counts',
+            'passport_4x6_counts',
+            'photo_width_mm',
+            'photo_height_mm',
+            'spacing_mm',
+            'margin_mm',
+            'cutting_gap_mm',
+            'photos_per_row',
+            'passport_enabled_sizes',
+        ]);
+
+        if ($hasPassportPayload) {
+            $a4Raw = trim((string) ($validated['passport_a4_counts'] ?? ''));
+            $a4Counts = $request->has('passport_a4_counts') && $a4Raw === ''
+                ? []
+                : $parseCounts($a4Raw, $existingPassport['counts_by_size']['A4'] ?? [2, 4, 6, 9]);
+            $a3Raw = trim((string) ($validated['passport_a3_counts'] ?? ''));
+            $a3Counts = $request->has('passport_a3_counts') && $a3Raw === ''
+                ? []
+                : $parseCounts($a3Raw, $existingPassport['counts_by_size']['A3'] ?? []);
+            $x46Raw = trim((string) ($validated['passport_4x6_counts'] ?? ''));
+            $x46Counts = $x46Raw === '' ? [] : $parseCounts($x46Raw, $existingPassport['counts_by_size']['4x6'] ?? []);
+
+            $enabledSizes = array_values(array_intersect(['A4', 'A3', '4x6'], $validated['passport_enabled_sizes'] ?? []));
+            if (empty($enabledSizes)) {
+                $enabledSizes = [];
+                if (!empty($a4Counts)) $enabledSizes[] = 'A4';
+                if (!empty($a3Counts)) $enabledSizes[] = 'A3';
+                if (!empty($x46Counts)) $enabledSizes[] = '4x6';
+                if (empty($enabledSizes)) $enabledSizes = ['A4'];
+            }
+
+            $passportConfig = [
+                'enabled_sizes' => $enabledSizes,
+                'counts_by_size' => [
+                    'A4' => $a4Counts,
+                    'A3' => $a3Counts,
+                    '4x6' => $x46Counts,
+                ],
+                'photo_width_mm' => (float) ($validated['photo_width_mm'] ?? ($existingPassport['photo_width_mm'] ?? 35)),
+                'photos_per_row' => (int) ($validated['photos_per_row'] ?? ($existingPassport['photos_per_row'] ?? 0)),
+                'photo_height_mm' => (float) ($validated['photo_height_mm'] ?? ($existingPassport['photo_height_mm'] ?? 45)),
+                'dpi' => 300,
+                'spacing_mm' => (float) ($validated['spacing_mm'] ?? ($existingPassport['spacing_mm'] ?? 2)),
+                'margin_mm' => (float) ($validated['margin_mm'] ?? ($existingPassport['margin_mm'] ?? 3)),
+                'cutting_gap_mm' => (float) ($validated['cutting_gap_mm'] ?? ($existingPassport['cutting_gap_mm'] ?? 2)),
+                'crop_mode' => 'center_cover',
+                'pricing_mode' => $validated['passport_pricing_mode'] ?? ($existingPassport['pricing_mode'] ?? 'per_sheet'),
+                'price_per_photo' => (float) ($validated['price_per_photo'] ?? ($existingPassport['price_per_photo'] ?? 5)),
+                'id_card_price' => (float) ($validated['id_card_price'] ?? ($existingPassport['id_card_price'] ?? 20)),
+                'price_per_sheet' => [
+                    'A4' => (float) ($validated['price_per_sheet_a4'] ?? ($existingPassport['price_per_sheet']['A4'] ?? 30)),
+                    'A3' => (float) ($validated['price_per_sheet_a3'] ?? ($existingPassport['price_per_sheet']['A3'] ?? 60)),
+                    '4x6' => (float) ($validated['price_per_sheet_4x6'] ?? ($existingPassport['price_per_sheet']['4x6'] ?? 20)),
+                ],
+            ];
+            $passportEnabled = $request->has('passport_photo_enabled')
+                ? $request->boolean('passport_photo_enabled')
+                : ($shop->settings?->passport_photo_enabled ?? true);
+        } else {
+            $passportConfig = $existingPassport;
+            $passportEnabled = $shop->settings?->passport_photo_enabled ?? true;
+        }
 
         $shop->settings()->updateOrCreate(
             ['shop_id' => $shop->id],
@@ -146,7 +169,7 @@ class ShopPrintSettingsController extends Controller
                 'allow_double_side' => $request->boolean('allow_double_side'),
                 'allow_customer_duplex_override' => $request->boolean('allow_customer_duplex_override'),
                 'hide_unsupported_options' => $request->boolean('hide_unsupported_options'),
-                'passport_photo_enabled' => $request->boolean('passport_photo_enabled'),
+                'passport_photo_enabled' => $passportEnabled,
                 'passport_config' => $passportConfig,
             ]
         );

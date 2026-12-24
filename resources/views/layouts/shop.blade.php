@@ -205,11 +205,32 @@
                         ->whereNotIn('status', ['cancelled', 'rejected'])
                         ->count()
                     : 0;
+                $navQueueAttentionCount = isset($shop)
+                    ? \App\Models\PrintJob::where('shop_id', $shop->id)
+                        ->where(function ($outer): void {
+                            $outer->where('status', \App\Models\PrintJob::STATUS_FAILED)
+                                ->orWhere(function ($sq): void {
+                                    $sq->where('status', \App\Models\PrintJob::STATUS_QUEUED)
+                                        ->where(fn ($wq) => $wq->where('waiting_for_printer', true)
+                                            ->orWhere('awaiting_confirmation', true)
+                                            ->orWhereHas('printer', fn ($pq) => $pq->whereIn('status', [\App\Models\Printer::STATUS_OFFLINE, \App\Models\Printer::STATUS_ERROR])->orWhere('is_enabled', false)));
+                                });
+                        })
+                        ->count()
+                    : 0;
             @endphp
-            <a href="{{ $navPendingCashCount > 0 ? route('shop.cash-orders.pending') : route('shop.queue.index') }}" class="sidebar-link {{ request()->routeIs('shop.cash-orders.*', 'shop.queue.*', 'shop.orders.*') ? 'active' : '' }}">
-                <i class="bi bi-list-check"></i>
-                <span>Orders &amp; Queue</span>
+            <a href="{{ route('shop.cash-orders.pending') }}" class="sidebar-link {{ request()->routeIs('shop.cash-orders.*', 'shop.orders.*') ? 'active' : '' }}">
+                <i class="bi bi-receipt"></i>
+                <span>Cash Orders</span>
                 <span id="sidebarPendingCashBadge" class="badge rounded-pill bg-danger ms-auto {{ $navPendingCashCount > 0 ? '' : 'd-none' }}">{{ $navPendingCashCount }}</span>
+            </a>
+
+            <a href="{{ route('shop.queue.index') }}" class="sidebar-link {{ request()->routeIs('shop.queue.*') ? 'active' : '' }}">
+                <i class="bi bi-list-check"></i>
+                <span>Print Queue</span>
+                @if($navQueueAttentionCount > 0)
+                    <span class="badge rounded-pill bg-warning text-dark ms-auto">{{ $navQueueAttentionCount }}</span>
+                @endif
             </a>
 
             <a href="{{ route('shop.qr.index') }}" class="sidebar-link {{ request()->routeIs('shop.qr.*') ? 'active' : '' }}">

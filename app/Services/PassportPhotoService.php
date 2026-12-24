@@ -64,12 +64,12 @@ class PassportPhotoService
         $sheetH = $mmToPx($mmH);
         $photoW = $mmToPx((float) ($cfg['photo_width_mm'] ?? 35));
         $photoH = $mmToPx((float) ($cfg['photo_height_mm'] ?? 45));
-        $marginPx = $mmToPx((float) ($cfg['margin_mm'] ?? 10));
-        $spacingPx = $mmToPx((float) ($cfg['spacing_mm'] ?? 4));
+        $marginPx = $mmToPx((float) ($cfg['margin_mm'] ?? 3));
+        $spacingPx = $mmToPx((float) ($cfg['spacing_mm'] ?? 2));
 
         $usableW = $sheetW - (2 * $marginPx);
         $usableH = $sheetH - (2 * $marginPx);
-        $configuredPerRow = (int) ($cfg['photos_per_row'] ?? 0);
+        $configuredPerRow = (int) ($cfg['photos_per_row_by_size'][$paperSize] ?? ($cfg['photos_per_row'] ?? 0));
         if ($configuredPerRow > 0) {
             $maxCols = $configuredPerRow;
             $photoW = max(20, (int) floor(($usableW - ($maxCols - 1) * $spacingPx) / $maxCols));
@@ -234,8 +234,9 @@ class PassportPhotoService
             $cropY = (int) round(($srcH - $cropH) / 2);
         }
 
-        $cols = (int) ($cfg['photos_per_row'] ?? 0) > 0
-            ? (int) $cfg['photos_per_row']
+        $previewPerRow = (int) ($cfg['photos_per_row_by_size'][$paperSize] ?? ($cfg['photos_per_row'] ?? 0));
+        $cols = $previewPerRow > 0
+            ? $previewPerRow
             : max(1, (int) floor(($sheetW - 2 * $margin + $spacing) / ($photoW + $spacing)));
         $x = $margin;
         $y = $margin;

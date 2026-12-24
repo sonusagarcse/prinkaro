@@ -1050,22 +1050,47 @@
     </div>
 
     <!-- Step 2: Print Mode (Only B&W or Color) & Simple Options -->
+    @php
+        $allowSingle = (bool) ($shop->settings?->allow_single_side ?? true);
+        $allowDouble = (bool) ($shop->settings?->allow_double_side ?? true);
+        $allowOverride = (bool) ($shop->settings?->allow_customer_duplex_override ?? true);
+        $duplexOk = $allowDouble && (($duplexAvailability ?? 'unavailable') !== 'unavailable');
+        $effectiveAllowSingle = $allowSingle || !$duplexOk;
+
+        $activeRulesList = ($rules ?? collect());
+        $hasBwCapablePrinter = $printers->isEmpty() || $printers->contains(fn ($p) => (bool) ($p->capabilities?->supports_bw ?? true));
+        $hasBwRule = $activeRulesList->contains(fn ($r) => in_array(strtolower((string) $r->print_mode), ['bw', 'grayscale'], true));
+        $hasColorRule = $activeRulesList->contains(fn ($r) => strtolower((string) $r->print_mode) === 'color');
+
+        $defaultPrintMode = (!$hasBwCapablePrinter || (!$hasBwRule && $hasColorRule)) ? 'color' : 'bw';
+        $defaultPrintSide = $effectiveAllowSingle ? 'single' : 'double';
+
+        $matchingRule = $activeRulesList->first(function ($r) use ($defaultPrintMode, $defaultPrintSide) {
+            return strtoupper((string) $r->paper_size) === 'A4'
+                && strtolower((string) $r->print_mode) === $defaultPrintMode
+                && strtolower((string) $r->print_side) === $defaultPrintSide;
+        })
+            ?? $activeRulesList->first(fn ($r) => strtolower((string) $r->print_mode) === $defaultPrintMode && strtolower((string) $r->print_side) === $defaultPrintSide)
+            ?? $activeRulesList->first(fn ($r) => strtolower((string) $r->print_mode) === $defaultPrintMode)
+            ?? $activeRulesList->first();
+        $defaultPaperSize = $matchingRule ? (string) $matchingRule->paper_size : 'A4';
+    @endphp
     <div class="md-card">
         <div class="d-flex align-items-center gap-2 mb-3">
             <span class="badge rounded-pill bg-primary">2</span>
             <h6 class="fw-bold mb-0">Choose Print Mode</h6>
         </div>
 
-        <input type="hidden" id="printMode" value="bw">
+        <input type="hidden" id="printMode" value="{{ $defaultPrintMode }}">
         <div class="row g-2 mb-3">
             <div class="col-6">
-                <button type="button" class="mode-btn active" data-mode="bw" onclick="selectMode('bw')">
+                <button type="button" class="mode-btn {{ $defaultPrintMode === 'bw' ? 'active' : '' }}" data-mode="bw" onclick="selectMode('bw')">
                     <i class="bi bi-file-earmark-text fs-4 d-block mb-1 text-dark"></i>
                     <div class="fw-bold small">Black &amp; White</div>
                 </button>
             </div>
             <div class="col-6">
-                <button type="button" class="mode-btn" data-mode="color" onclick="selectMode('color')">
+                <button type="button" class="mode-btn {{ $defaultPrintMode === 'color' ? 'active' : '' }}" data-mode="color" onclick="selectMode('color')">
                     <i class="bi bi-palette-fill fs-4 d-block mb-1 text-primary"></i>
                     <div class="fw-bold small">Color</div>
                 </button>
@@ -1075,17 +1100,11 @@
         <div class="row g-2">
             <div class="col-6">
                 <label class="form-label small fw-semibold text-muted">Print Sides</label>
-                @php
-                    $allowSingle = (bool) ($shop->settings?->allow_single_side ?? true);
-                    $allowDouble = (bool) ($shop->settings?->allow_double_side ?? true);
-                    $allowOverride = (bool) ($shop->settings?->allow_customer_duplex_override ?? true);
-                    $duplexOk = $allowDouble && (($duplexAvailability ?? 'unavailable') !== 'unavailable');
-                @endphp
                 <select id="printSide" class="form-select config-input" onchange="onPrintSideChange()">
-                    @if($allowSingle)
-                        <option value="single">Single Side – Print on one side</option>
+                    @if($effectiveAllowSingle)
+                        <option value="single" @selected($defaultPrintSide === 'single')>Single Side – Print on one side</option>
                     @endif
-                    <option value="double" @disabled(!$duplexOk)>
+                    <option value="double" @disabled(!$duplexOk) @selected($defaultPrintSide === 'double')>
                         Double Side – Print on both sides {{ !$duplexOk ? '(Unavailable)' : '' }}
                     </option>
                 </select>
@@ -1118,7 +1137,7 @@
                 <label class="form-label small fw-semibold text-muted">Paper Size</label>
                 <select id="paperSize" class="form-select config-input">
                     @foreach(\App\Models\PricingRule::PAPER_SIZES as $sizeKey => $sizeLabel)
-                        <option value="{{ $sizeKey }}">{{ $sizeLabel }}</option>
+                        <option value="{{ $sizeKey }}" @selected($defaultPaperSize === $sizeKey)>{{ $sizeLabel }}</option>
                     @endforeach
                 </select>
             </div>
@@ -1231,6 +1250,7 @@
                     <strong>Counter Print Agent Offline:</strong> Online payment is temporarily paused so your payment is not held up while the shop PC is off.{{ $cashEnabled ? ' Please select Cash Payment at counter.' : ' Please ask the shopkeeper to start EazyPrynt Agent.' }}
                 </div>
             @endif
+            <div id="printerOfflineWarning" class="alert alert-warning small d-none mb-2"></div>
             <div id="priceError" class="alert alert-danger small d-none"></div>
             <div class="d-flex justify-content-between small text-muted mb-1">
                 <span>Selected Pages &times; Copies</span>
@@ -1294,6 +1314,9 @@
 <script>
 const shopSlug = @json($shop->slug);
 const API_BASE = @json(url('/api/v1'));
+const DEFAULT_SHOP_PRINT_MODE = @json($defaultPrintMode);
+const DEFAULT_SHOP_PAPER_SIZE = @json($defaultPaperSize);
+const DEFAULT_SHOP_PRINT_SIDE = @json($defaultPrintSide);
 window.activeTopPrintMode = window.activeTopPrintMode || 'pdf';
 let uploadedDocId = null;
 let uploadedDocToken = null;
@@ -1343,12 +1366,29 @@ function toggleAdvancedDuplex() {
 
 document.addEventListener('DOMContentLoaded', onPrintSideChange);
 
-function selectMode(mode) {
+function selectMode(mode, skipCalc = false) {
     document.getElementById('printMode').value = mode;
     document.querySelectorAll('.mode-btn[data-mode]').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.mode === mode);
     });
-    calculatePrice();
+    if (!skipCalc) {
+        calculatePrice();
+    }
+}
+
+function resetStandardPageAndColorFilters() {
+    const pageRangeEl = document.getElementById('pageRange');
+    if (pageRangeEl) pageRangeEl.value = 'all';
+    const mixedToggle = document.getElementById('mixedColorToggle');
+    if (mixedToggle) mixedToggle.checked = false;
+    document.getElementById('mixedColorBox')?.classList.add('d-none');
+    const colorPagesEl = document.getElementById('colorPagesInput');
+    if (colorPagesEl) colorPagesEl.value = '';
+    const mixSumEl = document.getElementById('mixedColorSummary');
+    if (mixSumEl) {
+        mixSumEl.textContent = '';
+        mixSumEl.classList.add('d-none');
+    }
 }
 
 function stepCopies(delta) {
@@ -1845,26 +1885,68 @@ function drawStudioPreview() {
 
     const orient = document.getElementById('orientation')?.value || 'portrait';
     const isLandscape = orient === 'landscape';
-    const paperSelVal = (document.getElementById('paperSize')?.value || 'A4').trim().toLowerCase();
-    const is4x6 = paperSelVal === '4x6';
-    const A4_W = is4x6 ? (isLandscape ? 1500 : 1000) : (isLandscape ? 1754 : 1240);
-    const A4_H = is4x6 ? (isLandscape ? 1000 : 1500) : (isLandscape ? 1240 : 1754);
+    const selOptPaper = sel?.selectedOptions?.[0]?.dataset?.paper || '';
+    const paperSelVal = (selOptPaper || document.getElementById('paperSize')?.value || 'A4').trim().toUpperCase();
+    const is4x6 = paperSelVal === '4X6';
+    const isA3 = paperSelVal === 'A3';
+    let mmW = is4x6 ? 101.6 : (isA3 ? 297 : 210);
+    let mmH = is4x6 ? 152.4 : (isA3 ? 420 : 297);
+    if (isLandscape && mmW < mmH) {
+        [mmW, mmH] = [mmH, mmW];
+    }
+    const pxPerMm = is4x6 ? (1000 / Math.min(mmW, mmH)) : (1240 / Math.min(mmW, mmH));
+    const A4_W = Math.round(mmW * pxPerMm);
+    const A4_H = Math.round(mmH * pxPerMm);
     canvas.width = A4_W;
     canvas.height = A4_H;
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, A4_W, A4_H);
 
-    const shopPhotosPerRow = {{ (int) ($passportCfg['photos_per_row'] ?? 0) }};
-    const cols = shopPhotosPerRow > 0 ? shopPhotosPerRow : (isLandscape ? 7 : 5);
-    const marginX = is4x6 ? 40 : 48, marginY = is4x6 ? 40 : 48, gap = is4x6 ? 20 : 24;
-    let cellW = Math.floor((A4_W - marginX * 2 - gap * (cols - 1)) / cols);
-    let cellH = Math.round(cellW * (4.5 / 3.5));
-    const rowsNeeded = Math.max(1, Math.ceil(count / cols));
-    const maxCellH = Math.floor((A4_H - marginY * 2 - gap * (rowsNeeded - 1)) / rowsNeeded);
-    if (cellH > maxCellH && maxCellH > 20) {
-        cellH = maxCellH;
-        cellW = Math.round(cellH * (3.5 / 4.5));
+    const passportCfgJs = @json($passportCfg);
+    const paperSizeKey = is4x6 ? '4x6' : (isA3 ? 'A3' : 'A4');
+    const perRowBySize = passportCfgJs.photos_per_row_by_size || {};
+    const shopPhotosPerRow = Number(perRowBySize[paperSizeKey] ?? passportCfgJs.photos_per_row ?? 0);
+    const cfgPhotoW = Math.max(10, Number(passportCfgJs.photo_width_mm || 35));
+    const cfgPhotoH = Math.max(10, Number(passportCfgJs.photo_height_mm || 45));
+    const cfgMarginMm = Math.max(1, Number(passportCfgJs.margin_mm ?? 3));
+    const cfgSpacingMm = Math.max(0, Number(passportCfgJs.spacing_mm ?? 2));
+
+    const marginX = Math.round(cfgMarginMm * pxPerMm);
+    const marginY = marginX;
+    const gap = Math.round(cfgSpacingMm * pxPerMm);
+    const usableW = A4_W - marginX * 2;
+    const usableH = A4_H - marginY * 2;
+
+    let cellW, cellH, cols;
+    if (shopPhotosPerRow > 0) {
+        cols = shopPhotosPerRow;
+        cellW = Math.max(20, Math.floor((usableW - gap * (cols - 1)) / cols));
+        cellH = Math.max(20, Math.round(cellW * (cfgPhotoH / cfgPhotoW)));
+        const rowsNeeded = Math.max(1, Math.ceil(count / cols));
+        const maxCellH = Math.max(20, Math.floor((usableH - gap * (rowsNeeded - 1)) / rowsNeeded));
+        if (cellH > maxCellH) {
+            cellH = maxCellH;
+            cellW = Math.max(20, Math.round(cellH * (cfgPhotoW / cfgPhotoH)));
+        }
+    } else {
+        cellW = Math.max(20, Math.round(cfgPhotoW * pxPerMm));
+        cellH = Math.max(20, Math.round(cfgPhotoH * pxPerMm));
+        cols = Math.max(1, Math.floor((usableW + gap) / (cellW + gap)));
+        const rowsNeeded = Math.max(1, Math.ceil(count / cols));
+        const maxCellH = Math.max(20, Math.floor((usableH - gap * (rowsNeeded - 1)) / rowsNeeded));
+        if (cellH > maxCellH) {
+            cellH = maxCellH;
+            cellW = Math.max(20, Math.round(cellH * (cfgPhotoW / cfgPhotoH)));
+        }
     }
+
+    // Subtle margin guide so customer sees the real sheet margin & spacing
+    ctx.save();
+    ctx.strokeStyle = 'rgba(25, 118, 255, 0.18)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 6]);
+    ctx.strokeRect(marginX, marginY, usableW, usableH);
+    ctx.restore();
     const drawBorder = document.getElementById('passportCutBorder')?.checked ?? true;
     const pName = (document.getElementById('passportNameInput')?.value || '').trim().slice(0, 40);
     const pDobRaw = (document.getElementById('passportDobInput')?.value || '').trim().slice(0, 25);
@@ -1879,7 +1961,7 @@ function drawStudioPreview() {
         const c = i % cols;
         const x = marginX + c * (cellW + gap);
         const y = marginY + r * (cellH + gap);
-        if (y + cellH > A4_H - 24) break;
+        if (y + cellH > A4_H - Math.max(4, marginY - 4)) break;
 
         drawPassportCellImage(ctx, src, x, y, cellW, photoDrawH, footerH > 0);
         if (footerH > 0) {
@@ -1972,7 +2054,7 @@ function applyManualCrop() {
     drawStudioPreview();
 }
 
-function onPassportCountChange(preserveOrientation = false) {
+function onPassportCountChange(preserveOrientation = false, skipCalc = false) {
     setCropUiActive(false);
     const sel = document.getElementById('passportCount');
     const count = parseInt(sel?.value || '0', 10);
@@ -1999,10 +2081,10 @@ function onPassportCountChange(preserveOrientation = false) {
     }
     if (count > 0) {
         if (!manualCropNorm) autoCropped = true;
-        selectMode('color');
+        selectMode('color', true);
     }
     drawStudioPreview();
-    if (typeof calculatePrice === 'function') calculatePrice();
+    if (!skipCalc && typeof calculatePrice === 'function') calculatePrice();
 }
 
 function applyAutoCrop() {
@@ -2071,7 +2153,7 @@ function onAdjustmentChange() {
     drawStudioPreview();
 }
 
-function resetStudio() {
+function resetStudio(skipCalc = false) {
     rotationDeg = 0;
     flipH = false;
     brightnessPct = 100;
@@ -2098,10 +2180,10 @@ function resetStudio() {
         if (!currentVal || currentVal <= 0) {
             const twoOpt = Array.from(pSel.options).find(o => o.value === '2');
             pSel.value = twoOpt ? '2' : pSel.options[1].value;
-            onPassportCountChange(false);
+            onPassportCountChange(false, skipCalc);
         } else {
             autoCropped = true;
-            onPassportCountChange(true);
+            onPassportCountChange(true, skipCalc);
         }
         setCropUiActive(false);
         return;
@@ -2110,7 +2192,7 @@ function resetStudio() {
     }
     setCropUiActive(false);
     drawStudioPreview();
-    if (typeof calculatePrice === 'function') calculatePrice();
+    if (!skipCalc && typeof calculatePrice === 'function') calculatePrice();
 }
 
 (function bindCropEvents() {
@@ -2281,6 +2363,10 @@ async function saveEditedImage() {
                 }
                 uploadedDocId = data.data.id;
                 uploadedDocToken = data.data.upload_token || null;
+                if (window.activeTopPrintMode === 'standard' || window.activeTopPrintMode === 'pdf') {
+                    window.uploadedDocs = [data.data];
+                    renderMultiDocList();
+                }
                 studioEditsDirty = false;
                 document.getElementById('docName').textContent = data.data.original_name;
                 document.getElementById('docPreviewLink').href = data.data.preview_url;
@@ -2502,7 +2588,7 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
                 img.onload = () => {
                     originalImage = img;
                     document.getElementById('editStudioCard').classList.remove('d-none');
-                    resetStudio();
+                    resetStudio(true);
                     window.setStudioAccordionState('passportBg', window.activeTopPrintMode === 'passport_photo');
                     window.setStudioAccordionState('lightingClarity', false);
                     if (window.activeTopPrintMode === 'passport_photo' && typeof preloadPassportBgEngine === 'function') {
@@ -2539,6 +2625,9 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
 
             uploadedDocId = data.data.id;
             uploadedDocToken = data.data.upload_token || null;
+            if (typeof resetStandardPageAndColorFilters === 'function') {
+                resetStandardPageAndColorFilters();
+            }
             if (isStandardMulti) {
                 window.uploadedDocs = [data.data];
                 renderMultiDocList();
@@ -2561,9 +2650,9 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
                 if (pSelNow && (!pSelNow.value || pSelNow.value === '0') && pSelNow.options.length > 1) {
                     const twoOpt = Array.from(pSelNow.options).find(o => o.value === '2');
                     pSelNow.value = twoOpt ? '2' : pSelNow.options[1].value;
-                    onPassportCountChange(false);
+                    onPassportCountChange(false, true);
                 } else {
-                    onPassportCountChange(true);
+                    onPassportCountChange(true, true);
                 }
             }
             await calculatePrice();
@@ -2622,6 +2711,9 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
     if (window.uploadedDocs.length > 0) {
         uploadedDocId = window.uploadedDocs[0].id;
         uploadedDocToken = window.uploadedDocs[0].upload_token || null;
+        if (typeof resetStandardPageAndColorFilters === 'function') {
+            resetStandardPageAndColorFilters();
+        }
         renderMultiDocList();
 
         const okSpan = document.createElement('div');
@@ -2713,31 +2805,55 @@ function resetPriceSummaryOnError(errBox, message) {
         mixSummaryEl.textContent = '';
         mixSummaryEl.classList.add('d-none');
     }
+    window.currentModePrinterAvailable = true;
+    const warnBox = document.getElementById('printerOfflineWarning');
+    if (warnBox) {
+        warnBox.innerHTML = '';
+        warnBox.classList.add('d-none');
+    }
     const payBtn = document.getElementById('payNowBtn');
     if (payBtn) payBtn.disabled = true;
 }
+
+window.currentModePrinterAvailable = true;
+window.currentModePrinterWarning = '';
 
 async function calculatePrice() {
     if (!uploadedDocId) return;
     const mySeq = ++priceCalcSeq;
     const errBox = document.getElementById('priceError');
     errBox.classList.add('d-none');
+    const warnBox = document.getElementById('printerOfflineWarning');
+    if (warnBox) warnBox.classList.add('d-none');
 
     const mixedColorPages = getMixedColorPagesValue();
+    const paperSelectEl = document.getElementById('paperSize');
+    const printModeEl = document.getElementById('printMode');
+    const printSideEl = document.getElementById('printSide');
+    const copiesRaw = parseInt(document.getElementById('copies').value || '1', 10);
+    const copiesSafe = Number.isFinite(copiesRaw) && copiesRaw >= 1 ? copiesRaw : 1;
+
+    const resolvedPaperSize = (window.activeTopPrintMode === 'passport_photo'
+            ? (document.getElementById('passportCount')?.selectedOptions?.[0]?.dataset?.paper || '')
+            : '')
+        || paperSelectEl?.value
+        || DEFAULT_SHOP_PAPER_SIZE
+        || 'A4';
+
     const payload = {
         shop_slug: shopSlug,
         document_id: uploadedDocId,
         upload_token: uploadedDocToken,
-        paper_size: document.getElementById('paperSize').value || (window.activeTopPrintMode === 'passport_photo' ? (document.getElementById('passportCount')?.selectedOptions?.[0]?.dataset?.paper || 'A4') : ''),
-        print_mode: document.getElementById('printMode').value,
-        print_side: document.getElementById('printSide').value,
+        paper_size: resolvedPaperSize,
+        print_mode: printModeEl?.value || DEFAULT_SHOP_PRINT_MODE || 'bw',
+        print_side: printSideEl?.value || DEFAULT_SHOP_PRINT_SIDE || 'single',
         duplex_edge: document.getElementById('duplexEdgeSelect')?.value || null,
         print_category: window.activeTopPrintMode === 'id_card' ? 'id_card' : (window.activeTopPrintMode === 'passport_photo' ? 'passport_photo' : 'pdf'),
         photo_count_per_sheet: window.activeTopPrintMode === 'passport_photo' ? (parseInt(document.getElementById('passportCount')?.value || '0', 10) || null) : null,
         passport_name: window.activeTopPrintMode === 'passport_photo' ? ((document.getElementById('passportNameInput')?.value || '').trim() || null) : null,
         passport_dob: window.activeTopPrintMode === 'passport_photo' ? ((document.getElementById('passportDobInput')?.value || '').trim() || null) : null,
-        orientation: document.getElementById('orientation').value,
-        copies: parseInt(document.getElementById('copies').value || '1', 10),
+        orientation: document.getElementById('orientation').value || 'portrait',
+        copies: copiesSafe,
         page_range: document.getElementById('pageRange').value || 'all',
         color_pages: mixedColorPages,
         coupon_code: document.getElementById('couponCode').value || null,
@@ -2753,6 +2869,8 @@ async function calculatePrice() {
         let splitParts = [];
         let appliedBulkInfo = null;
         let nextBulkInfo = null;
+        let anyPrinterUnavailable = false;
+        let printerWarnMsg = '';
         for (const docItem of docsToCalc) {
             const res = await fetch(`${API_BASE}/orders/calculate`, {
                 method: 'POST',
@@ -2771,6 +2889,10 @@ async function calculatePrice() {
                 return;
             }
             const d = data.data;
+            if (d.printer_available === false) {
+                anyPrinterUnavailable = true;
+                if (d.printer_warning) printerWarnMsg = d.printer_warning;
+            }
             totalPages += Number(d.selected_pages || 0);
             totalSides += Number(d.printed_sides_count || 0);
             totalSheets += Number(d.sheets_count || 0);
@@ -2826,6 +2948,22 @@ async function calculatePrice() {
         if (typeof updatePortalJourneyStep === 'function') {
             updatePortalJourneyStep(3);
         }
+        window.currentModePrinterAvailable = !anyPrinterUnavailable;
+        window.currentModePrinterWarning = printerWarnMsg || '';
+        if (warnBox) {
+            if (anyPrinterUnavailable && printerWarnMsg) {
+                const icon = document.createElement('i');
+                icon.className = 'bi bi-printer-fill me-1';
+                const strong = document.createElement('strong');
+                strong.textContent = 'Printer Offline Notice: ';
+                warnBox.replaceChildren(icon, strong, document.createTextNode(printerWarnMsg));
+                warnBox.classList.remove('d-none');
+            } else {
+                warnBox.replaceChildren();
+                warnBox.classList.add('d-none');
+            }
+        }
+
         const payBtn = document.getElementById('payNowBtn');
         if (payBtn) {
             payBtn.disabled = false;
@@ -2851,11 +2989,20 @@ function updatePayButtonLabel() {
     const modeInput = document.getElementById('selectedPaymentMode');
     if (!payBtn || !modeInput) return;
     const mode = modeInput.value;
+    const hasTotal = (document.getElementById('summaryTotal')?.textContent || '₹0.00') !== '₹0.00';
 
     if (mode === 'cash') {
+        if (hasTotal && uploadedDocId) payBtn.disabled = false;
         payBtn.innerHTML = '<i class="bi bi-upc-scan me-1"></i> Get Print Code &amp; Pay Cash at Counter';
     } else {
-        payBtn.innerHTML = '<i class="bi bi-lock-fill me-1"></i> Pay Online &amp; Print Now';
+        if (hasTotal && uploadedDocId) {
+            payBtn.disabled = (window.currentModePrinterAvailable === false);
+        }
+        if (window.currentModePrinterAvailable === false) {
+            payBtn.innerHTML = '<i class="bi bi-exclamation-triangle-fill me-1"></i> Selected Printer Offline (Switch Mode / Pay Cash)';
+        } else {
+            payBtn.innerHTML = '<i class="bi bi-lock-fill me-1"></i> Pay Online &amp; Print Now';
+        }
     }
 }
 
@@ -2887,7 +3034,7 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
         shop_slug: shopSlug,
         document_id: uploadedDocId,
         upload_token: uploadedDocToken,
-        paper_size: document.getElementById('paperSize').value || (window.activeTopPrintMode === 'passport_photo' ? (document.getElementById('passportCount')?.selectedOptions?.[0]?.dataset?.paper || 'A4') : ''),
+        paper_size: (window.activeTopPrintMode === 'passport_photo' ? (document.getElementById('passportCount')?.selectedOptions?.[0]?.dataset?.paper || '') : '') || document.getElementById('paperSize').value || DEFAULT_SHOP_PAPER_SIZE || 'A4',
         print_mode: document.getElementById('printMode').value,
         print_side: document.getElementById('printSide').value,
         duplex_edge: document.getElementById('duplexEdgeSelect')?.value || null,
@@ -3017,16 +3164,26 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
             btn.classList.add('btn-primary', 'active');
 
             const mode = btn.dataset.mode;
+            const prevMode = window.activeTopPrintMode;
             window.activeTopPrintMode = mode;
 
-            // Reset shared print settings to clean defaults when switching sections
+            if (mode !== prevMode) {
+                if (typeof window.resetIdCardFlow === 'function' && mode === 'id_card') {
+                    window.resetIdCardFlow();
+                } else if (typeof window.clearSharedOrderAndSummary === 'function') {
+                    window.clearSharedOrderAndSummary();
+                }
+            }
+
+            // Reset shared print settings to clean shop defaults when switching sections
             const defaultPaperSel = document.getElementById('paperSize');
             if (defaultPaperSel) {
                 defaultPaperSel.querySelectorAll('option[data-temp-passport="1"]').forEach(o => o.remove());
             }
             if (defaultPaperSel && defaultPaperSel.options.length > 0) {
-                const a4Opt = Array.from(defaultPaperSel.options).find(o => o.value.toUpperCase() === 'A4');
-                defaultPaperSel.value = a4Opt ? a4Opt.value : defaultPaperSel.options[0].value;
+                const prefSize = DEFAULT_SHOP_PAPER_SIZE || 'A4';
+                const prefOpt = Array.from(defaultPaperSel.options).find(o => o.value.toUpperCase() === prefSize.toUpperCase());
+                defaultPaperSel.value = prefOpt ? prefOpt.value : defaultPaperSel.options[0].value;
             }
             const defaultOrientSel = document.getElementById('orientation');
             if (defaultOrientSel) {
@@ -3034,28 +3191,20 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
             }
             const copiesEl = document.getElementById('copies');
             if (copiesEl) copiesEl.value = '1';
-            const pageRangeEl = document.getElementById('pageRange');
-            if (pageRangeEl) pageRangeEl.value = 'all';
             const printSideSel = document.getElementById('printSide');
-            if (printSideSel) printSideSel.value = 'single';
-            const mixedColorToggleEl = document.getElementById('mixedColorToggle');
-            if (mixedColorToggleEl) mixedColorToggleEl.checked = false;
-            document.getElementById('mixedColorBox')?.classList.add('d-none');
-            const colorPagesIn = document.getElementById('colorPagesInput');
-            if (colorPagesIn) colorPagesIn.value = '';
-            const mixSumEl = document.getElementById('mixedColorSummary');
-            if (mixSumEl) {
-                mixSumEl.textContent = '';
-                mixSumEl.classList.add('d-none');
+            if (printSideSel) printSideSel.value = DEFAULT_SHOP_PRINT_SIDE || 'single';
+            if (typeof resetStandardPageAndColorFilters === 'function') {
+                resetStandardPageAndColorFilters();
             }
             document.getElementById('mixedColorSplitWrap')?.classList.toggle('d-none', mode !== 'standard');
-            if (typeof selectMode === 'function') selectMode('bw');
+            if (typeof selectMode === 'function') selectMode(DEFAULT_SHOP_PRINT_MODE || 'bw', true);
 
             const macroStudio = document.getElementById('macroPrintStudioCard');
             const editStudio = document.getElementById('editStudioCard');
             const pageRangeWrap = document.getElementById('pdfOnlyPageRange');
             const printSideEl = document.getElementById('printSide')?.closest('.col-12, .mb-3, .row > div');
             if (mode === 'macro_print') {
+                window.uploadedDocs = [];
                 standardCard?.classList.add('d-none');
                 idCardStudio?.classList.add('d-none');
                 editStudio?.classList.add('d-none');
@@ -3063,9 +3212,10 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
                 if (pageRangeWrap) pageRangeWrap.classList.remove('d-none');
                 if (printSideEl) printSideEl.classList.remove('d-none');
                 const paperSel = document.getElementById('paperSize');
-                if (paperSel) paperSel.value = 'A4';
+                if (paperSel) paperSel.value = DEFAULT_SHOP_PAPER_SIZE || 'A4';
                 if (typeof calculatePrice === 'function' && uploadedDocId) calculatePrice();
             } else if (mode === 'id_card') {
+                window.uploadedDocs = [];
                 macroStudio?.classList.add('d-none');
                 standardCard?.classList.add('d-none');
                 editStudio?.classList.add('d-none');
@@ -3074,7 +3224,6 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
                 if (printSideEl) printSideEl.classList.add('d-none');
                 const paperSel = document.getElementById('paperSize');
                 if (paperSel) paperSel.value = 'A4';
-                if (typeof window.resetIdCardFlow === 'function') window.resetIdCardFlow();
             } else {
                 macroStudio?.classList.add('d-none');
                 idCardStudio?.classList.add('d-none');
@@ -3112,7 +3261,7 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
                     if (passportSelect && passportSelect.options.length > 1) {
                         const twoOpt = Array.from(passportSelect.options).find(o => o.value === '2');
                         passportSelect.value = twoOpt ? '2' : passportSelect.options[1].value;
-                        if (typeof onPassportCountChange === 'function') onPassportCountChange();
+                        if (typeof onPassportCountChange === 'function') onPassportCountChange(false, true);
                     }
                 } else if (passportSelect) {
                     passportSelect.value = '0';
@@ -3964,6 +4113,8 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
         if (cropRatioSel) cropRatioSel.value = 'card';
     };
 
+    window.clearSharedOrderAndSummary = clearSharedOrderAndSummary;
+
     function getRotatedIdSideCanvas(sideKey) {
         const slot = idCardState[sideKey];
         const tmp = document.createElement('canvas');
@@ -4145,7 +4296,7 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
                 headers: { 'Accept': 'application/json' },
                 body: fd,
             });
-            const data = await res.json();
+            const data = await parseApiJsonSafely(res, 'Could not generate preview.');
             if (res.ok && data.success && data.data) {
                 uploadedDocId = data.data.id;
                 uploadedDocToken = data.data.upload_token || null;
@@ -4616,5 +4767,8 @@ function updatePortalJourneyStep(stepNum) {
     });
 })();
 </script>
+@if(config('festive.christmas_enabled'))
+    @includeIf('partials.festive-christmas')
+@endif
 </body>
 </html>

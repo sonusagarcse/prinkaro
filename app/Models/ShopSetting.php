@@ -58,17 +58,22 @@ class ShopSetting extends Model
     public static function defaultPassportConfig(): array
     {
         return [
-            'enabled_sizes' => ['A4', 'A3'],
+            'enabled_sizes' => ['A4'],
             'counts_by_size' => [
-                'A4' => [2, 4, 6, 9],
-                'A3' => [8],
+                'A4' => [6, 12, 18, 24, 30, 36, 42],
+                'A3' => [],
                 '4x6' => [],
+            ],
+            'photos_per_row' => 6,
+            'photos_per_row_by_size' => [
+                'A4' => 6,
+                '4x6' => 4,
             ],
             'photo_width_mm' => 35,
             'photo_height_mm' => 45,
             'dpi' => 300,
-            'spacing_mm' => 4,
-            'margin_mm' => 10,
+            'spacing_mm' => 2,
+            'margin_mm' => 3,
             'cutting_gap_mm' => 2,
             'crop_mode' => 'center_cover',
             'price_per_sheet' => [

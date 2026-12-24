@@ -6,7 +6,10 @@
 @section('content')
 @php
     $isCash = ($order->payment_mode ?? 'online') === 'cash';
-    $job = $order->printJobs->first();
+    $jobs = $order->printJobs;
+    $job = $jobs->first();
+    $allJobsPrinted = $jobs->isNotEmpty() && $jobs->every(fn ($j) => in_array($j->status, ['SUBMITTED_TO_SPOOLER', 'COMPLETED'], true));
+    $anyWaitingPrinter = $jobs->contains(fn ($j) => $j->status === 'QUEUED' && ($j->waiting_for_printer || $j->awaiting_confirmation));
 
     $statusText = 'Order Submitted';
     if ($isCash) {
@@ -16,6 +19,10 @@
             $statusText = 'Cancelled';
         } elseif ($order->approval_status === 'pending') {
             $statusText = 'Awaiting Shopkeeper Approval (Cash Payment Pending)';
+        } elseif ($allJobsPrinted) {
+            $statusText = 'Printed Successfully!';
+        } elseif ($anyWaitingPrinter) {
+            $statusText = 'Queued — Waiting for Compatible Shop Printer';
         } elseif ($job) {
             $statusText = match ($job->status) {
                 'QUEUED' => 'Payment Confirmed & Approved for Printing',
@@ -32,6 +39,10 @@
             $statusText = 'Payment Processing';
         } elseif ($order->payment_status === 'failed') {
             $statusText = 'Payment Failed';
+        } elseif ($allJobsPrinted) {
+            $statusText = 'Printed Successfully!';
+        } elseif ($anyWaitingPrinter) {
+            $statusText = 'Payment Confirmed — Waiting for Compatible Shop Printer';
         } elseif ($job) {
             $statusText = match ($job->status) {
                 'QUEUED' => 'Payment Confirmed & Approved for Printing',
@@ -72,7 +83,7 @@
         <p class="text-muted small mb-1">{{ $order->shop?->name }} &middot; Mode: <strong class="text-uppercase">{{ $order->payment_mode ?: 'online' }}</strong> &middot; Total: <strong>₹{{ number_format((float) $order->total_amount, 2) }}</strong></p>
         <p class="fw-semibold text-primary mb-0" id="humanStatusText">{{ $statusText }}</p>
 
-        <div class="alert alert-success d-flex align-items-center gap-2 mt-3 mb-0 {{ ($job && in_array($job->status, ['SUBMITTED_TO_SPOOLER', 'COMPLETED'], true)) ? '' : 'd-none' }}" id="printedBanner">
+        <div class="alert alert-success d-flex align-items-center gap-2 mt-3 mb-0 {{ $allJobsPrinted ? '' : 'd-none' }}" id="printedBanner">
             <i class="bi bi-check-circle-fill fs-5"></i>
             <div>
                 <strong>Printed Successfully!</strong> Please collect your print from the counter.<br>
@@ -94,12 +105,26 @@
     <div class="card card-pk p-4">
         <h5 class="fw-bold mb-3">Print Job Status</h5>
         @forelse($order->printJobs as $j)
-            <div class="border rounded p-3 mb-2 d-flex justify-content-between align-items-center">
+            @php
+                $isPrinted = in_array($j->status, ['SUBMITTED_TO_SPOOLER', 'COMPLETED'], true);
+                $badgeClass = $isPrinted ? 'bg-success' : ($j->status === 'FAILED' ? 'bg-danger' : (($j->waiting_for_printer || $j->awaiting_confirmation) ? 'bg-warning text-dark' : 'bg-primary'));
+                $badgeText = $j->awaiting_confirmation ? 'CONFIRM REQUIRED' : ($j->waiting_for_printer ? 'WAITING PRINTER' : $j->status);
+            @endphp
+            <div class="border rounded p-3 mb-2 d-flex justify-content-between align-items-center" data-job-uid="{{ $j->job_uid }}">
                 <div>
                     <div class="fw-semibold">{{ $j->job_uid }}</div>
                     <div class="small text-muted">{{ $j->pages_count }} page(s) &times; {{ $j->copies }} cop(y/ies)</div>
+                    <div class="small text-warning-emphasis job-substatus">
+                        @if($j->awaiting_confirmation)
+                            Printer is back online — awaiting shopkeeper Print Now confirmation
+                        @elseif($j->waiting_for_printer)
+                            Compatible printer offline at shop — queued safely until printer turns ON
+                        @elseif($j->printer)
+                            Printer: {{ $j->printer->name }}
+                        @endif
+                    </div>
                 </div>
-                <span class="badge bg-primary" id="jobStatusBadge">{{ $j->status }}</span>
+                <span class="badge {{ $badgeClass }} job-status-badge">{{ $badgeText }}</span>
             </div>
         @empty
             <p class="text-muted small mb-0" id="noJobNotice">
@@ -122,7 +147,8 @@ const orderNum = @json($order->order_number);
 const API_BASE = @json(url('/api/v1'));
 
 function mapRealtimeStatus(d) {
-    const job = (d.print_jobs && d.print_jobs.length > 0) ? d.print_jobs[0] : null;
+    const jobs = Array.isArray(d.print_jobs) ? d.print_jobs : [];
+    const job = jobs.length > 0 ? jobs[0] : null;
     if (d.approval_status === 'rejected' || d.status === 'rejected') {
         return { text: 'Order Rejected by Shopkeeper', printed: false, done: true };
     }
@@ -132,15 +158,35 @@ function mapRealtimeStatus(d) {
     if (d.payment_mode === 'cash' && d.approval_status === 'pending') {
         return { text: 'Awaiting Shopkeeper Approval (Cash Payment Pending)', printed: false, done: false };
     }
-    if (job) {
-        switch (job.status) {
-            case 'QUEUED': return { text: 'Approved & Queued for Printing...', printed: false, done: false };
-            case 'ASSIGNED': return { text: 'Assigned to Printer...', printed: false, done: false };
-            case 'DOWNLOADING': return { text: 'Downloading Document to Printer PC...', printed: false, done: false };
-            case 'PRINTING': return { text: 'Printing Now...', printed: false, done: false };
-            case 'SUBMITTED_TO_SPOOLER':
-            case 'COMPLETED': return { text: 'Printed Successfully!', printed: true, done: true };
-            case 'FAILED': return { text: 'Print Failed — Please check with shopkeeper', printed: false, done: true };
+    if (jobs.length > 0) {
+        const printedCount = jobs.filter(j => j.status === 'SUBMITTED_TO_SPOOLER' || j.status === 'COMPLETED').length;
+        const failedCount = jobs.filter(j => j.status === 'FAILED').length;
+        const cancelledCount = jobs.filter(j => j.status === 'CANCELLED').length;
+        const confirmCount = jobs.filter(j => j.status === 'QUEUED' && j.awaiting_confirmation).length;
+        const waitingCount = jobs.filter(j => j.status === 'QUEUED' && j.waiting_for_printer).length;
+
+        if (printedCount === jobs.length) {
+            return { text: 'Printed Successfully!', printed: true, done: true };
+        }
+        if (printedCount + failedCount + cancelledCount === jobs.length) {
+            return { text: failedCount > 0 ? 'Some Print Jobs Failed — Please check with shopkeeper' : 'Order Updated', printed: printedCount > 0, done: true };
+        }
+        if (confirmCount > 0) {
+            return { text: (printedCount > 0 ? `${printedCount} printed • ` : '') + 'Printer back online — waiting for shopkeeper confirmation', printed: false, done: false };
+        }
+        if (waitingCount > 0) {
+            return { text: (printedCount > 0 ? `${printedCount} printed • ` : '') + 'Waiting for compatible shop printer to come online...', printed: false, done: false };
+        }
+        if (job) {
+            switch (job.status) {
+                case 'QUEUED': return { text: 'Approved & Queued for Printing...', printed: false, done: false };
+                case 'ASSIGNED': return { text: 'Assigned to Printer...', printed: false, done: false };
+                case 'DOWNLOADING': return { text: 'Downloading Document to Printer PC...', printed: false, done: false };
+                case 'PRINTING': return { text: 'Printing Now...', printed: false, done: false };
+                case 'SUBMITTED_TO_SPOOLER':
+                case 'COMPLETED': return { text: 'Printed Successfully!', printed: true, done: true };
+                case 'FAILED': return { text: 'Print Failed — Please check with shopkeeper', printed: false, done: true };
+            }
         }
     }
     if (d.payment_status === 'paid') {
@@ -175,14 +221,33 @@ const pollTimer = setInterval(async () => {
         }
 
         if (d.print_jobs && d.print_jobs.length > 0) {
-            const badge = document.getElementById('jobStatusBadge');
-            if (badge) {
-                badge.textContent = d.print_jobs[0].status;
-                badge.className = 'badge ' + (st.printed ? 'bg-success' : (d.print_jobs[0].status === 'FAILED' ? 'bg-danger' : 'bg-primary'));
-            } else {
+            const firstRow = document.querySelector('[data-job-uid]');
+            if (!firstRow) {
                 window.location.reload();
                 return;
             }
+            d.print_jobs.forEach(j => {
+                const row = document.querySelector(`[data-job-uid="${j.job_uid}"]`);
+                if (!row) return;
+                const badge = row.querySelector('.job-status-badge');
+                const sub = row.querySelector('.job-substatus');
+                const jPrinted = (j.status === 'SUBMITTED_TO_SPOOLER' || j.status === 'COMPLETED');
+                if (badge) {
+                    badge.textContent = j.awaiting_confirmation ? 'CONFIRM REQUIRED' : (j.waiting_for_printer ? 'WAITING PRINTER' : j.status);
+                    badge.className = 'badge job-status-badge ' + (jPrinted ? 'bg-success' : (j.status === 'FAILED' ? 'bg-danger' : ((j.waiting_for_printer || j.awaiting_confirmation) ? 'bg-warning text-dark' : 'bg-primary')));
+                }
+                if (sub) {
+                    if (j.awaiting_confirmation) {
+                        sub.textContent = 'Printer is back online — awaiting shopkeeper Print Now confirmation';
+                    } else if (j.waiting_for_printer) {
+                        sub.textContent = 'Compatible printer offline at shop — queued safely until printer turns ON';
+                    } else if (j.printer_name) {
+                        sub.textContent = 'Printer: ' + j.printer_name;
+                    } else {
+                        sub.textContent = '';
+                    }
+                }
+            });
         } else if (d.approval_status === 'rejected' && !document.querySelector('.alert-danger')) {
             window.location.reload();
             return;

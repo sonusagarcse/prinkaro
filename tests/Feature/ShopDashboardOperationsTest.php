@@ -542,6 +542,86 @@ class ShopDashboardOperationsTest extends TestCase
         $this->assertSame(25.0, (float) $cfg['id_card_price']);
         // Existing photo dimension defaults remain intact
         $this->assertSame(35.0, (float) $cfg['photo_width_mm']);
+
+        // Leaving ID Sheet blank applies normal A4 B/W or Color rate on id_card calculation
+        $this->actingAs($owner)
+            ->put(route('shop.pricing.special-rates'), [
+                'passport_pricing_mode' => 'per_sheet',
+                'price_per_sheet_a4' => 30,
+                'price_per_photo' => 5,
+                'id_card_price' => '',
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $doc = Document::create([
+            'shop_id' => $shop->id,
+            'original_name' => 'aadhar.jpg',
+            'stored_path' => 'private/aadhar.jpg',
+            'mime_type' => 'image/jpeg',
+            'file_size_bytes' => 500,
+            'file_hash' => hash('sha256', 'aadhar'),
+            'page_count' => 1,
+        ]);
+        $pricingSvc = app(\App\Services\PricingService::class);
+        $bwIdCalc = $pricingSvc->calculate($shop->fresh(), $doc, [
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'print_category' => 'id_card',
+            'copies' => 1,
+        ]);
+        $colorIdCalc = $pricingSvc->calculate($shop->fresh(), $doc, [
+            'paper_size' => 'A4',
+            'print_mode' => 'color',
+            'print_side' => 'single',
+            'print_category' => 'id_card',
+            'copies' => 1,
+        ]);
+        $this->assertSame(2.0, (float) $bwIdCalc['total_amount']);
+        $this->assertSame(10.0, (float) $colorIdCalc['total_amount']);
+
+        // Passport Bulk Slabs (Per Photo: 12+ photos -> ₹4/photo, 24+ -> ₹3/photo)
+        $this->actingAs($owner)
+            ->put(route('shop.pricing.special-rates'), [
+                'passport_pricing_mode' => 'per_photo',
+                'price_per_sheet_a4' => 30,
+                'price_per_photo' => 5,
+                'passport_bulk_tiers' => [
+                    ['min_qty' => 12, 'price' => 4],
+                    ['min_qty' => 24, 'price' => 3],
+                ],
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $p6 = $pricingSvc->calculate($shop->fresh(), $doc, [
+            'paper_size' => 'A4',
+            'print_mode' => 'color',
+            'print_side' => 'single',
+            'print_category' => 'passport_photo',
+            'photo_count_per_sheet' => 6,
+            'copies' => 1,
+        ]);
+        $p12 = $pricingSvc->calculate($shop->fresh(), $doc, [
+            'paper_size' => 'A4',
+            'print_mode' => 'color',
+            'print_side' => 'single',
+            'print_category' => 'passport_photo',
+            'photo_count_per_sheet' => 12,
+            'copies' => 1,
+        ]);
+        $p24 = $pricingSvc->calculate($shop->fresh(), $doc, [
+            'paper_size' => 'A4',
+            'print_mode' => 'color',
+            'print_side' => 'single',
+            'print_category' => 'passport_photo',
+            'photo_count_per_sheet' => 24,
+            'copies' => 1,
+        ]);
+        $this->assertSame(30.0, (float) $p6['total_amount']);
+        $this->assertSame(48.0, (float) $p12['total_amount']);
+        $this->assertSame(72.0, (float) $p24['total_amount']);
     }
 
     public function test_shop_owner_can_reset_password_after_verifying_shop_email_otp(): void
@@ -692,7 +772,8 @@ class ShopDashboardOperationsTest extends TestCase
             ->get(route('shop.dashboard'))
             ->assertOk()
             ->assertDontSee('<span>Setup Guide</span>', false)
-            ->assertSee('Orders &amp; Queue', false)
+            ->assertSee('<span>Cash Orders</span>', false)
+            ->assertSee('<span>Print Queue</span>', false)
             ->assertSee('Printers &amp; Agent', false)
             ->assertSee('Payments &amp; Payouts', false)
             ->assertSee('Plan, License &amp; Staff', false);

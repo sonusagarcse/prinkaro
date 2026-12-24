@@ -288,6 +288,9 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::get('/orders', [OrderAndQueueController::class, 'orders'])->name('orders.index');
             Route::get('/queue', [OrderAndQueueController::class, 'queue'])->name('queue.index');
             Route::post('/jobs/{job}/retry', [OrderAndQueueController::class, 'retryJob'])->name('jobs.retry');
+            Route::post('/jobs/{job}/confirm', [OrderAndQueueController::class, 'confirmJob'])->name('jobs.confirm');
+            Route::post('/jobs/{job}/reroute', [OrderAndQueueController::class, 'rerouteJob'])->name('jobs.reroute');
+            Route::post('/jobs/{job}/mark-completed', [OrderAndQueueController::class, 'markCompleted'])->name('jobs.mark-completed');
             Route::post('/jobs/{job}/cancel', [OrderAndQueueController::class, 'cancelJob'])->name('jobs.cancel');
 
             Route::get('/printers', [PrinterManagementController::class, 'index'])->name('printers.index');

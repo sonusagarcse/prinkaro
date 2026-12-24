@@ -218,6 +218,13 @@ class CustomerPortalAndPricingTest extends TestCase
             ->assertJsonPath('data.sheets_count', 10)
             ->assertJsonPath('data.total_amount', 20);
 
+        // Only A4 bw single & A4 color single are active by default; enable A4 bw double to verify double-sided rule
+        \App\Models\PricingRule::where('shop_id', $shop->id)
+            ->where('paper_size', 'A4')
+            ->where('print_mode', 'bw')
+            ->where('print_side', 'double')
+            ->update(['is_active' => true]);
+
         // Double-sided on 5 pages, 1 copy => 5 printed sides, 3 physical sheets, @ ₹1.50/side = ₹7.50
         $calc2 = $this->postJson('/api/v1/orders/calculate', [
             'shop_slug' => $shop->slug,
@@ -522,5 +529,67 @@ class CustomerPortalAndPricingTest extends TestCase
 
         $this->assertSame('34.00', (string) $order->total_amount);
         $this->assertCount(3, $order->items);
+    }
+
+    public function test_color_only_shop_defaults_portal_to_color_and_image_pricing_never_drops_to_zero(): void
+    {
+        $this->travelTo(now('Asia/Kolkata')->setTime(12, 0));
+        Storage::fake('local');
+
+        $shop = $this->createShopWithSettings();
+        app(\App\Services\PricingService::class)->ensureDefaultRules($shop);
+
+        // Disable B/W rules so only Color pricing remains active
+        $shop->pricingRules()->whereIn('print_mode', ['bw', 'grayscale'])->update(['is_active' => false]);
+        // Simulate accidental 0 rate saved in passport_config JSON
+        $shop->settings()->update([
+            'passport_config' => [
+                'pricing_mode' => 'per_sheet',
+                'price_per_sheet' => ['A4' => 0, 'A3' => 0, '4x6' => 0],
+                'price_per_photo' => 0,
+                'id_card_price' => 0,
+            ],
+        ]);
+
+        $this->get('/shop/' . $shop->slug)
+            ->assertOk()
+            ->assertSee('DEFAULT_SHOP_PRINT_MODE = "color"', false);
+
+        $imgFile = UploadedFile::fake()->image('photo.jpg', 400, 400);
+        $uploadRes = $this->postJson('/api/v1/documents/upload', [
+            'shop_slug' => $shop->slug,
+            'file' => $imgFile,
+        ])->assertCreated();
+
+        $docId = $uploadRes->json('data.id');
+        $token = $uploadRes->json('data.upload_token');
+
+        // Standard Color calculate returns positive price (10.00 default color rule)
+        $calcStd = $this->postJson('/api/v1/orders/calculate', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $docId,
+            'upload_token' => $token,
+            'paper_size' => 'A4',
+            'print_mode' => 'color',
+            'print_side' => 'single',
+            'print_category' => 'pdf',
+            'page_range' => 'all',
+            'copies' => 1,
+        ])->assertOk();
+        $this->assertGreaterThan(0, (float) $calcStd->json('data.total_amount'));
+
+        // Passport calculate falls back safely when JSON has 0
+        $calcPassport = $this->postJson('/api/v1/orders/calculate', [
+            'shop_slug' => $shop->slug,
+            'document_id' => $docId,
+            'upload_token' => $token,
+            'paper_size' => 'A4',
+            'print_mode' => 'color',
+            'print_side' => 'single',
+            'print_category' => 'passport_photo',
+            'photo_count_per_sheet' => 4,
+            'copies' => 1,
+        ])->assertOk();
+        $this->assertSame(30.0, (float) $calcPassport->json('data.total_amount'));
     }
 }

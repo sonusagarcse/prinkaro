@@ -11,7 +11,6 @@
             <p class="text-muted small mb-0">{{ $shop->name }} &bull; Manage Passport Photo, Aadhar/PAN, Document Rates &amp; Coupons in one place</p>
         </div>
         <div class="d-flex gap-2">
-            <a href="{{ route('shop.print-settings.edit') }}" class="btn btn-outline-primary btn-sm">Photo Size &amp; Layout Settings</a>
             <a href="{{ route('shop.dashboard') }}" class="btn btn-outline-secondary btn-sm">Back to Dashboard</a>
         </div>
     </div>
@@ -27,35 +26,205 @@
         <form method="POST" action="{{ route('shop.pricing.special-rates') }}">
             @csrf
             @method('PUT')
+            <input type="hidden" name="passport_size_fields" value="1">
+            @php
+                $passportEnabled = (bool) ($shop->settings?->passport_photo_enabled ?? true);
+                $enabledSizesArr = $passportConfig['enabled_sizes'] ?? ['A4'];
+                $hasA4 = in_array('A4', $enabledSizesArr, true) && !empty($passportConfig['counts_by_size']['A4']);
+                $has4x6 = in_array('4x6', $enabledSizesArr, true) && !empty($passportConfig['counts_by_size']['4x6']);
+                $currentPaperMode = !$passportEnabled ? 'off' : (($hasA4 && $has4x6) ? 'both' : ($has4x6 ? '4x6' : 'a4'));
+                $a4CountsVal = implode(',', $passportConfig['counts_by_size']['A4'] ?? [6, 12, 18, 24, 30, 36, 42]);
+                $c4x6Val = implode(',', $passportConfig['counts_by_size']['4x6'] ?? []);
+                $activeSizeBadges = [];
+                if ($passportEnabled && $hasA4 && $a4CountsVal !== '') $activeSizeBadges[] = "A4 ({$a4CountsVal})";
+                if ($passportEnabled && $has4x6 && $c4x6Val !== '') $activeSizeBadges[] = "4x6 ({$c4x6Val})";
+            @endphp
             <div class="row g-3 align-items-end">
+                @php
+                    $billingMode = $passportConfig['pricing_mode'] ?? 'per_sheet';
+                    $idCardRateVal = (isset($passportConfig['id_card_price']) && (float) $passportConfig['id_card_price'] > 0)
+                        ? $passportConfig['id_card_price']
+                        : '';
+                @endphp
                 <div class="col-md-3">
                     <label class="form-label small fw-semibold">Passport Billing Type</label>
                     <select name="passport_pricing_mode" id="passportBillingMode" class="form-select form-select-sm">
-                        <option value="per_sheet" @selected(($passportConfig['pricing_mode'] ?? 'per_sheet') === 'per_sheet')>Per Sheet (Fixed A4/A3)</option>
-                        <option value="per_photo" @selected(($passportConfig['pricing_mode'] ?? 'per_sheet') === 'per_photo')>Per Photo (Rate × Count)</option>
+                        <option value="per_sheet" @selected($billingMode === 'per_sheet')>Per Sheet (Fixed A4 / 4x6)</option>
+                        <option value="per_photo" @selected($billingMode === 'per_photo')>Per Photo (Rate × Count)</option>
                     </select>
                 </div>
-                <div class="col-md-2 col-6">
-                    <label class="form-label small fw-semibold">Passport A4 Sheet (₹)</label>
-                    <input type="number" step="0.01" min="0" name="price_per_sheet_a4" class="form-control form-control-sm" value="{{ $passportConfig['price_per_sheet']['A4'] ?? 30 }}" required>
+                <div class="col-md-3 col-6">
+                    <label class="form-label small fw-semibold">Passport Print Paper</label>
+                    <select name="passport_paper_mode" id="passportPaperMode" class="form-select form-select-sm">
+                        <option value="a4" @selected($currentPaperMode === 'a4')>A4 Paper (6/row)</option>
+                        <option value="4x6" @selected($currentPaperMode === '4x6')>4x6 Photo Paper (4/row)</option>
+                        <option value="both" @selected($currentPaperMode === 'both')>Both (A4 &amp; 4x6)</option>
+                        <option value="off" @selected($currentPaperMode === 'off')>Disabled (Off)</option>
+                    </select>
                 </div>
-                <div class="col-md-2 col-6">
-                    <label class="form-label small fw-semibold">Passport A3 Sheet (₹)</label>
-                    <input type="number" step="0.01" min="0" name="price_per_sheet_a3" class="form-control form-control-sm" value="{{ $passportConfig['price_per_sheet']['A3'] ?? 60 }}" required>
+                <div class="col-md-2 col-6 passport-sheet-rate-field {{ $billingMode === 'per_photo' ? 'd-none' : '' }}">
+                    <label class="form-label small fw-semibold">A4 Sheet (₹)</label>
+                    <input type="number" step="0.01" min="0" name="price_per_sheet_a4" class="form-control form-control-sm" value="{{ $passportConfig['price_per_sheet']['A4'] ?? 30 }}">
                 </div>
-                <div class="col-md-2 col-6">
-                    <label class="form-label small fw-semibold">Passport 4x6 Sheet (₹)</label>
+                <div class="col-md-2 col-6 passport-sheet-rate-field {{ $billingMode === 'per_photo' ? 'd-none' : '' }}">
+                    <label class="form-label small fw-semibold">4x6 Sheet (₹)</label>
                     <input type="number" step="0.01" min="0" name="price_per_sheet_4x6" class="form-control form-control-sm" value="{{ $passportConfig['price_per_sheet']['4x6'] ?? 20 }}">
                 </div>
-                <div class="col-md-2 col-6">
-                    <label class="form-label small fw-semibold">Per Photo Rate (₹)</label>
-                    <input type="number" step="0.01" min="0" name="price_per_photo" class="form-control form-control-sm" value="{{ $passportConfig['price_per_photo'] ?? 5 }}" required>
+                <div class="col-md-2 col-6 passport-per-photo-rate-field {{ $billingMode === 'per_sheet' ? 'd-none' : '' }}">
+                    <label class="form-label small fw-semibold">Per Photo (₹)</label>
+                    <input type="number" step="0.01" min="0" name="price_per_photo" class="form-control form-control-sm" value="{{ $passportConfig['price_per_photo'] ?? 5 }}">
                 </div>
                 <div class="col-md-2 col-6">
-                    <label class="form-label small fw-semibold">Aadhar / PAN Sheet (₹)</label>
-                    <input type="number" step="0.01" min="0" name="id_card_price" class="form-control form-control-sm" value="{{ $passportConfig['id_card_price'] ?? 20 }}" required>
+                    <label class="form-label small fw-semibold">ID Sheet (₹)</label>
+                    <input type="number" step="0.01" min="0" name="id_card_price" class="form-control form-control-sm" value="{{ $idCardRateVal }}" placeholder="Normal B/W or Color" title="Leave blank to apply normal A4 B/W or Color price">
                 </div>
             </div>
+
+            <div class="mt-3 p-3 rounded-3 bg-light border">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div class="small">
+                        <span class="fw-semibold text-dark"><i class="bi bi-sliders me-1 text-primary"></i>Sheet Counts &amp; Layout:</span>
+                        <span class="badge {{ $passportEnabled ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-secondary' }} ms-1" id="passportPaperStatusBadge">
+                            {{ $passportEnabled ? 'Passport Enabled' : 'Passport Off' }}
+                        </span>
+                        @if(!empty($activeSizeBadges))
+                            <span class="text-muted ms-1">{{ implode(' • ', $activeSizeBadges) }}</span>
+                        @endif
+                    </div>
+                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" data-bs-toggle="collapse" data-bs-target="#passportSizesCollapse">
+                        Customize Counts &amp; Layout (Optional)
+                    </button>
+                </div>
+                <div class="collapse mt-3" id="passportSizesCollapse">
+                    <div class="row g-2 align-items-end">
+                        <div class="col-md-6 col-12">
+                            <label class="form-label small fw-semibold mb-1">A4 Photo Counts</label>
+                            <input type="text" name="passport_a4_counts" id="passportA4CountsInput" class="form-control form-control-sm" value="{{ $a4CountsVal }}" placeholder="6,12,18,24,30,36,42">
+                        </div>
+                        <div class="col-md-6 col-12">
+                            <label class="form-label small fw-semibold mb-1">4x6 Photo Counts</label>
+                            <input type="text" name="passport_4x6_counts" id="passport4x6CountsInput" class="form-control form-control-sm" value="{{ $c4x6Val }}" placeholder="4,8">
+                        </div>
+
+                        <div class="col-md-2 col-4 mt-2">
+                            <label class="form-label small fw-semibold mb-1">Width (mm)</label>
+                            <input type="number" step="0.5" min="20" max="100" name="photo_width_mm" class="form-control form-control-sm" value="{{ $passportConfig['photo_width_mm'] ?? 35 }}">
+                        </div>
+                        <div class="col-md-2 col-4 mt-2">
+                            <label class="form-label small fw-semibold mb-1">Height (mm)</label>
+                            <input type="number" step="0.5" min="20" max="120" name="photo_height_mm" class="form-control form-control-sm" value="{{ $passportConfig['photo_height_mm'] ?? 45 }}">
+                        </div>
+                        <div class="col-md-2 col-4 mt-2">
+                            <label class="form-label small fw-semibold mb-1">Photos / Row</label>
+                            <input type="number" min="0" max="20" name="photos_per_row" id="passportPhotosPerRowInput" class="form-control form-control-sm" value="{{ $passportConfig['photos_per_row'] ?? ($currentPaperMode === '4x6' ? 4 : 6) }}" title="6 for A4, 4 for 4x6, 0 = Auto-Fit">
+                        </div>
+                        <div class="col-md-2 col-4 mt-2">
+                            <label class="form-label small fw-semibold mb-1">Spacing (mm)</label>
+                            <input type="number" step="0.5" min="0" max="20" name="spacing_mm" class="form-control form-control-sm" value="{{ $passportConfig['spacing_mm'] ?? 2 }}">
+                        </div>
+                        <div class="col-md-2 col-4 mt-2">
+                            <label class="form-label small fw-semibold mb-1">Margin (mm)</label>
+                            <input type="number" step="0.5" min="1" max="30" name="margin_mm" class="form-control form-control-sm" value="{{ $passportConfig['margin_mm'] ?? 3 }}">
+                        </div>
+                        <div class="col-md-2 col-4 mt-2">
+                            <label class="form-label small fw-semibold mb-1">Cut Gap (mm)</label>
+                            <input type="number" step="0.5" min="0" max="10" name="cutting_gap_mm" class="form-control form-control-sm" value="{{ $passportConfig['cutting_gap_mm'] ?? 2 }}">
+                        </div>
+                    </div>
+                    <div class="small text-muted mt-2">
+                        Selecting <strong>A4 Paper</strong> auto-sets <code>6,12,18,24,30,36,42</code> (6 per row). Selecting <strong>4x6 Photo Paper</strong> auto-sets <code>4,8</code> (4 per row).
+                    </div>
+                </div>
+            </div>
+
+            <div class="mt-3 p-3 rounded-3 border bg-light" id="passportBulkSlabsBox">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                    <span class="small fw-bold text-primary"><i class="bi bi-layers-half me-1"></i>Passport Photo Bulk Slabs (Optional)</span>
+                    <button type="button" id="addPassportBulkTierBtn" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size: 0.72rem;">
+                        <i class="bi bi-plus-lg me-1"></i>Add Bulk Slab
+                    </button>
+                </div>
+                <div id="passportBulkTiersContainer" class="row g-2"></div>
+                <div class="text-muted mt-2" id="passportBulkHint" style="font-size: 0.72rem;">
+                    Bulk slabs apply on total photo count: e.g. <strong>12+</strong> photos → <strong>₹4</strong>/photo, <strong>24+</strong> photos → <strong>₹3</strong>/photo.
+                </div>
+            </div>
+
+            <script>
+                (function () {
+                    const pBulkContainer = document.getElementById('passportBulkTiersContainer');
+                    const pBulkAddBtn = document.getElementById('addPassportBulkTierBtn');
+                    const pBulkHint = document.getElementById('passportBulkHint');
+                    let pBulkIdx = 0;
+
+                    function addPassportBulkRow(minVal = '', priceVal = '') {
+                        if (!pBulkContainer) return;
+                        const col = document.createElement('div');
+                        col.className = 'col-md-4 col-sm-6 passport-bulk-row';
+                        col.innerHTML = `
+                            <div class="row g-1 align-items-center">
+                                <div class="col-5">
+                                    <div class="input-group input-group-sm">
+                                        <input type="number" step="1" min="2" max="10000" name="passport_bulk_tiers[${pBulkIdx}][min_qty]" class="form-control form-control-sm" placeholder="12" value="${minVal}">
+                                        <span class="input-group-text">+</span>
+                                    </div>
+                                </div>
+                                <div class="col-5">
+                                    <div class="input-group input-group-sm">
+                                        <span class="input-group-text">₹</span>
+                                        <input type="number" step="0.01" min="0" max="2000" name="passport_bulk_tiers[${pBulkIdx}][price]" class="form-control form-control-sm" placeholder="4.00" value="${priceVal}">
+                                    </div>
+                                </div>
+                                <div class="col-2 text-end">
+                                    <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 remove-p-tier-btn" title="Remove slab">&times;</button>
+                                </div>
+                            </div>
+                        `;
+                        col.querySelector('.remove-p-tier-btn').addEventListener('click', () => col.remove());
+                        pBulkContainer.appendChild(col);
+                        pBulkIdx++;
+                    }
+
+                    const existingPassportBulk = @json($passportConfig['bulk_tiers'] ?? []);
+                    if (Array.isArray(existingPassportBulk) && existingPassportBulk.length > 0) {
+                        existingPassportBulk.forEach(t => addPassportBulkRow(t.min_qty ?? '', t.price ?? ''));
+                    }
+                    pBulkAddBtn?.addEventListener('click', () => addPassportBulkRow('', ''));
+
+                    function syncPassportBillingFields() {
+                        const mode = document.getElementById('passportBillingMode')?.value || 'per_sheet';
+                        document.querySelectorAll('.passport-sheet-rate-field').forEach(el => el.classList.toggle('d-none', mode === 'per_photo'));
+                        document.querySelectorAll('.passport-per-photo-rate-field').forEach(el => el.classList.toggle('d-none', mode !== 'per_photo'));
+                        if (pBulkHint) {
+                            pBulkHint.innerHTML = mode === 'per_photo'
+                                ? 'Bulk slabs apply on total photo count: e.g. <strong>12+</strong> photos → <strong>₹4</strong>/photo, <strong>24+</strong> photos → <strong>₹3</strong>/photo.'
+                                : 'Bulk slabs apply on total photo count: e.g. <strong>12+</strong> photos → <strong>₹25</strong>/sheet, <strong>24+</strong> photos → <strong>₹20</strong>/sheet.';
+                        }
+                    }
+                    syncPassportBillingFields();
+                    document.getElementById('passportBillingMode')?.addEventListener('change', syncPassportBillingFields);
+                })();
+
+                document.getElementById('passportPaperMode')?.addEventListener('change', function () {
+                    const a4El = document.getElementById('passportA4CountsInput');
+                    const p4x6El = document.getElementById('passport4x6CountsInput');
+                    const rowEl = document.getElementById('passportPhotosPerRowInput');
+                    if (this.value === 'a4') {
+                        if (a4El && !a4El.value.trim()) a4El.value = '6,12,18,24,30,36,42';
+                        if (p4x6El) p4x6El.value = '';
+                        if (rowEl) rowEl.value = '6';
+                    } else if (this.value === '4x6') {
+                        if (a4El) a4El.value = '';
+                        if (p4x6El && !p4x6El.value.trim()) p4x6El.value = '4,8';
+                        if (rowEl) rowEl.value = '4';
+                    } else if (this.value === 'both') {
+                        if (a4El && !a4El.value.trim()) a4El.value = '6,12,18,24,30,36,42';
+                        if (p4x6El && !p4x6El.value.trim()) p4x6El.value = '4,8';
+                        if (rowEl) rowEl.value = '6';
+                    }
+                });
+            </script>
+
             <div class="d-flex flex-wrap justify-content-between align-items-center mt-3 gap-2">
                 <small class="text-muted">Tip: Choose <strong>Per Sheet</strong> for a fixed sheet rate, or <strong>Per Photo</strong> to multiply rate by selected photo count. Aadhar/PAN always prints Front + Back on 1 A4 sheet.</small>
                 <button type="submit" class="btn btn-pk-primary btn-sm px-3 fw-semibold">Save Passport &amp; ID Rates</button>

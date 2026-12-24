@@ -141,6 +141,8 @@ class AgentController extends Controller
             }
         });
 
+        $this->routingService->reconcileWaitingJobsOnPrinterOnline($shop);
+
         return response()->json([
             'success' => true,
             'message' => 'Print agent connected.',
@@ -192,6 +194,7 @@ class AgentController extends Controller
             'created_at' => now(),
         ]);
 
+        $printerRecovered = false;
         foreach ($validated['printers_snapshot'] ?? [] as $snap) {
             if (!empty($snap['name']) && !empty($snap['status'])) {
                 $printer = Printer::where('shop_id', $shop->id)
@@ -203,6 +206,9 @@ class AgentController extends Controller
                 if ($printer) {
                     $prev = $printer->status;
                     $printer->update(['status' => $snap['status']]);
+                    if ($prev !== Printer::STATUS_ONLINE && $snap['status'] === Printer::STATUS_ONLINE) {
+                        $printerRecovered = true;
+                    }
                     if ($prev !== Printer::STATUS_OFFLINE && $snap['status'] === Printer::STATUS_OFFLINE) {
                         Notification::create([
                             'user_id' => $shop->owner_id,
@@ -214,6 +220,17 @@ class AgentController extends Controller
                     }
                 }
             }
+        }
+
+        if (
+            $printerRecovered
+            || PrintJob::where('shop_id', $shop->id)
+                ->where('status', PrintJob::STATUS_QUEUED)
+                ->where('waiting_for_printer', true)
+                ->where('awaiting_confirmation', false)
+                ->exists()
+        ) {
+            $this->routingService->reconcileWaitingJobsOnPrinterOnline($shop);
         }
 
         $this->metricService->recalculateForShop($shop);
@@ -238,6 +255,7 @@ class AgentController extends Controller
                 'server_time' => now()->toIso8601String(),
                 'pending_cash_count' => $pendingCashCount,
                 'pending_cash_orders' => $pendingCashOrders,
+                'waiting_confirmations' => $this->formatWaitingConfirmationsForAgent($shop),
                 'broadcast' => AgentBroadcast::resolveForShop($shop),
             ],
         ]);
@@ -524,6 +542,8 @@ class AgentController extends Controller
         $jobs = PrintJob::with(['document', 'printer', 'order.items.document', 'shop'])
             ->where('shop_id', $shop->id)
             ->where('status', PrintJob::STATUS_QUEUED)
+            ->where('waiting_for_printer', false)
+            ->where('awaiting_confirmation', false)
             ->whereDoesntHave('duplexJob', fn ($dq) => $dq->where('duplex_mode', DuplexProfile::MODE_MANUAL))
             ->whereHas('order', function ($q) use ($autoPrint) {
                 $q->where('payment_status', 'paid')
@@ -536,13 +556,36 @@ class AgentController extends Controller
             ->orderBy('id')
             ->limit(20)
             ->get()
-            ->filter(fn (PrintJob $job) => $authService->canDispatchPrintJob($job, $license))
+            ->filter(function (PrintJob $job) use ($authService, $license): bool {
+                if (!$authService->canDispatchPrintJob($job, $license)) {
+                    return false;
+                }
+                if ($job->printer_id !== null) {
+                    $p = $job->printer;
+                    if (!$p || !$p->is_enabled || in_array($p->status, [Printer::STATUS_OFFLINE, Printer::STATUS_ERROR], true)) {
+                        $queuedAt = $job->queued_at ?? $job->created_at;
+                        if ($queuedAt && $queuedAt->gte(now()->subMinutes(PrintJob::AUTO_RECOVER_MAX_AGE_MINUTES))) {
+                            $reassigned = $this->routingService->reassignWithFallback($job, 'Assigned printer is offline.');
+                            if ($reassigned) {
+                                $job->setRelation('printer', $reassigned);
+                                $job->printer_id = $reassigned->id;
+                                return true;
+                            }
+                        } else {
+                            $job->update(['awaiting_confirmation' => true]);
+                        }
+                        return false;
+                    }
+                }
+                return true;
+            })
             ->values()
             ->map(fn (PrintJob $job) => [
                 'id' => $job->id,
                 'job_uid' => $job->job_uid,
                 'order_number' => $job->order?->order_number,
                 'printer_name' => $job->printer?->name,
+                'strict_printer' => $job->printer_id !== null,
                 'pages_count' => $job->pages_count,
                 'copies' => $job->copies,
                 'configuration' => $job->configuration,
@@ -565,12 +608,166 @@ class AgentController extends Controller
             ->whereNotIn('status', ['cancelled', 'rejected', 'refunded'])
             ->count();
 
+        $waitingConfirmationCount = PrintJob::where('shop_id', $shop->id)
+            ->where('status', PrintJob::STATUS_QUEUED)
+            ->where('awaiting_confirmation', true)
+            ->count();
+
         return response()->json([
             'success' => true,
             'data' => $jobs,
             'meta' => [
                 'pending_duplex_count' => $pendingDuplexCount,
                 'pending_cash_count' => $pendingCashCount,
+                'waiting_confirmation_count' => $waitingConfirmationCount,
+            ],
+        ]);
+    }
+
+    /**
+     * Format waiting (>5 min) jobs needing shopkeeper confirmation on Windows Agent.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function formatWaitingConfirmationsForAgent(Shop $shop): array
+    {
+        $waiting = PrintJob::with(['order', 'document'])
+            ->where('shop_id', $shop->id)
+            ->where('status', PrintJob::STATUS_QUEUED)
+            ->where('awaiting_confirmation', true)
+            ->orderBy('id')
+            ->limit(10)
+            ->get();
+
+        if ($waiting->isEmpty()) {
+            return [];
+        }
+
+        $onlinePrinters = Printer::with('capabilities')
+            ->where('shop_id', $shop->id)
+            ->where('is_enabled', true)
+            ->whereNotIn('status', [Printer::STATUS_OFFLINE, Printer::STATUS_ERROR])
+            ->orderBy('name')
+            ->get()
+            ->map(fn (Printer $p) => [
+                'id' => $p->id,
+                'name' => $p->name,
+                'supports_color' => (bool) ($p->capabilities?->supports_color),
+            ])
+            ->values()
+            ->all();
+
+        return $waiting->map(function (PrintJob $job) use ($onlinePrinters) {
+            $queuedAt = $job->queued_at ?? $job->created_at;
+            return [
+                'id' => $job->id,
+                'job_uid' => $job->job_uid,
+                'order_number' => $job->order?->order_number,
+                'document_name' => $job->document?->original_name ?? 'Document',
+                'pages_count' => (int) $job->pages_count,
+                'copies' => (int) $job->copies,
+                'print_mode' => (string) ($job->configuration['print_mode'] ?? 'bw'),
+                'wait_minutes' => $queuedAt ? max(1, (int) $queuedAt->diffInMinutes(now())) : 5,
+                'online_printers' => $onlinePrinters,
+            ];
+        })->values()->all();
+    }
+
+    public function confirmWaitingJob(Request $request, PrintJob $job): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        if ((int) $job->shop_id !== (int) $shop->id) {
+            return response()->json(['success' => false, 'message' => 'Cross-tenant job access denied.'], Response::HTTP_FORBIDDEN);
+        }
+
+        $validated = $request->validate([
+            'printer_id' => ['nullable', 'integer'],
+        ]);
+
+        $targetPrinter = null;
+        if (!empty($validated['printer_id'])) {
+            $targetPrinter = Printer::where('shop_id', $shop->id)
+                ->where('id', (int) $validated['printer_id'])
+                ->where('is_enabled', true)
+                ->whereNotIn('status', [Printer::STATUS_OFFLINE, Printer::STATUS_ERROR])
+                ->first();
+            if (!$targetPrinter) {
+                return response()->json(['success' => false, 'message' => 'Selected printer is offline or unavailable.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+        }
+
+        $assigned = $this->routingService->confirmAndPrintWaitingJob($job, $targetPrinter);
+        if (!$assigned) {
+            return response()->json(['success' => false, 'message' => 'No compatible online printer is currently available.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => "Job {$job->job_uid} queued on {$assigned->name}.",
+            'data' => [
+                'job_uid' => $job->job_uid,
+                'printer_name' => $assigned->name,
+                'waiting_confirmations' => $this->formatWaitingConfirmationsForAgent($shop),
+            ],
+        ]);
+    }
+
+    public function markJobCompletedManually(Request $request, PrintJob $job): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        if ((int) $job->shop_id !== (int) $shop->id) {
+            return response()->json(['success' => false, 'message' => 'Cross-tenant job access denied.'], Response::HTTP_FORBIDDEN);
+        }
+
+        if (in_array($job->status, [PrintJob::STATUS_COMPLETED, PrintJob::STATUS_CANCELLED], true)) {
+            return response()->json(['success' => false, 'message' => "Job is already {$job->status}."], Response::HTTP_CONFLICT);
+        }
+
+        $this->routingService->markPrintedManually($job, 'Marked as printed manually from Windows Agent.');
+
+        return response()->json([
+            'success' => true,
+            'message' => "Job {$job->job_uid} marked as completed.",
+            'data' => [
+                'job_uid' => $job->job_uid,
+                'waiting_confirmations' => $this->formatWaitingConfirmationsForAgent($shop),
+            ],
+        ]);
+    }
+
+    public function cancelWaitingJob(Request $request, PrintJob $job): JsonResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        if ((int) $job->shop_id !== (int) $shop->id) {
+            return response()->json(['success' => false, 'message' => 'Cross-tenant job access denied.'], Response::HTTP_FORBIDDEN);
+        }
+
+        if (in_array($job->status, [PrintJob::STATUS_COMPLETED, PrintJob::STATUS_CANCELLED], true)) {
+            return response()->json(['success' => false, 'message' => "Job is already {$job->status}."], Response::HTTP_CONFLICT);
+        }
+
+        $job->update([
+            'status' => PrintJob::STATUS_CANCELLED,
+            'waiting_for_printer' => false,
+            'awaiting_confirmation' => false,
+        ]);
+
+        PrintJobLog::create([
+            'print_job_id' => $job->id,
+            'status' => PrintJob::STATUS_CANCELLED,
+            'message' => 'Waiting job cancelled from Windows Agent.',
+            'created_at' => now(),
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => "Job {$job->job_uid} cancelled.",
+            'data' => [
+                'job_uid' => $job->job_uid,
+                'waiting_confirmations' => $this->formatWaitingConfirmationsForAgent($shop),
             ],
         ]);
     }

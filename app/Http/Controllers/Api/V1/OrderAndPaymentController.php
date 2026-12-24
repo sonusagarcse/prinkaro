@@ -42,7 +42,7 @@ class OrderAndPaymentController extends Controller
             'orientation' => ['nullable', 'in:portrait,landscape,auto'],
             'scaling' => ['nullable', 'in:fit_to_page,actual_size,fit_printable_area'],
             'copies' => ['required', 'integer', 'min:1', 'max:200'],
-            'photo_count_per_sheet' => ['nullable', 'integer', 'min:1', 'max:36'],
+            'photo_count_per_sheet' => ['nullable', 'integer', 'min:1', 'max:48'],
             'passport_name' => ['nullable', 'string', 'max:40'],
             'passport_dob' => ['nullable', 'string', 'max:25'],
             'photo_dimensions' => ['nullable', 'array'],
@@ -157,6 +157,35 @@ class OrderAndPaymentController extends Controller
             }
         }
 
+        if ($paymentMode === Order::MODE_ONLINE) {
+            /** @var \App\Services\SmartPrinterRoutingService $routingService */
+            $routingService = app(\App\Services\SmartPrinterRoutingService::class);
+            $missingModes = [];
+            foreach ($orderEntries as $splitEntry) {
+                $cfg = $splitEntry['config'] ?? $validated;
+                if (!$routingService->hasCompatibleOnlinePrinter($shop, $cfg)) {
+                    $modeLabel = match ($cfg['print_mode'] ?? 'bw') {
+                        'color' => 'Color',
+                        'grayscale' => 'Grayscale',
+                        default => 'B&W',
+                    };
+                    if (($cfg['print_side'] ?? 'single') === 'double') {
+                        $modeLabel .= ' (Double-Sided)';
+                    }
+                    $missingModes[$modeLabel] = true;
+                }
+            }
+
+            if (!empty($missingModes)) {
+                return response()->json([
+                    'success' => false,
+                    'printer_offline' => true,
+                    'unavailable_modes' => array_keys($missingModes),
+                    'message' => 'No compatible online printer for ' . implode(' + ', array_keys($missingModes)) . ' right now. Please switch print mode, ask the shopkeeper to turn ON the printer' . ($cashOn ? ', or pay Cash at counter.' : '.'),
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+        }
+
         if ($paymentMode === Order::MODE_CASH) {
             $order = $this->cashOrderService->createCashOrder(
                 $shop,
@@ -223,7 +252,7 @@ class OrderAndPaymentController extends Controller
 
     public function showOrder(string $orderNumber): JsonResponse
     {
-        $order = Order::with(['items.settings', 'printJobs', 'invoice'])
+        $order = Order::with(['items.settings', 'printJobs.printer', 'invoice'])
             ->where('order_number', $orderNumber)
             ->firstOrFail();
 
@@ -246,6 +275,9 @@ class OrderAndPaymentController extends Controller
                     'status' => $j->status,
                     'pages_count' => $j->pages_count,
                     'copies' => $j->copies,
+                    'waiting_for_printer' => (bool) $j->waiting_for_printer,
+                    'awaiting_confirmation' => (bool) $j->awaiting_confirmation,
+                    'printer_name' => $j->printer?->name,
                     'failure_reason' => $j->failure_reason,
                 ]),
             ],

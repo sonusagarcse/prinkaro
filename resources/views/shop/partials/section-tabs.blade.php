@@ -5,8 +5,8 @@
     $canManageStaff = $navShop && auth()->user()->can('manageStaff', $navShop);
     $canUpdateShop = $navShop && auth()->user()->can('update', $navShop);
 
-    if (request()->routeIs('shop.cash-orders.*', 'shop.queue.*', 'shop.orders.*')) {
-        $tabGroup = 'Orders & Print Queue';
+    if (request()->routeIs('shop.cash-orders.*', 'shop.orders.*')) {
+        $tabGroup = 'Orders';
         $pendingCashBadgeCount = $navShop
             ? \App\Models\Order::where('shop_id', $navShop->id)
                 ->where('payment_mode', \App\Models\Order::MODE_CASH)
@@ -21,12 +21,6 @@
                 'url' => route('shop.cash-orders.pending'),
                 'active' => request()->routeIs('shop.cash-orders.*'),
                 'badge' => $pendingCashBadgeCount > 0 ? $pendingCashBadgeCount : null,
-            ],
-            [
-                'label' => 'Live Print Queue',
-                'icon' => 'bi-list-check',
-                'url' => route('shop.queue.index'),
-                'active' => request()->routeIs('shop.queue.*'),
             ],
             [
                 'label' => 'All Orders',
