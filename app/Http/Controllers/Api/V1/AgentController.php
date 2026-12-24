@@ -536,6 +536,12 @@ class AgentController extends Controller
         $this->touchAgentPresence($shop, $device);
         $shop->loadMissing('settings');
 
+        $currentAgentId = $device
+            ? PrintAgent::where('shop_id', $shop->id)
+                ->where('license_device_id', $device->id)
+                ->value('id')
+            : null;
+
         $autoPrint = $shop->settings?->auto_print_enabled ?? true;
         $authService = app(\App\Services\PrintAuthorizationService::class);
 
@@ -556,7 +562,7 @@ class AgentController extends Controller
             ->orderBy('id')
             ->limit(20)
             ->get()
-            ->filter(function (PrintJob $job) use ($authService, $license): bool {
+            ->filter(function (PrintJob $job) use ($authService, $license, $currentAgentId): bool {
                 if (!$authService->canDispatchPrintJob($job, $license)) {
                     return false;
                 }
@@ -569,11 +575,16 @@ class AgentController extends Controller
                             if ($reassigned) {
                                 $job->setRelation('printer', $reassigned);
                                 $job->printer_id = $reassigned->id;
-                                return true;
+                            } else {
+                                return false;
                             }
                         } else {
                             $job->update(['awaiting_confirmation' => true]);
+                            return false;
                         }
+                    }
+                    $assignedPrinter = $job->printer;
+                    if ($currentAgentId && $assignedPrinter && $assignedPrinter->print_agent_id && (int) $assignedPrinter->print_agent_id !== (int) $currentAgentId) {
                         return false;
                     }
                 }
@@ -783,6 +794,19 @@ class AgentController extends Controller
             return response()->json(['success' => false, 'message' => 'Cross-tenant job access denied.'], Response::HTTP_FORBIDDEN);
         }
 
+        $job->loadMissing('printer');
+        $currentAgentId = $device
+            ? PrintAgent::where('shop_id', $shop->id)
+                ->where('license_device_id', $device->id)
+                ->value('id')
+            : null;
+        if ($currentAgentId && $job->printer && $job->printer->print_agent_id && (int) $job->printer->print_agent_id !== (int) $currentAgentId) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This print job is assigned to a printer on another PC.',
+            ], Response::HTTP_CONFLICT);
+        }
+
         $license = $request->attributes->get('current_license');
         $authService = app(\App\Services\PrintAuthorizationService::class);
 
@@ -916,6 +940,19 @@ class AgentController extends Controller
 
         if ((int) $job->shop_id !== (int) $shop->id) {
             return response()->json(['success' => false, 'message' => 'Cross-tenant job access denied.'], Response::HTTP_FORBIDDEN);
+        }
+
+        $job->loadMissing('printer');
+        $currentAgentId = $device
+            ? PrintAgent::where('shop_id', $shop->id)
+                ->where('license_device_id', $device->id)
+                ->value('id')
+            : null;
+        if ($currentAgentId && $job->printer && $job->printer->print_agent_id && (int) $job->printer->print_agent_id !== (int) $currentAgentId) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This print job is assigned to a printer on another PC.',
+            ], Response::HTTP_CONFLICT);
         }
 
         if ($job->device_id !== null && (int) $job->device_id !== (int) $device->id) {

@@ -381,4 +381,112 @@ class OfflinePrinterRecoveryAndCheckoutTest extends TestCase
             ->assertSee('PJ-REROUTE-1')
             ->assertSee('PJ-MANUAL-2');
     }
+
+    public function test_multi_pc_agents_receive_only_jobs_for_their_own_connected_printers(): void
+    {
+        $ownerRole = Role::where('slug', Role::SHOP_OWNER)->firstOrFail();
+        $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+        $shop = Shop::create([
+            'owner_id' => $owner->id,
+            'name' => 'Multi PC Hub',
+            'mobile' => '9876543277',
+            'address' => 'Test Road',
+            'city' => 'Gaya',
+            'district' => 'Gaya',
+            'state' => 'Bihar',
+            'pin_code' => '824206',
+            'status' => Shop::STATUS_ACTIVE,
+            'qr_enabled' => true,
+        ]);
+        ShopSetting::create(['shop_id' => $shop->id, 'online_payment_enabled' => true]);
+
+        $plan = LicensePlan::where('max_devices', '>=', 2)->orderByDesc('max_printers')->firstOrFail();
+        $licenseService = app(LicenseService::class);
+        $issued = $licenseService->issueLicense($shop, $plan, 'monthly');
+        $act1 = $licenseService->activateDevice($issued['plain_key'], 'WIN-PC-01', 'Counter PC 1');
+        $act2 = $licenseService->activateDevice($issued['plain_key'], 'WIN-PC-02', 'Counter PC 2');
+
+        $headers1 = ['X-Device-UID' => 'WIN-PC-01', 'X-Device-Token' => $act1['device_token']];
+        $headers2 = ['X-Device-UID' => 'WIN-PC-02', 'X-Device-Token' => $act2['device_token']];
+
+        $this->withHeaders($headers1)->postJson('/api/v1/agent/connect', [
+            'agent_name' => 'Counter PC 1',
+            'version' => '1.1.2',
+            'printers' => [
+                ['name' => 'PC1 BW Printer', 'is_default' => true, 'status' => Printer::STATUS_ONLINE, 'supports_color' => false],
+            ],
+        ])->assertStatus(200);
+
+        $this->withHeaders($headers2)->postJson('/api/v1/agent/connect', [
+            'agent_name' => 'Counter PC 2',
+            'version' => '1.1.2',
+            'printers' => [
+                ['name' => 'PC2 Color Printer', 'is_default' => false, 'status' => Printer::STATUS_ONLINE, 'supports_color' => true],
+            ],
+        ])->assertStatus(200);
+
+        $p1 = Printer::where('shop_id', $shop->id)->where('name', 'PC1 BW Printer')->firstOrFail();
+        $p2 = Printer::where('shop_id', $shop->id)->where('name', 'PC2 Color Printer')->firstOrFail();
+        $p2->update(['is_enabled' => true]);
+
+        $doc = Document::create([
+            'shop_id' => $shop->id,
+            'original_name' => 'multi.pdf',
+            'stored_path' => 'private/multi.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size_bytes' => 1000,
+            'file_hash' => hash('sha256', 'multi'),
+            'page_count' => 2,
+        ]);
+
+        $order = Order::create([
+            'shop_id' => $shop->id,
+            'order_number' => 'PK-MPC-001',
+            'subtotal_amount' => 20,
+            'total_amount' => 20,
+            'currency' => 'INR',
+            'payment_status' => 'paid',
+            'print_authorized' => true,
+            'approval_status' => Order::APPROVAL_APPROVED,
+            'status' => 'paid',
+        ]);
+
+        $jobOnPc1 = PrintJob::create([
+            'shop_id' => $shop->id,
+            'order_id' => $order->id,
+            'printer_id' => $p1->id,
+            'document_id' => $doc->id,
+            'job_uid' => 'PJ-MPC-1',
+            'status' => PrintJob::STATUS_QUEUED,
+            'pages_count' => 2,
+            'copies' => 1,
+            'queued_at' => now(),
+        ]);
+        $jobOnPc2 = PrintJob::create([
+            'shop_id' => $shop->id,
+            'order_id' => $order->id,
+            'printer_id' => $p2->id,
+            'document_id' => $doc->id,
+            'job_uid' => 'PJ-MPC-2',
+            'status' => PrintJob::STATUS_QUEUED,
+            'pages_count' => 2,
+            'copies' => 1,
+            'queued_at' => now(),
+        ]);
+
+        // PC 1 only receives PJ-MPC-1; PC 2 only receives PJ-MPC-2
+        $this->withHeaders($headers1)->getJson('/api/v1/agent/jobs')
+            ->assertStatus(200)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.job_uid', 'PJ-MPC-1');
+
+        $this->withHeaders($headers2)->getJson('/api/v1/agent/jobs')
+            ->assertStatus(200)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.job_uid', 'PJ-MPC-2');
+
+        // PC 1 cannot accept PC 2's job
+        $this->withHeaders($headers1)->postJson("/api/v1/agent/jobs/{$jobOnPc2->id}/accept")
+            ->assertStatus(409);
+    }
 }
