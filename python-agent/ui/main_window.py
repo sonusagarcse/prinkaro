@@ -1429,12 +1429,40 @@ class MainWindow(QMainWindow):
         )
         if reply != QMessageBox.Yes:
             return
-        self.license_mgr.deactivate()
+        self.deact_btn.setEnabled(False)
+        self.deact_btn.setText("Deactivating...")
+        try:
+            server_ok, server_error = self.license_mgr.deactivate()
+        finally:
+            self.deact_btn.setEnabled(True)
+            self.deact_btn.setText("Deactivate Device")
+
+        # Reset UI & worker transient state cleanly so no stale shop data remains
         self.shop_label.setText("EazyPrynt Agent  •  Not Activated")
+        self._on_status("Not Activated")
+        self._on_cash_orders([], [])
+        if hasattr(self.worker, "_seen_cash_ids"):
+            self.worker._seen_cash_ids = None
+        if hasattr(self.worker, "_last_cash_signature"):
+            self.worker._last_cash_signature = None
+        if hasattr(self.worker, "_dashboard_active"):
+            self.worker._dashboard_active = False
+        self._dashboard_active_flag = False
+        self._refresh_tray_tooltip()
         self.key_input.clear()
         self.key_input.setModified(False)
         self._sync_license_key_display()
-        QMessageBox.information(self, "Deactivated", "Device deactivated from license.")
+
+        if server_ok:
+            QMessageBox.information(self, "Deactivated", "Device deactivated from license successfully.")
+        else:
+            detail = f"\n\nServer note: {server_error}" if server_error else ""
+            QMessageBox.warning(
+                self,
+                "Deactivated Locally",
+                "Device has been deactivated on this PC, but the server could not be reached to release the seat.\n"
+                "Please revoke this device from your Shop Dashboard → License page if needed." + detail,
+            )
 
     def _save_default_printer(self) -> None:
         selected = str(self.default_printer_combo.currentData() or self.default_printer_combo.currentText() or "").strip()

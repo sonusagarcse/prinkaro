@@ -392,4 +392,32 @@
         </div>
     </div>
 </section>
+<script>
+(function () {
+    document.addEventListener('click', function (e) {
+        const link = e.target.closest('a[href*="/download/print-agent"], a[href*="/download/shop-app/apk"]');
+        if (!link) return;
+        if (link.dataset.pkDownloading === '1') {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+        }
+        link.dataset.pkDownloading = '1';
+        link.dataset.pkOrigHtml = link.innerHTML;
+        link.setAttribute('aria-disabled', 'true');
+        link.style.pointerEvents = 'none';
+        link.style.opacity = '0.78';
+        link.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span><span>Downloading...</span>';
+    });
+    window.addEventListener('pageshow', function () {
+        document.querySelectorAll('a[data-pk-downloading="1"]').forEach(function (link) {
+            delete link.dataset.pkDownloading;
+            link.removeAttribute('aria-disabled');
+            link.style.pointerEvents = '';
+            link.style.opacity = '';
+            if (link.dataset.pkOrigHtml) link.innerHTML = link.dataset.pkOrigHtml;
+        });
+    });
+})();
+</script>
 @endsection

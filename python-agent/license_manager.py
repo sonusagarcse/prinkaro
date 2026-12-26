@@ -283,7 +283,9 @@ class LicenseManager:
             self.api.device_token = new_token
         return new_token
 
-    def deactivate(self) -> None:
+    def deactivate(self) -> tuple[bool, str]:
+        server_ok = False
+        server_error = ""
         try:
             if self.is_activated():
                 try:
@@ -295,9 +297,14 @@ class LicenseManager:
                         "deactivate",
                     )
                     self.api.deactivate_license(challenge_id=chl["challenge_id"], signature=sig)
-                except Exception:
+                    server_ok = True
+                except Exception as exc:
                     # Fallback if server/key state differs
-                    self.api.deactivate_license()
+                    try:
+                        self.api.deactivate_license()
+                        server_ok = True
+                    except Exception as fallback_exc:
+                        server_error = str(fallback_exc or exc)
         finally:
             self.config.device_token = ""
             self.config.license_code = ""
@@ -307,3 +314,5 @@ class LicenseManager:
             self.config.offline_lease = {}
             self.config.save()
             self.api.device_token = ""
+
+        return server_ok, server_error

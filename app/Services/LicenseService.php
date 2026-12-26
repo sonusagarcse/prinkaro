@@ -433,7 +433,13 @@ class LicenseService
         $device->update([
             'status' => LicenseDevice::STATUS_DEACTIVATED,
             'token_expires_at' => now(),
+            'certificate_signature' => null,
+            'certificate_payload' => null,
         ]);
+
+        // Immediately mark the linked print agent offline so checkout & analytics reflect reality
+        \App\Models\PrintAgent::where('license_device_id', $device->id)
+            ->update(['status' => \App\Models\PrintAgent::STATUS_OFFLINE]);
 
         LicenseActivation::create([
             'license_id' => $device->license_id,
