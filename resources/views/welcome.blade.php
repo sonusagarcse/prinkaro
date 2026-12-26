@@ -1807,6 +1807,13 @@
         link.style.pointerEvents = 'none';
         link.style.opacity = '0.78';
         link.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span><span>Downloading...</span>';
+        setTimeout(function () {
+            delete link.dataset.pkDownloading;
+            link.removeAttribute('aria-disabled');
+            link.style.pointerEvents = '';
+            link.style.opacity = '';
+            if (link.dataset.pkOrigHtml) link.innerHTML = link.dataset.pkOrigHtml;
+        }, 3500);
     });
     window.addEventListener('pageshow', function () {
         document.querySelectorAll('a[data-pk-downloading="1"]').forEach(function (link) {
