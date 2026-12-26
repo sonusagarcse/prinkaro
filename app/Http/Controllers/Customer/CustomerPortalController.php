@@ -17,9 +17,9 @@ class CustomerPortalController extends Controller
     {
     }
 
-    public function show(string $slug): View|Response
+    public function show(Request $request, string $slug): View|Response
     {
-        $shop = Shop::with(['settings', 'printers.capabilities'])
+        $shop = Shop::with(['settings', 'printers.capabilities', 'printers.duplexProfile'])
             ->where('slug', $slug)
             ->firstOrFail();
 
@@ -55,12 +55,18 @@ class CustomerPortalController extends Controller
             return view('customer.shop-closed', compact('shop', 'shopHours', 'openTimeFormatted', 'closeTimeFormatted'));
         }
 
-        $shop->increment('qr_scans_count');
-        $this->pricingService->ensureDefaultRules($shop);
-
+        $scanSessionKey = 'qr_scan_counted_' . $shop->id;
+        if (!$request->session()->has($scanSessionKey)) {
+            $shop->increment('qr_scans_count');
+            $request->session()->put($scanSessionKey, true);
+        }
         $rules = $shop->pricingRules()->where('is_active', true)->get();
-        $printers = $shop->printers()->with(['capabilities', 'duplexProfile'])->where('is_enabled', true)->get();
-        $services = $shop->services()->where('is_active', true)->get();
+        if ($rules->isEmpty()) {
+            $this->pricingService->ensureDefaultRules($shop);
+            $rules = $shop->pricingRules()->where('is_active', true)->get();
+        }
+        $printers = $shop->printers->where('is_enabled', true)->values();
+        $services = collect();
 
         $hasAutoDuplex = $printers->contains(fn ($p) => (bool) ($p->capabilities?->supports_duplex));
         $hasManualDuplex = $printers->contains(fn ($p) => $p->duplexProfile && $p->duplexProfile->isManualDuplexReady());
@@ -88,7 +94,9 @@ class CustomerPortalController extends Controller
             'color_online' => $routingService->hasCompatibleOnlinePrinter($shop, ['print_mode' => 'color', 'print_side' => 'single', 'paper_size' => 'A4']),
         ];
 
-        return view('customer.portal', compact('shop', 'rules', 'printers', 'services', 'duplexAvailability', 'duplexLabel', 'duplexEta', 'gatewayEnabled', 'agentOffline', 'printerModeStatus'));
+        $modeUploadLimitsMb = \App\Models\SystemSetting::getAllMaxUploadLimits();
+
+        return view('customer.portal', compact('shop', 'rules', 'printers', 'services', 'duplexAvailability', 'duplexLabel', 'duplexEta', 'gatewayEnabled', 'agentOffline', 'printerModeStatus', 'modeUploadLimitsMb'));
     }
 
     public function passportPreview(Request $request, string $slug, PassportPhotoService $passportService): JsonResponse

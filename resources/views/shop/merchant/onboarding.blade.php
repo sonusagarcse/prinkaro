@@ -99,15 +99,19 @@
                         <div class="text-muted">Email (Masked)</div>
                         <div class="fw-semibold"><code>{{ $maskEmail($account->email) }}</code></div>
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <div class="text-muted">PAN (Masked)</div>
                         <div class="fw-semibold"><code>{{ $account->pan_masked }}</code></div>
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-3">
+                        <div class="text-muted">Aadhaar (Masked)</div>
+                        <div class="fw-semibold"><code>{{ $account->aadhaar_masked ?? 'Not Provided' }}</code></div>
+                    </div>
+                    <div class="col-md-3">
                         <div class="text-muted">Bank Account</div>
                         <div class="fw-semibold"><code>****{{ $account->bank_account_last4 }}</code></div>
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <div class="text-muted">IFSC Code (Masked)</div>
                         <div class="fw-semibold"><code>{{ $maskIfsc($account->ifsc_code) }}</code></div>
                     </div>
@@ -153,20 +157,27 @@
                             <option value="private_limited" @selected(old('business_type', $account?->business_type) === 'private_limited')>Private Limited</option>
                         </select>
                     </div>
-                    <div class="col-md-4">
-                        <label class="form-label small fw-semibold">PAN Number</label>
-                        <input type="text" name="pan" class="form-control form-control-sm" placeholder="{{ $account?->pan_masked ?? 'ABCDE1234F' }}" required>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">PAN Number *</label>
+                        <input type="text" name="pan" class="form-control form-control-sm" placeholder="{{ $account?->pan_masked ?? 'ABCDE1234F' }}" value="{{ old('pan') }}" required>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Aadhaar Number (12 Digits) *</label>
+                        <input type="text" name="aadhaar" inputmode="numeric" maxlength="14" autocomplete="off" class="form-control form-control-sm" placeholder="{{ $account?->aadhaar_masked ?? '1234 5678 9012' }}" value="{{ old('aadhaar') }}" required>
+                        @error('aadhaar')
+                            <div class="text-danger small mt-1">{{ $message }}</div>
+                        @enderror
                     </div>
                     <div class="col-md-4">
-                        <label class="form-label small fw-semibold">Bank Account Number</label>
+                        <label class="form-label small fw-semibold">Bank Account Number *</label>
                         <input type="text" name="bank_account_number" class="form-control form-control-sm" placeholder="{{ $account ? '****' . $account->bank_account_last4 : 'Account Number' }}" required>
                     </div>
                     <div class="col-md-4">
-                        <label class="form-label small fw-semibold">IFSC Code</label>
+                        <label class="form-label small fw-semibold">IFSC Code *</label>
                         <input type="text" name="ifsc_code" class="form-control form-control-sm" value="{{ old('ifsc_code', $account?->ifsc_code) }}" required>
                     </div>
-                    <div class="col-md-6">
-                        <label class="form-label small fw-semibold">Account Beneficiary Name</label>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Account Beneficiary Name *</label>
                         <input type="text" name="beneficiary_name" class="form-control form-control-sm" value="{{ old('beneficiary_name', $account?->beneficiary_name) }}" required>
                     </div>
                 </div>
@@ -193,6 +204,9 @@
                 <p class="small mb-1"><strong>Provider Account:</strong> <code>{{ $account->provider_account_id ?? 'Pending Assignment' }}</code></p>
                 @if($isApproved)
                     <p class="small mb-1"><strong>PAN:</strong> {{ $account->pan_masked }}</p>
+                    @if($account->aadhaar_masked)
+                        <p class="small mb-1"><strong>Aadhaar:</strong> {{ $account->aadhaar_masked }}</p>
+                    @endif
                     <p class="small mb-1"><strong>Bank:</strong> ****{{ $account->bank_account_last4 }} ({{ $maskIfsc($account->ifsc_code) }})</p>
                 @endif
                 <p class="small mb-0"><strong>Commission Policy:</strong> <span class="badge bg-success-subtle text-success">{{ strtoupper($account->commission_type) }}</span></p>

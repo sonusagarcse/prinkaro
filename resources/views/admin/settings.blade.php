@@ -67,8 +67,9 @@
             @if($settings->isNotEmpty())
                 @php
                     $retentionKeys = ['file_retention_minutes', 'file_retention_hours', 'audit_log_retention_days'];
-                    $retentionMap = $settings->keyBy('key');
-                    $otherSettings = $settings->reject(fn ($s) => in_array($s->key, $retentionKeys, true));
+                    $uploadLimitKeys = ['max_upload_mb_standard', 'max_upload_mb_macro', 'max_upload_mb_passport', 'max_upload_mb_id_card'];
+                    $settingsMap = $settings->keyBy('key');
+                    $otherSettings = $settings->reject(fn ($s) => in_array($s->key, array_merge($retentionKeys, $uploadLimitKeys), true));
                 @endphp
                 <hr class="my-3">
                 <h6 class="fw-bold mb-1"><i class="bi bi-clock-history text-danger me-2"></i>Data &amp; Log Auto-Cleanup Policy (Admin Only)</h6>
@@ -76,14 +77,46 @@
                 <div class="row g-3 mb-3">
                     <div class="col-sm-6">
                         <label class="form-label small fw-semibold">Document Retention (Minutes)</label>
-                        <input type="number" min="1" max="43200" name="settings[file_retention_minutes]" class="form-control form-control-sm" value="{{ $retentionMap->get('file_retention_minutes')?->value ?? 60 }}" required>
+                        <input type="number" min="1" max="43200" name="settings[file_retention_minutes]" class="form-control form-control-sm" value="{{ $settingsMap->get('file_retention_minutes')?->value ?? 60 }}" required>
                         <div class="form-text">Default: 60 minutes (1 hour). Uploaded files are deleted after expiry.</div>
                     </div>
                     <div class="col-sm-6">
                         <label class="form-label small fw-semibold">Audit Log Pruning (Days)</label>
-                        <input type="number" min="1" max="90" name="settings[audit_log_retention_days]" class="form-control form-control-sm" value="{{ $retentionMap->get('audit_log_retention_days')?->value ?? 2 }}" required>
+                        <input type="number" min="1" max="90" name="settings[audit_log_retention_days]" class="form-control form-control-sm" value="{{ $settingsMap->get('audit_log_retention_days')?->value ?? 2 }}" required>
                         <div class="form-text">Default: 2 days. Older audit logs are auto-deleted.</div>
                     </div>
+                </div>
+
+                <hr class="my-3">
+                <h6 class="fw-bold mb-1"><i class="bi bi-cloud-arrow-up text-primary me-2"></i>Max File Upload Limits per Print Mode (Admin Only)</h6>
+                <p class="text-muted small mb-3">Set maximum upload file size (1–100 MB) separately for each customer print mode.</p>
+                <div class="row g-3 mb-2">
+                    <div class="col-sm-6">
+                        <label class="form-label small fw-semibold">Standard PDF / Image (MB)</label>
+                        <input type="number" min="1" max="100" name="settings[max_upload_mb_standard]" class="form-control form-control-sm" value="{{ $settingsMap->get('max_upload_mb_standard')?->value ?? 25 }}" required>
+                        <div class="form-text">Default: 25 MB per uploaded file.</div>
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label small fw-semibold">Macro Print (MB)</label>
+                        <input type="number" min="1" max="100" name="settings[max_upload_mb_macro]" class="form-control form-control-sm" value="{{ $settingsMap->get('max_upload_mb_macro')?->value ?? 10 }}" required>
+                        <div class="form-text">Default: 10 MB per image.</div>
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label small fw-semibold">Passport Photo (MB)</label>
+                        <input type="number" min="1" max="100" name="settings[max_upload_mb_passport]" class="form-control form-control-sm" value="{{ $settingsMap->get('max_upload_mb_passport')?->value ?? 25 }}" required>
+                        <div class="form-text">Default: 25 MB per photo.</div>
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label small fw-semibold">Aadhar / PAN — ID Card (MB)</label>
+                        <input type="number" min="1" max="100" name="settings[max_upload_mb_id_card]" class="form-control form-control-sm" value="{{ $settingsMap->get('max_upload_mb_id_card')?->value ?? 10 }}" required>
+                        <div class="form-text">Default: 10 MB per front/back image.</div>
+                    </div>
+                </div>
+                <div class="alert alert-light border py-2 px-3 small text-muted mb-3">
+                    <i class="bi bi-info-circle text-primary me-1"></i>
+                    Server PHP limits: <code>upload_max_filesize = {{ $phpLimits['upload_max_filesize'] ?? ini_get('upload_max_filesize') }}</code>,
+                    <code>post_max_size = {{ $phpLimits['post_max_size'] ?? ini_get('post_max_size') }}</code>.
+                    Keep server limits &ge; the highest mode limit above.
                 </div>
 
                 @if($otherSettings->isNotEmpty())

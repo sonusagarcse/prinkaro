@@ -45,6 +45,13 @@ class SystemSetting extends Model
         );
     }
 
+    public const UPLOAD_LIMIT_DEFAULTS = [
+        'standard' => ['key' => 'max_upload_mb_standard', 'default' => 25, 'label' => 'Standard PDF / Image'],
+        'macro' => ['key' => 'max_upload_mb_macro', 'default' => 10, 'label' => 'Macro Print'],
+        'passport' => ['key' => 'max_upload_mb_passport', 'default' => 25, 'label' => 'Passport Photo'],
+        'id_card' => ['key' => 'max_upload_mb_id_card', 'default' => 10, 'label' => 'Aadhar / PAN (ID Card)'],
+    ];
+
     /**
      * Get document retention period in minutes (defaults to 60 minutes / 1 hour).
      */
@@ -57,5 +64,50 @@ class SystemSetting extends Model
 
         $hours = max(1, (int) self::getValue('file_retention_hours', 1));
         return $hours * 60;
+    }
+
+    /**
+     * Resolve max upload limit in MB for a given customer print mode.
+     */
+    public static function getMaxUploadMb(string $mode = 'standard'): int
+    {
+        $normalized = match (strtolower(trim($mode))) {
+            'pdf', 'standard' => 'standard',
+            'macro', 'macro_print' => 'macro',
+            'passport', 'passport_photo' => 'passport',
+            'id_card', 'id-card', 'aadhar_pan' => 'id_card',
+            default => 'standard',
+        };
+
+        $cfg = self::UPLOAD_LIMIT_DEFAULTS[$normalized];
+        $raw = self::getValue($cfg['key']);
+        if ($raw === null || !is_numeric($raw) || (int) $raw < 1) {
+            return (int) $cfg['default'];
+        }
+
+        return max(1, min(100, (int) $raw));
+    }
+
+    /**
+     * Get all configured per-mode upload limits in MB using a single query.
+     *
+     * @return array<string, int>
+     */
+    public static function getAllMaxUploadLimits(): array
+    {
+        $keys = array_column(self::UPLOAD_LIMIT_DEFAULTS, 'key');
+        $rows = self::whereIn('key', $keys)->pluck('value', 'key');
+
+        $limits = [];
+        foreach (self::UPLOAD_LIMIT_DEFAULTS as $mode => $cfg) {
+            $raw = $rows[$cfg['key']] ?? null;
+            if ($raw === null || !is_numeric($raw) || (int) $raw < 1) {
+                $limits[$mode] = (int) $cfg['default'];
+            } else {
+                $limits[$mode] = max(1, min(100, (int) $raw));
+            }
+        }
+
+        return $limits;
     }
 }

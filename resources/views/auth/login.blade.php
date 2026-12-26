@@ -52,7 +52,7 @@
                                 <input type="password" class="form-control" id="password" name="password" required>
                             </div>
                             <div class="mb-4 form-check">
-                                <input type="checkbox" class="form-check-input" id="remember" name="remember">
+                                <input type="checkbox" class="form-check-input" id="remember" name="remember" checked>
                                 <label class="form-check-label small" for="remember">Keep me signed in</label>
                             </div>
                             <button type="submit" class="btn btn-rose w-100 py-2">

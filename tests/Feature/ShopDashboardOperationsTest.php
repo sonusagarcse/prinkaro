@@ -160,7 +160,7 @@ class ShopDashboardOperationsTest extends TestCase
             'is_active' => true,
         ]);
 
-        // Owner sees simplified grouped sidebar and owner tabs, but no Customers or Search Print Code
+        // Owner sees simplified grouped sidebar including Customers, and no Search Print Code
         $this->actingAs($owner)->followingRedirects()->get(route('shop.dashboard'))
             ->assertOk()
             ->assertSee('Pricing &amp; Coupons', false)
@@ -168,7 +168,7 @@ class ShopDashboardOperationsTest extends TestCase
             ->assertSee('Payments &amp; Payouts', false)
             ->assertSee('Reports &amp; Reviews', false)
             ->assertDontSee('Search Print Code')
-            ->assertDontSee(url('/shop/customers'));
+            ->assertSee(url('/shop/customers'));
 
         $this->actingAs($owner)->get(route('shop.payments.index'))
             ->assertOk()
@@ -189,7 +189,7 @@ class ShopDashboardOperationsTest extends TestCase
             ->assertDontSee('Settlements &amp; Payouts', false)
             ->assertDontSee('Share Review')
             ->assertDontSee('Search Print Code')
-            ->assertDontSee(url('/shop/customers'));
+            ->assertSee(url('/shop/customers'));
 
         $this->actingAs($staff)->get(route('shop.payments.index'))
             ->assertOk()
@@ -302,9 +302,9 @@ class ShopDashboardOperationsTest extends TestCase
             ->assertOk()
             ->assertSee('sidebarPendingCashBadge');
 
-        // Customer page and Search Print Code routes are removed for both owner and staff
-        $this->actingAs($owner)->get('/shop/customers')->assertNotFound();
-        $this->actingAs($staff)->get('/shop/customers')->assertNotFound();
+        // Customer page is available for both owner and staff; Search Print Code route remains removed
+        $this->actingAs($owner)->get('/shop/customers')->assertOk();
+        $this->actingAs($staff)->get('/shop/customers')->assertOk();
         $this->actingAs($owner)->get('/shop/cash-orders/search')->assertNotFound();
         $this->actingAs($staff)->get('/shop/cash-orders/search')->assertNotFound();
     }

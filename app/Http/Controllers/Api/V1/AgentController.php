@@ -255,6 +255,7 @@ class AgentController extends Controller
                 'server_time' => now()->toIso8601String(),
                 'pending_cash_count' => $pendingCashCount,
                 'pending_cash_orders' => $pendingCashOrders,
+                'dashboard_active' => \Illuminate\Support\Facades\Cache::has("shop_dashboard_active:{$shop->id}"),
                 'waiting_confirmations' => $this->formatWaitingConfirmationsForAgent($shop),
                 'broadcast' => AgentBroadcast::resolveForShop($shop),
             ],
@@ -594,6 +595,7 @@ class AgentController extends Controller
             ->map(fn (PrintJob $job) => [
                 'id' => $job->id,
                 'job_uid' => $job->job_uid,
+                'print_code' => $job->order?->print_code,
                 'order_number' => $job->order?->order_number,
                 'printer_name' => $job->printer?->name,
                 'strict_printer' => $job->printer_id !== null,
@@ -613,11 +615,13 @@ class AgentController extends Controller
             ->whereNotIn('current_stage', [DuplexJob::STAGE_COMPLETED, DuplexJob::STAGE_CANCELLED])
             ->count();
 
-        $pendingCashCount = Order::where('shop_id', $shop->id)
+        $pendingCashBase = Order::where('shop_id', $shop->id)
             ->where('payment_mode', Order::MODE_CASH)
             ->where('approval_status', Order::APPROVAL_PENDING)
-            ->whereNotIn('status', ['cancelled', 'rejected', 'refunded'])
-            ->count();
+            ->whereNotIn('status', ['cancelled', 'rejected', 'refunded']);
+
+        $pendingCashCount = (clone $pendingCashBase)->count();
+        $latestCashId = $pendingCashCount > 0 ? (int) ((clone $pendingCashBase)->max('id') ?? 0) : 0;
 
         $waitingConfirmationCount = PrintJob::where('shop_id', $shop->id)
             ->where('status', PrintJob::STATUS_QUEUED)
@@ -630,7 +634,9 @@ class AgentController extends Controller
             'meta' => [
                 'pending_duplex_count' => $pendingDuplexCount,
                 'pending_cash_count' => $pendingCashCount,
+                'latest_cash_id' => $latestCashId,
                 'waiting_confirmation_count' => $waitingConfirmationCount,
+                'dashboard_active' => \Illuminate\Support\Facades\Cache::has("shop_dashboard_active:{$shop->id}"),
             ],
         ]);
     }
@@ -673,6 +679,7 @@ class AgentController extends Controller
             return [
                 'id' => $job->id,
                 'job_uid' => $job->job_uid,
+                'print_code' => $job->order?->print_code,
                 'order_number' => $job->order?->order_number,
                 'document_name' => $job->document?->original_name ?? 'Document',
                 'pages_count' => (int) $job->pages_count,
@@ -1136,6 +1143,7 @@ class AgentController extends Controller
             'meta' => [
                 'pending_duplex_count' => $pendingDuplexCount,
                 'pending_cash_count' => $pendingCashCount,
+                'dashboard_active' => \Illuminate\Support\Facades\Cache::has("shop_dashboard_active:{$shop->id}"),
             ],
         ]);
     }

@@ -285,6 +285,10 @@ class ShopDashboardController extends Controller
             ->where('revenue_event', ShopRevenueEntry::EVENT_ONLINE_PRINT_AUTHORIZED)
             ->max('id') ?? 0);
 
+        if ($request->boolean('active', false)) {
+            \Illuminate\Support\Facades\Cache::put("shop_dashboard_active:{$shop->id}", true, 25);
+        }
+
         $pendingCashQuery = Order::with('customer')
             ->where('shop_id', $shop->id)
             ->where('payment_mode', Order::MODE_CASH)

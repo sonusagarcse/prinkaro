@@ -38,6 +38,9 @@
                 <a href="{{ route('customer.portal', $shop->slug) }}" target="_blank" class="btn btn-outline-primary btn-sm rounded-pill px-3">
                     <i class="bi bi-qr-code me-1"></i>Open Customer Portal
                 </a>
+                <a href="{{ route('admin.shops.poster', $shop) }}" target="_blank" class="btn btn-primary btn-sm rounded-pill px-3">
+                    <i class="bi bi-file-earmark-image me-1"></i>Download QR Poster
+                </a>
                 <form method="POST" action="{{ route('admin.shops.toggle', $shop) }}" class="d-inline">
                     @csrf
                     <button type="submit" class="btn btn-outline-warning btn-sm rounded-pill px-3">

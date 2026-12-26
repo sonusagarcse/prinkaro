@@ -63,6 +63,7 @@ class MerchantRouteAndSettlementTest extends TestCase
             'email' => 'raju@cafe.in',
             'business_type' => 'proprietorship',
             'pan' => 'ABCDE1234F',
+            'aadhaar' => '2345 6789 0123',
             'bank_account_number' => '123456789012',
             'ifsc_code' => 'SBIN0001234',
             'beneficiary_name' => 'Raju Kumar',
@@ -71,8 +72,20 @@ class MerchantRouteAndSettlementTest extends TestCase
 
         $account = MerchantAccount::where('shop_id', $shop->id)->firstOrFail();
         $this->assertEquals('ABCDE****F', $account->pan_masked);
+        $this->assertEquals('XXXX-XXXX-0123', $account->aadhaar_masked);
+        $this->assertNotEmpty($account->aadhaar_encrypted);
+        $this->assertNotEquals('234567890123', $account->aadhaar_encrypted);
         $this->assertEquals('9012', $account->bank_account_last4);
         $this->assertFalse($account->isApprovedForRouting());
+
+        // Super Admin KYC page masks Aadhaar by default and reveals when requested
+        $this->actingAs($admin)->get(route('admin.kyc.show', $account))
+            ->assertOk()
+            ->assertSee('XXXX-XXXX-0123')
+            ->assertDontSee('234567890123');
+        $this->actingAs($admin)->get(route('admin.kyc.show', ['account' => $account, 'reveal' => 1]))
+            ->assertOk()
+            ->assertSee('234567890123');
 
         // Super Admin approves with Linked Account ID
         $this->actingAs($admin)->post(route('admin.merchants.status', $account), [

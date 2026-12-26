@@ -171,6 +171,9 @@
             <a href="{{ route('admin.plans.index') }}" class="admin-nav-link {{ request()->routeIs('admin.plans.*') ? 'active' : '' }}">
                 <i class="bi bi-layers-fill"></i><span>Subscription Plans</span>
             </a>
+            <a href="{{ route('admin.customers.index') }}" class="admin-nav-link {{ request()->routeIs('admin.customers.*') ? 'active' : '' }}">
+                <i class="bi bi-people-fill"></i><span>Customers</span>
+            </a>
             <div class="admin-nav-label">Payments &amp; KYC</div>
             <a href="{{ route('admin.settlements.index') }}" class="admin-nav-link {{ request()->routeIs('admin.settlements.*') ? 'active' : '' }}">
                 <i class="bi bi-cash-coin"></i><span>Manual Settlements</span>

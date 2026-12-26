@@ -20,11 +20,15 @@ class MacroPrintController extends Controller
 {
     public function upload(Request $request, MacroPrintService $macroService, PlanQuotaService $quota): JsonResponse
     {
+        $maxMacroMb = SystemSetting::getMaxUploadMb('macro');
+        $maxMacroKb = $maxMacroMb * 1024;
         $validated = $request->validate([
             'shop_slug' => ['required', 'string', 'exists:shops,slug'],
             'images' => ['required', 'array', 'min:1', 'max:48'],
-            'images.*' => ['required', 'file', 'mimetypes:image/jpeg,image/pjpeg,image/jpg,image/jfif,image/png,image/x-png,image/webp,image/bmp,image/gif', 'max:10240'],
+            'images.*' => ['required', 'file', 'mimetypes:image/jpeg,image/pjpeg,image/jpg,image/jfif,image/png,image/x-png,image/webp,image/bmp,image/gif', "max:{$maxMacroKb}"],
             'per_page' => ['nullable', 'integer', 'in:2,4,6,8,10,12'],
+        ], [
+            'images.*.max' => "Each image exceeds the maximum upload limit of {$maxMacroMb} MB for Macro Print mode.",
         ]);
 
         $shop = Shop::where('slug', $validated['shop_slug'])->firstOrFail();

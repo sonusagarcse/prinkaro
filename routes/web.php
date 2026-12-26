@@ -138,6 +138,21 @@ Route::get('/download/print-agent', function () {
     ]);
 })->name('agent.download');
 
+Route::get('/download/shop-app', function () {
+    return view('public.download-shop-app');
+})->name('shop-app.page');
+
+Route::get('/download/shop-app/apk', function () {
+    $path = public_path('downloads/EazyPrynt_Shop_v1.0.0.apk');
+    if (!file_exists($path)) {
+        abort(404, 'EazyPrynt Shop APK is not available on the server yet.');
+    }
+
+    return response()->download($path, 'EazyPrynt_Shop_v1.0.0.apk', [
+        'Content-Type' => 'application/vnd.android.package-archive',
+    ]);
+})->name('shop-app.download');
+
 Route::middleware('guest')->group(function () {
     Route::get('/login', [WebAuthController::class, 'showLogin'])->name('login');
     Route::post('/login', [WebAuthController::class, 'login'])->name('login.submit');
@@ -157,11 +172,14 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('/analytics/export', [ShopAnalyticsController::class, 'exportCsv'])->name('analytics.export');
         Route::get('/analytics/shop/{shop}', [ShopAnalyticsController::class, 'show'])->name('analytics.show');
         Route::get('/shops', [AdminDashboardController::class, 'shops'])->name('shops.index');
+        Route::get('/customers', [\App\Http\Controllers\Admin\AdminCustomerController::class, 'index'])->name('customers.index');
+        Route::get('/customers/export', [\App\Http\Controllers\Admin\AdminCustomerController::class, 'exportCsv'])->name('customers.export');
         Route::get('/shops/pending-users/{user}', [AdminDashboardController::class, 'showPendingUser'])->name('shops.pending-users.show');
         Route::post('/shops/pending-users/{user}/reset-password', [AdminDashboardController::class, 'resetPendingUserPassword'])->name('shops.pending-users.reset-password');
         Route::post('/shops/pending-users/{user}/toggle-status', [AdminDashboardController::class, 'togglePendingUserStatus'])->name('shops.pending-users.toggle');
         Route::delete('/shops/pending-users/{user}', [AdminDashboardController::class, 'destroyPendingUser'])->name('shops.pending-users.destroy');
         Route::get('/shops/{shop}', [AdminDashboardController::class, 'showShop'])->name('shops.show');
+        Route::get('/shops/{shop}/poster', [AdminDashboardController::class, 'shopPoster'])->name('shops.poster');
         Route::post('/shops/{shop}/toggle-status', [AdminDashboardController::class, 'toggleShopStatus'])->name('shops.toggle');
         Route::post('/shops/{shop}/reset-password', [AdminDashboardController::class, 'resetShopOwnerPassword'])->name('shops.reset-password');
         Route::post('/shops/{shop}/reset-online/send-otp', [AdminDashboardController::class, 'sendOnlineResetOtp'])->name('shops.reset-online.send-otp');
@@ -312,6 +330,7 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::post('/duplex/jobs/{duplexJob}/retry-pass2', [DuplexManagementController::class, 'retrySecondPass'])->name('duplex.jobs.retry-pass2');
             Route::post('/duplex/jobs/{duplexJob}/cancel', [DuplexManagementController::class, 'cancelDuplexJob'])->name('duplex.jobs.cancel');
 
+            Route::get('/customers', [\App\Http\Controllers\Shop\CustomerController::class, 'index'])->name('customers.index');
             Route::get('/reports', [ReportController::class, 'reports'])->name('reports.index');
             Route::get('/reports/export', [ReportController::class, 'exportCsv'])->name('reports.export');
             Route::get('/reviews', [ShopReviewController::class, 'index'])->name('reviews.index');
@@ -340,3 +359,6 @@ Route::post('/shop/{slug}/id-card-preview', [CustomerPortalController::class, 'i
 Route::get('/orders/{orderNumber}', [OrderTrackingController::class, 'show'])
     ->middleware('throttle:60,1')
     ->name('customer.orders.track');
+Route::post('/orders/{orderNumber}/customer-details', [OrderTrackingController::class, 'saveCustomerDetails'])
+    ->middleware('throttle:15,1')
+    ->name('customer.orders.save-details');

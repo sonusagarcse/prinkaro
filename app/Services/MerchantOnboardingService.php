@@ -21,10 +21,14 @@ class MerchantOnboardingService
             ? substr($pan, 0, 5) . '****' . substr($pan, -1)
             : '****';
 
+        $aadhaarDigits = preg_replace('/\D+/', '', (string) ($data['aadhaar'] ?? '')) ?? '';
+        $aadhaarEncrypted = strlen($aadhaarDigits) === 12 ? Crypt::encryptString($aadhaarDigits) : null;
+        $aadhaarMasked = strlen($aadhaarDigits) === 12 ? 'XXXX-XXXX-' . substr($aadhaarDigits, -4) : null;
+
         $accountNumber = trim((string) $data['bank_account_number']);
         $last4 = substr($accountNumber, -4);
 
-        return DB::transaction(function () use ($shop, $data, $pan, $panMasked, $accountNumber, $last4, $actor) {
+        return DB::transaction(function () use ($shop, $data, $pan, $panMasked, $aadhaarEncrypted, $aadhaarMasked, $accountNumber, $last4, $actor) {
             $account = MerchantAccount::updateOrCreate(
                 ['shop_id' => $shop->id],
                 [
@@ -36,6 +40,8 @@ class MerchantOnboardingService
                     'business_type' => $data['business_type'] ?? 'proprietorship',
                     'pan_encrypted' => Crypt::encryptString($pan),
                     'pan_masked' => $panMasked,
+                    'aadhaar_encrypted' => $aadhaarEncrypted,
+                    'aadhaar_masked' => $aadhaarMasked,
                     'bank_account_last4' => $last4,
                     'bank_account_encrypted' => Crypt::encryptString($accountNumber),
                     'ifsc_code' => strtoupper(trim((string) $data['ifsc_code'])),

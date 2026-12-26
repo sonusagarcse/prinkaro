@@ -62,13 +62,32 @@ class QrCodeController extends Controller
         $shop = $request->attributes->get('current_shop');
         Gate::authorize('view', $shop);
 
+        return $this->renderPosterView($shop, (string) $request->query('template', ''));
+    }
+
+    public function renderPosterView(
+        Shop $shop,
+        string $requestedTemplate = '',
+        ?string $backUrl = null,
+        ?string $backLabel = null,
+        ?string $posterUrlBase = null
+    ): View {
         $url = $shop->portalUrl();
         $qrSvg = $this->renderSvg($url, 1);
         $qrPngDataUri = 'data:image/png;base64,' . base64_encode($this->renderPng($url, 1));
         $templates = $this->posterTemplates();
-        $activeTemplate = $this->resolvePosterTemplate((string) $request->query('template', ''), $templates);
+        $activeTemplate = $this->resolvePosterTemplate($requestedTemplate, $templates);
 
-        return view('shop.qr.poster', compact('shop', 'qrSvg', 'qrPngDataUri', 'templates', 'activeTemplate'));
+        return view('shop.qr.poster', compact(
+            'shop',
+            'qrSvg',
+            'qrPngDataUri',
+            'templates',
+            'activeTemplate',
+            'backUrl',
+            'backLabel',
+            'posterUrlBase'
+        ));
     }
 
     /**

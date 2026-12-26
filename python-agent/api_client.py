@@ -184,17 +184,21 @@ class PrintKaroApiClient:
             },
         )
 
-    def send_heartbeat(self, cpu_percent: float, memory_percent: float, active_jobs_count: int, printers_snapshot: list[dict]) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            "/agent/heartbeat",
-            json={
-                "cpu_percent": cpu_percent,
-                "memory_percent": memory_percent,
-                "active_jobs_count": active_jobs_count,
-                "printers_snapshot": printers_snapshot,
-            },
-        )
+    def send_heartbeat(
+        self,
+        cpu_percent: float,
+        memory_percent: float,
+        active_jobs_count: int,
+        printers_snapshot: Optional[list[dict]] = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "cpu_percent": cpu_percent,
+            "memory_percent": memory_percent,
+            "active_jobs_count": active_jobs_count,
+        }
+        if printers_snapshot is not None:
+            payload["printers_snapshot"] = printers_snapshot
+        return self._request("POST", "/agent/heartbeat", json=payload)
 
     def send_disconnect(self) -> None:
         try:

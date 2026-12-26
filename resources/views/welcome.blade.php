@@ -743,6 +743,60 @@
     </div>
 </section>
 
+<!-- Large-Screen YouTube Walkthrough: How to Register Your Shop -->
+@php
+    $onboardingEmbedUrl = \App\Services\SiteSettingsService::youtubeEmbedUrl($site['onboarding_youtube_url'] ?? null);
+    $onboardingVideoTitle = $site['onboarding_video_title'] ?? 'How to Register Your Shop';
+    $onboardingVideoSubtitle = $site['onboarding_video_subtitle'] ?? 'Watch this quick step-by-step video to register your cyber cafe, connect your printer, and start accepting QR print orders in minutes.';
+@endphp
+<section id="register-shop-video" class="py-5 ep-reveal" style="background: #f8fafc;">
+    <div class="container py-2">
+        <div class="text-center mb-4">
+            <span class="d-inline-block rounded-pill px-3 py-1 mb-2 small fw-bold" style="background: rgba(255, 106, 0, 0.12); color: var(--brand-primary-orange); letter-spacing: 0.06em; font-size: 0.72rem;">
+                <i class="bi bi-play-circle-fill me-1"></i> VIDEO GUIDE
+            </span>
+            <h2 class="fw-extrabold mb-2" style="font-weight: 800; color: var(--brand-primary-blue);">
+                {{ $onboardingVideoTitle }}
+            </h2>
+            <p class="text-muted mb-0 mx-auto" style="max-width: 640px;">
+                {{ $onboardingVideoSubtitle }}
+            </p>
+        </div>
+
+        <div class="row justify-content-center">
+            <div class="col-12 col-lg-10 col-xl-9">
+                <div class="rounded-4 overflow-hidden shadow-lg border" style="background: #091d46; border-color: rgba(11, 59, 140, 0.18) !important;">
+                    @if($onboardingEmbedUrl)
+                        <div class="ratio ratio-16x9">
+                            <iframe
+                                src="{{ $onboardingEmbedUrl }}"
+                                title="{{ $onboardingVideoTitle }}"
+                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                                referrerpolicy="strict-origin-when-cross-origin"
+                                allowfullscreen
+                                loading="lazy"
+                                style="border: 0;"></iframe>
+                        </div>
+                    @else
+                        <div class="ratio ratio-16x9 d-flex align-items-center justify-content-center text-center text-white p-4" style="background: linear-gradient(135deg, #0B3B8C 0%, #092b66 70%, #FF6A00 160%);">
+                            <div class="d-flex flex-column align-items-center justify-content-center h-100">
+                                <div class="rounded-circle d-inline-flex align-items-center justify-content-center mb-3" style="width: 76px; height: 76px; background: rgba(255, 106, 0, 0.2); border: 2px solid rgba(255, 138, 61, 0.7);">
+                                    <i class="bi bi-youtube fs-1" style="color: #ff8a3d;"></i>
+                                </div>
+                                <h4 class="fw-bold mb-2">{{ $onboardingVideoTitle }}</h4>
+                                <p class="text-white-50 mb-3" style="max-width: 460px;">Tutorial video coming soon. Set your YouTube video link in <strong>Admin &rarr; Website CMS</strong> to display it here.</p>
+                                <a href="{{ route('register') }}" class="btn btn-sm px-4 py-2 rounded-pill fw-semibold text-white" style="background: var(--brand-primary-orange);">
+                                    Register Your Shop Now <i class="bi bi-arrow-right ms-1"></i>
+                                </a>
+                            </div>
+                        </div>
+                    @endif
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
 <!-- Platform Impact Stats Strip -->
 <style>
     .ep-stats-strip {
@@ -919,60 +973,6 @@
     })();
 </script>
 @endif
-
-<!-- Large-Screen YouTube Walkthrough: How to Register Your Shop -->
-@php
-    $onboardingEmbedUrl = \App\Services\SiteSettingsService::youtubeEmbedUrl($site['onboarding_youtube_url'] ?? null);
-    $onboardingVideoTitle = $site['onboarding_video_title'] ?? 'How to Register Your Shop';
-    $onboardingVideoSubtitle = $site['onboarding_video_subtitle'] ?? 'Watch this quick step-by-step video to register your cyber cafe, connect your printer, and start accepting QR print orders in minutes.';
-@endphp
-<section id="register-shop-video" class="py-5 ep-reveal" style="background: #f8fafc;">
-    <div class="container py-2">
-        <div class="text-center mb-4">
-            <span class="d-inline-block rounded-pill px-3 py-1 mb-2 small fw-bold" style="background: rgba(255, 106, 0, 0.12); color: var(--brand-primary-orange); letter-spacing: 0.06em; font-size: 0.72rem;">
-                <i class="bi bi-play-circle-fill me-1"></i> VIDEO GUIDE
-            </span>
-            <h2 class="fw-extrabold mb-2" style="font-weight: 800; color: var(--brand-primary-blue);">
-                {{ $onboardingVideoTitle }}
-            </h2>
-            <p class="text-muted mb-0 mx-auto" style="max-width: 640px;">
-                {{ $onboardingVideoSubtitle }}
-            </p>
-        </div>
-
-        <div class="row justify-content-center">
-            <div class="col-12 col-lg-10 col-xl-9">
-                <div class="rounded-4 overflow-hidden shadow-lg border" style="background: #091d46; border-color: rgba(11, 59, 140, 0.18) !important;">
-                    @if($onboardingEmbedUrl)
-                        <div class="ratio ratio-16x9">
-                            <iframe
-                                src="{{ $onboardingEmbedUrl }}"
-                                title="{{ $onboardingVideoTitle }}"
-                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                                referrerpolicy="strict-origin-when-cross-origin"
-                                allowfullscreen
-                                loading="lazy"
-                                style="border: 0;"></iframe>
-                        </div>
-                    @else
-                        <div class="ratio ratio-16x9 d-flex align-items-center justify-content-center text-center text-white p-4" style="background: linear-gradient(135deg, #0B3B8C 0%, #092b66 70%, #FF6A00 160%);">
-                            <div class="d-flex flex-column align-items-center justify-content-center h-100">
-                                <div class="rounded-circle d-inline-flex align-items-center justify-content-center mb-3" style="width: 76px; height: 76px; background: rgba(255, 106, 0, 0.2); border: 2px solid rgba(255, 138, 61, 0.7);">
-                                    <i class="bi bi-youtube fs-1" style="color: #ff8a3d;"></i>
-                                </div>
-                                <h4 class="fw-bold mb-2">{{ $onboardingVideoTitle }}</h4>
-                                <p class="text-white-50 mb-3" style="max-width: 460px;">Tutorial video coming soon. Set your YouTube video link in <strong>Admin &rarr; Website CMS</strong> to display it here.</p>
-                                <a href="{{ route('register') }}" class="btn btn-sm px-4 py-2 rounded-pill fw-semibold text-white" style="background: var(--brand-primary-orange);">
-                                    Register Your Shop Now <i class="bi bi-arrow-right ms-1"></i>
-                                </a>
-                            </div>
-                        </div>
-                    @endif
-                </div>
-            </div>
-        </div>
-    </div>
-</section>
 
 <section class="ep-section-band">
     <div class="container">
@@ -1691,5 +1691,105 @@
 @if(config('festive.christmas_enabled'))
     @includeIf('partials.festive-christmas')
 @endif
+
+<style>
+    .ep-apk-fab {
+        position: fixed;
+        right: 20px;
+        bottom: 20px;
+        z-index: 1055;
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 16px 10px 11px;
+        border-radius: 999px;
+        text-decoration: none;
+        color: #fff !important;
+        background: linear-gradient(135deg, #072863 0%, #0B3B8C 52%, #1976FF 100%);
+        border: 1.5px solid rgba(255, 255, 255, 0.28);
+        box-shadow: 0 14px 32px rgba(11, 59, 140, 0.36);
+        animation: epFabFloat 3.2s ease-in-out infinite;
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .ep-apk-fab::before {
+        content: '';
+        position: absolute;
+        inset: -4px;
+        border-radius: 999px;
+        border: 2px solid rgba(255, 106, 0, 0.55);
+        animation: epFabPulse 2.2s ease-out infinite;
+        pointer-events: none;
+    }
+    .ep-apk-fab:hover {
+        transform: translateY(-3px) scale(1.03);
+        box-shadow: 0 18px 38px rgba(25, 118, 255, 0.44);
+    }
+    .ep-apk-fab-icon {
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #FF6A00, #FF8A3D);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.2rem;
+        color: #fff;
+        flex-shrink: 0;
+        box-shadow: 0 6px 14px rgba(255, 106, 0, 0.42);
+    }
+    .ep-apk-fab-text {
+        display: flex;
+        flex-direction: column;
+        line-height: 1.1;
+    }
+    .ep-apk-fab-title {
+        font-size: 0.82rem;
+        font-weight: 800;
+        white-space: nowrap;
+    }
+    .ep-apk-fab-sub {
+        font-size: 0.65rem;
+        font-weight: 700;
+        color: #ffd4b3;
+        letter-spacing: 0.04em;
+        white-space: nowrap;
+    }
+    @keyframes epFabFloat {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-5px); }
+    }
+    @keyframes epFabPulse {
+        0% { transform: scale(0.96); opacity: 0.9; }
+        75% { transform: scale(1.16); opacity: 0; }
+        100% { transform: scale(1.16); opacity: 0; }
+    }
+    @media (max-width: 575.98px) {
+        .ep-apk-fab {
+            right: 14px;
+            bottom: max(14px, env(safe-area-inset-bottom) + 10px);
+            padding: 8px 13px 8px 9px;
+            gap: 8px;
+        }
+        .ep-apk-fab-icon {
+            width: 34px;
+            height: 34px;
+            font-size: 1.05rem;
+        }
+        .ep-apk-fab-title { font-size: 0.76rem; }
+        .ep-apk-fab-sub { font-size: 0.6rem; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .ep-apk-fab, .ep-apk-fab::before {
+            animation: none !important;
+        }
+    }
+</style>
+<a href="{{ route('shop-app.page') }}" class="ep-apk-fab" aria-label="Download EazyPrynt Shop Android App APK">
+    <span class="ep-apk-fab-icon"><i class="bi bi-android2"></i></span>
+    <span class="ep-apk-fab-text">
+        <span class="ep-apk-fab-title">Shop App</span>
+        <span class="ep-apk-fab-sub">DOWNLOAD APK</span>
+    </span>
+</a>
 </body>
 </html>

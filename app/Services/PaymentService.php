@@ -108,9 +108,11 @@ class PaymentService
             app(PlanQuotaService::class)->reserveMonthlyOrderSlot($shop);
 
             $orderNumber = 'PKO-' . date('Ymd') . '-' . strtoupper(Str::random(6));
+            $printCode = app(CashOrderService::class)->generateUniquePrintCode($shop);
 
             $order = Order::create([
                 'order_number' => $orderNumber,
+                'print_code' => $printCode,
                 'shop_id' => $shop->id,
                 'customer_id' => $customer?->id,
                 'coupon_id' => $calc['coupon_id'],

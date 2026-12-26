@@ -190,10 +190,36 @@ class DualPaymentCashAndRevenueTest extends TestCase
         ])->assertStatus(201);
 
         $printCode = $res->json('data.print_code');
-        $this->assertMatchesRegularExpression('/^PK-\d{6}$/', $printCode);
+        $this->assertSame('1', $printCode);
         $this->assertFalse($res->json('data.print_authorized'));
 
-        $order = Order::where('print_code', $printCode)->firstOrFail();
+        $order = Order::where('shop_id', $ctxA['shop']->id)->where('print_code', $printCode)->firstOrFail();
+
+        // Shop B's first cash order independently starts from 1 too (no cross-shop collision)
+        $resB = $this->postJson('/api/v1/orders', [
+            'shop_slug' => $ctxB['shop']->slug,
+            'document_id' => $ctxB['doc']->id,
+            'upload_token' => $ctxB['doc']->uploadToken(),
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 1,
+            'payment_mode' => 'cash',
+        ])->assertStatus(201);
+        $this->assertSame('1', $resB->json('data.print_code'));
+
+        // Shop A's second cash order increments sequentially to 2
+        $resA2 = $this->postJson('/api/v1/orders', [
+            'shop_slug' => $ctxA['shop']->slug,
+            'document_id' => $ctxA['doc']->id,
+            'upload_token' => $ctxA['doc']->uploadToken(),
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 1,
+            'payment_mode' => 'cash',
+        ])->assertStatus(201);
+        $this->assertSame('2', $resA2->json('data.print_code'));
         $this->assertEquals('pending', $order->approval_status);
         $this->assertEquals('pending', $order->payment_status);
         $this->assertEquals(0, PrintJob::where('order_id', $order->id)->count());

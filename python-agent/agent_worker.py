@@ -32,6 +32,7 @@ class AgentWorker(QThread):
     update_available = Signal(dict)
     broadcast_received = Signal(object)
     waiting_confirmations_updated = Signal(list)
+    dashboard_presence_changed = Signal(bool)
 
     def __init__(
         self,
@@ -67,6 +68,13 @@ class AgentWorker(QThread):
         self._seen_duplex_ids: Optional[set[int]] = None
         self._has_active_cash = False
         self._has_active_duplex = False
+        self._dashboard_active = False
+        self._last_cash_signature: Optional[tuple[int, int]] = None
+        self._last_hb_printer_sig: Optional[str] = None
+        self._last_hb_printer_full_sync = 0.0
+        self._connect_backoff_sec = 0
+        self._last_temp_cleanup = time.time()
+        self._last_display_date = time.strftime("%Y-%m-%d")
         self._printer_health_state: dict[str, dict] = {}
         self._auto_paused_printers: set[str] = set()
         self.temp_dir = (get_app_data_dir() / "temp").resolve()
@@ -130,6 +138,17 @@ class AgentWorker(QThread):
         self.status_changed.emit("Online")
         self.log_message.emit("Incoming auto-printing resumed.")
 
+    def _set_dashboard_active(self, active: bool) -> None:
+        val = bool(active)
+        if val != self._dashboard_active:
+            self._dashboard_active = val
+            self.dashboard_presence_changed.emit(val)
+            self.log_message.emit(
+                "Dashboard tab active — cash order popups delegated to Dashboard."
+                if val
+                else "Dashboard inactive — Windows Agent cash order alerts enabled."
+            )
+
     def _emit_cash_orders(self, cash_orders: list[dict]) -> None:
         if not isinstance(cash_orders, list):
             return
@@ -141,6 +160,11 @@ class AgentWorker(QThread):
         else:
             new_orders = [o for o in cash_orders if int(o.get("id", 0)) not in self._seen_cash_ids]
             self._seen_cash_ids.update(ids)
+        # Priority rule: when the Shop Dashboard tab is actively visible, keep the list/badge synced
+        # silently and suppress duplicate Agent toast/sound so the Dashboard popup stays on top.
+        if self._dashboard_active:
+            self.cash_orders_updated.emit(cash_orders, [])
+            return
         self.cash_orders_updated.emit(cash_orders, new_orders)
 
     def _emit_duplex_jobs(self, duplex_jobs: list[dict]) -> None:
@@ -181,18 +205,19 @@ class AgentWorker(QThread):
                 self._pending_spooler_checks.pop(job_id, None)
 
             job_uid = meta["job_uid"]
+            print_label = meta.get("print_number") or job_uid
             try:
                 if state == "error":
                     self.api.update_job_status(job_id, "FAILED", failure_reason=reason, message=reason)
-                    self.job_store.upsert_job(job_id, job_uid, meta["doc_name"], meta["printer_name"], "FAILED", spooler_job_id=meta["spooler_id"], error_message=reason)
-                    self.log_message.emit(f"Spooler Error on {job_uid}: {reason}")
-                    self.spooler_alert.emit(f"Print Error ({meta['printer_name']})", f"{job_uid}: {reason}")
+                    self.job_store.upsert_job(job_id, job_uid, meta["doc_name"], meta["printer_name"], "FAILED", spooler_job_id=meta["spooler_id"], error_message=reason, print_number=print_label)
+                    self.log_message.emit(f"Spooler Error on Print {print_label}: {reason}")
+                    self.spooler_alert.emit(f"Print Error ({meta['printer_name']})", f"{print_label}: {reason}")
                     # Auto-pause briefly if error indicates Paper Out / Offline and no other physical printers are online
                     self._handle_auto_pause_on_printer_error(meta["printer_name"], reason)
                 else:
                     self.api.update_job_status(job_id, "COMPLETED", spooler_job_id=meta["spooler_id"], message="Printed cleanly by Windows Spooler.")
-                    self.job_store.upsert_job(job_id, job_uid, meta["doc_name"], meta["printer_name"], "COMPLETED", spooler_job_id=meta["spooler_id"])
-                    self.log_message.emit(f"Job {job_uid} COMPLETED on {meta['printer_name']}.")
+                    self.job_store.upsert_job(job_id, job_uid, meta["doc_name"], meta["printer_name"], "COMPLETED", spooler_job_id=meta["spooler_id"], print_number=print_label)
+                    self.log_message.emit(f"Print {print_label} COMPLETED on {meta['printer_name']}.")
                 self.jobs_updated.emit(self.job_store.list_recent())
             except ApiError as exc:
                 self.logger.warning(f"Spooler completion update failed for {job_uid}: {exc}")
@@ -310,6 +335,7 @@ class AgentWorker(QThread):
                             printers=[p.to_api_dict() for p in printers],
                         )
                         connected = True
+                        self._connect_backoff_sec = 0
                         connect_data = res.get("data", {}) or {}
                         synced_cnt = connect_data.get("printers_synced", len(printers))
                         paused, pause_label = self.is_paused()
@@ -332,29 +358,51 @@ class AgentWorker(QThread):
                             except Exception as exc:
                                 self.logger.warning(f"Update check skipped/rejected: {exc}")
                     except ApiError as exc:
+                        base_wait = max(3, int(self.config.poll_interval_sec))
+                        self._connect_backoff_sec = base_wait if self._connect_backoff_sec <= 0 else min(30, self._connect_backoff_sec * 2)
                         self.status_changed.emit(f"Offline ({reason})")
-                        self.log_message.emit(f"Sync/Connect failed: {exc}")
+                        self.log_message.emit(f"Sync/Connect failed: {exc} (retry in {self._connect_backoff_sec}s)")
                         self.logger.warning(f"Connect failed: {exc}")
-                        self._stop_event.wait(self.config.poll_interval_sec)
+                        self._stop_event.wait(self._connect_backoff_sec)
                         continue
 
                 now = time.time()
+                today_str = time.strftime("%Y-%m-%d")
+                if today_str != self._last_display_date:
+                    self._last_display_date = today_str
+                    self.jobs_updated.emit(self.job_store.list_recent())
+                if now - self._last_temp_cleanup >= 6 * 3600:
+                    self._cleanup_stale_temp_files()
+                    self._last_temp_cleanup = now
                 if now - last_heartbeat >= self.config.heartbeat_interval_sec:
                     try:
                         metrics = self.device_mgr.get_system_metrics()
                         with self._state_lock:
                             active_cnt = self._active_jobs_count
+                        printers_snap_payload = [p.to_api_dict() for p in printers]
+                        snap_sig = str([(p.get("name"), p.get("status")) for p in printers_snap_payload])
+                        send_snapshot = (
+                            snap_sig != self._last_hb_printer_sig
+                            or (now - self._last_hb_printer_full_sync >= 180)
+                        )
                         hb_res = self.api.send_heartbeat(
                             cpu_percent=metrics["cpu_percent"],
                             memory_percent=metrics["memory_percent"],
                             active_jobs_count=active_cnt,
-                            printers_snapshot=[p.to_api_dict() for p in printers],
+                            printers_snapshot=printers_snap_payload if send_snapshot else None,
                         )
+                        if send_snapshot:
+                            self._last_hb_printer_sig = snap_sig
+                            self._last_hb_printer_full_sync = now
                         last_heartbeat = now
                         hb_data = hb_res.get("data") or {}
+                        if "dashboard_active" in hb_data:
+                            self._set_dashboard_active(bool(hb_data.get("dashboard_active")))
                         if "pending_cash_orders" in hb_data:
                             hb_cash = hb_data.get("pending_cash_orders") or []
                             self._has_active_cash = len(hb_cash) > 0
+                            hb_latest_id = max((int(o.get("id") or 0) for o in hb_cash), default=0)
+                            self._last_cash_signature = (len(hb_cash), hb_latest_id)
                             self._emit_cash_orders(hb_cash)
                             last_cash_poll = now
                         if "broadcast" in hb_data:
@@ -392,21 +440,31 @@ class AgentWorker(QThread):
                                     continue
                                 self._in_flight_jobs.add(jid)
                             executor.submit(self._process_job, job)
-                        self.jobs_updated.emit(self.job_store.list_recent())
+                        if self.job_store.consume_dirty():
+                            self.jobs_updated.emit(self.job_store.list_recent())
 
+                        if "dashboard_active" in jobs_meta:
+                            self._set_dashboard_active(bool(jobs_meta.get("dashboard_active")))
                         if "pending_cash_count" in jobs_meta:
                             cash_cnt = int(jobs_meta.get("pending_cash_count") or 0)
                             if cash_cnt > 0:
-                                if now - last_cash_poll >= max(8, self.config.poll_interval_sec):
+                                has_latest_id = "latest_cash_id" in jobs_meta
+                                cur_sig = (cash_cnt, int(jobs_meta.get("latest_cash_id") or 0))
+                                sig_changed = has_latest_id and cur_sig != self._last_cash_signature
+                                due_fallback = (not has_latest_id) and (now - last_cash_poll >= max(8, self.config.poll_interval_sec))
+                                if sig_changed or due_fallback:
                                     try:
                                         cash_orders = self.api.fetch_cash_orders()
                                         self._has_active_cash = len(cash_orders) > 0
+                                        if has_latest_id:
+                                            self._last_cash_signature = cur_sig
                                         self._emit_cash_orders(cash_orders)
                                         last_cash_poll = now
                                     except ApiError:
                                         last_cash_poll = now
                             elif self._has_active_cash:
                                 self._has_active_cash = False
+                                self._last_cash_signature = (0, 0)
                                 self._emit_cash_orders([])
                                 last_cash_poll = now
                         elif now - last_cash_poll >= max(10, self.config.poll_interval_sec * 2):
@@ -458,6 +516,8 @@ class AgentWorker(QThread):
     def _process_job(self, job: dict) -> None:
         job_id = int(job["id"])
         job_uid = self.safe_filename(str(job["job_uid"]), fallback=f"job_{job_id}")
+        raw_print_code = str(job.get("print_code") or "").strip()
+        print_label = f"#{raw_print_code}" if raw_print_code else (str(job.get("order_number") or "").strip() or job_uid)
 
         if self.job_store.has_processed(job_id):
             return
@@ -484,14 +544,14 @@ class AgentWorker(QThread):
                 configuration = accepted.get("configuration") or {}
 
                 self.api.update_job_status(job_id, "DOWNLOADING", message="Downloading document...")
-                self.job_store.upsert_job(job_id, job_uid, doc_name, printer_name, "DOWNLOADING")
+                self.job_store.upsert_job(job_id, job_uid, doc_name, printer_name, "DOWNLOADING", print_number=print_label)
 
                 self.api.download_file(download_url, temp_file)
                 if not PdfProcessor.verify_sha256(temp_file, expected_hash):
                     raise RuntimeError("Downloaded file SHA-256 integrity check failed.")
 
                 self.api.update_job_status(job_id, "PRINTING", message="Submitting to Windows Print Spooler...")
-                self.job_store.upsert_job(job_id, job_uid, doc_name, printer_name, "PRINTING")
+                self.job_store.upsert_job(job_id, job_uid, doc_name, printer_name, "PRINTING", print_number=print_label)
 
                 spooler_id = self.print_engine.print_document(
                     file_path=temp_file,
@@ -509,12 +569,13 @@ class AgentWorker(QThread):
                     message=f"Submitted to Windows Spooler (ID: {spooler_id}).",
                 )
                 self.job_store.upsert_job(
-                    job_id, job_uid, doc_name, printer_name, "SUBMITTED_TO_SPOOLER", spooler_job_id=spooler_id
+                    job_id, job_uid, doc_name, printer_name, "SUBMITTED_TO_SPOOLER", spooler_job_id=spooler_id, print_number=print_label
                 )
                 matched_p = self.printer_mgr.get_printer(printer_name or self.config.default_printer or "")
                 with self._state_lock:
                     self._pending_spooler_checks[job_id] = {
                         "job_uid": job_uid,
+                        "print_number": print_label,
                         "doc_name": doc_name,
                         "printer_name": printer_name or self.config.default_printer or "",
                         "is_network": bool(getattr(matched_p, "is_network", False)) if matched_p else False,
@@ -522,16 +583,16 @@ class AgentWorker(QThread):
                         "doc_title": f"EazyPrynt-{job_uid}",
                         "submitted_at": time.time(),
                     }
-                self.log_message.emit(f"Job {job_uid} submitted to spooler ({spooler_id}).")
+                self.log_message.emit(f"Print {print_label} submitted to spooler ({spooler_id}).")
         except Exception as exc:
             err_msg = str(exc)
             self.logger.error(f"Job {job_uid} failed: {err_msg}")
-            self.job_store.upsert_job(job_id, job_uid, doc_name, printer_name, "FAILED", error_message=err_msg)
+            self.job_store.upsert_job(job_id, job_uid, doc_name, printer_name, "FAILED", error_message=err_msg, print_number=print_label)
             try:
                 self.api.update_job_status(job_id, "FAILED", failure_reason=err_msg)
             except ApiError:
                 pass
-            self.log_message.emit(f"Job {job_uid} FAILED: {err_msg}")
+            self.log_message.emit(f"Print {print_label} FAILED: {err_msg}")
         finally:
             with self._state_lock:
                 self._active_jobs_count = max(0, self._active_jobs_count - 1)

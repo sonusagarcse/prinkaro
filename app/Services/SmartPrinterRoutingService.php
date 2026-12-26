@@ -70,9 +70,10 @@ class SmartPrinterRoutingService
             $eligible = $this->filterEligiblePrinters($printers, $config, $excludePrinterId);
 
             if ($eligible->isEmpty()) {
+                $hasEnabledPrinters = $printers->where('is_enabled', true)->isNotEmpty();
                 $lockedJob->update([
                     'printer_id' => null,
-                    'waiting_for_printer' => true,
+                    'waiting_for_printer' => $hasEnabledPrinters,
                 ]);
                 $this->recordHistory($shop, $lockedJob, null, $settings->routing_mode, null, 'No compatible online printer available.', $isFallback);
                 $this->notifyOwner($shop, 'routing.no_compatible_printer', 'No Compatible Printer Available', "Job {$lockedJob->job_uid} could not be routed to any online compatible printer.");

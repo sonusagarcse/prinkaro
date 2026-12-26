@@ -25,9 +25,9 @@ class DocumentService
 
     private const ALLOWED_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'jpe', 'jfif', 'png', 'webp', 'bmp', 'gif', 'avif'];
 
-    public function upload(Shop $shop, UploadedFile $file, ?Customer $customer = null): Document
+    public function upload(Shop $shop, UploadedFile $file, ?Customer $customer = null, ?string $uploadMode = null): Document
     {
-        $maxMb = $shop->settings?->max_file_size_mb ?? 25;
+        $maxMb = SystemSetting::getMaxUploadMb($uploadMode ?: 'standard');
         $maxBytes = $maxMb * 1024 * 1024;
 
         $extension = strtolower($file->getClientOriginalExtension());
@@ -86,7 +86,7 @@ class DocumentService
 
         if ($file->getSize() > $maxBytes) {
             throw ValidationException::withMessages([
-                'file' => "File exceeds the shop limit of {$maxMb} MB.",
+                'file' => "File exceeds the maximum upload limit of {$maxMb} MB for this print mode.",
             ]);
         }
 

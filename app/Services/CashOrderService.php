@@ -33,16 +33,46 @@ class CashOrderService
     ) {
     }
 
-    public function generateUniquePrintCode(): string
+    public function generateUniquePrintCode(?Shop $shop = null): string
     {
-        for ($i = 0; $i < 25; $i++) {
-            $code = 'PK-' . random_int(100000, 999999);
-            if (!Order::where('print_code', $code)->exists()) {
-                return $code;
+        if ($shop === null) {
+            for ($i = 0; $i < 25; $i++) {
+                $code = 'PK-' . random_int(100000, 999999);
+                if (!Order::where('print_code', $code)->exists()) {
+                    return $code;
+                }
+            }
+
+            return 'PK-' . strtoupper(bin2hex(random_bytes(4)));
+        }
+
+        // Serialize per-shop sequential Print Code generation inside the active transaction
+        Shop::where('id', $shop->id)->lockForUpdate()->first();
+
+        $existingCodes = Order::where('shop_id', $shop->id)
+            ->whereNotNull('print_code')
+            ->pluck('print_code');
+
+        $existingMap = [];
+        $maxSequential = 0;
+        foreach ($existingCodes as $code) {
+            $codeStr = (string) $code;
+            $existingMap[$codeStr] = true;
+            if (preg_match('/^(?:PK-)?([1-9]\d*)$/', $codeStr, $m)) {
+                $num = (int) $m[1];
+                // Ignore legacy random 6-digit codes (e.g. PK-190668) so shops start cleanly from 1
+                if ($num < 100000 && $num > $maxSequential) {
+                    $maxSequential = $num;
+                }
             }
         }
 
-        return 'PK-' . strtoupper(bin2hex(random_bytes(4)));
+        $next = $maxSequential + 1;
+        while (isset($existingMap[(string) $next])) {
+            $next++;
+        }
+
+        return (string) $next;
     }
 
     public function createCashOrder(
@@ -92,7 +122,7 @@ class CashOrderService
         $order = DB::transaction(function () use ($shop, $calcs, $config, $customer, $totalSubtotal, $totalDiscount, $totalTax, $grandTotal, $couponId, $currency, $idempotencyKey): Order {
             app(PlanQuotaService::class)->reserveMonthlyOrderSlot($shop);
 
-            $printCode = $this->generateUniquePrintCode();
+            $printCode = $this->generateUniquePrintCode($shop);
             $orderNumber = 'PKO-' . date('Ymd') . '-' . strtoupper(Str::random(6));
 
             $order = Order::create([

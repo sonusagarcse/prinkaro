@@ -45,6 +45,10 @@ class MerchantOnboardingController extends Controller
             ]);
         }
 
+        $request->merge([
+            'aadhaar' => preg_replace('/\D+/', '', (string) $request->input('aadhaar', '')) ?? '',
+        ]);
+
         $validated = $request->validate([
             'business_name' => ['required', 'string', 'max:150'],
             'owner_name' => ['required', 'string', 'max:150'],
@@ -52,10 +56,13 @@ class MerchantOnboardingController extends Controller
             'email' => ['required', 'email', 'max:180'],
             'business_type' => ['required', 'in:proprietorship,partnership,individual,llp,private_limited'],
             'pan' => ['required', 'string', 'min:10', 'max:16'],
+            'aadhaar' => ['required', 'digits:12'],
             'bank_account_number' => ['required', 'string', 'min:6', 'max:32'],
             'ifsc_code' => ['required', 'string', 'min:8', 'max:20'],
             'beneficiary_name' => ['required', 'string', 'max:150'],
             'merchant_consent_accepted' => ['accepted'],
+        ], [
+            'aadhaar.digits' => 'Please enter a valid 12-digit Aadhaar number.',
         ]);
 
         $this->onboardingService->submitOnboarding($shop, $validated, $request->user());

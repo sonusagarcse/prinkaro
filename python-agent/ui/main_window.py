@@ -535,6 +535,7 @@ class MainWindow(QMainWindow):
         self.worker.update_available.connect(self._on_update_available)
         self.worker.broadcast_received.connect(self._on_broadcast_received)
         self.worker.waiting_confirmations_updated.connect(self._on_waiting_confirmations)
+        self.worker.dashboard_presence_changed.connect(self._on_dashboard_presence_changed)
 
     def _build_queue_tab(self) -> None:
         tab = QWidget()
@@ -544,7 +545,7 @@ class MainWindow(QMainWindow):
         self.jobs_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.jobs_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.jobs_table.setSelectionMode(QTableWidget.SingleSelection)
-        self.jobs_table.setHorizontalHeaderLabels(["Job UID", "Document", "Printer", "Status", "Spooler ID"])
+        self.jobs_table.setHorizontalHeaderLabels(["Print No.", "Document", "Printer", "Status", "Spooler ID"])
         self.jobs_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.jobs_table.itemSelectionChanged.connect(self._on_job_selected)
         layout.addWidget(self.jobs_table)
@@ -555,6 +556,13 @@ class MainWindow(QMainWindow):
         self.btn_retry_job.clicked.connect(self._retry_selected_failed_job)
         row.addWidget(self.btn_retry_job)
         row.addStretch()
+        self.lbl_hidden_completed = QLabel("")
+        self.lbl_hidden_completed.setStyleSheet("color: #64748b; font-size: 12px;")
+        row.addWidget(self.lbl_hidden_completed)
+        self.show_completed_cb = QCheckBox("Show Completed")
+        self.show_completed_cb.setChecked(False)
+        self.show_completed_cb.toggled.connect(self._render_jobs_table)
+        row.addWidget(self.show_completed_cb)
         layout.addLayout(row)
         self.tabs.addTab(tab, "Print Queue & History")
 
@@ -1187,12 +1195,25 @@ class MainWindow(QMainWindow):
             return
         self._voice_notifier.speak_cash_order(amount, print_code, extra_count)
 
+    def _refresh_tray_tooltip(self) -> None:
+        cnt = len(self._cash_orders) if hasattr(self, "_cash_orders") else 0
+        parts = ["EazyPrynt Agent"]
+        if cnt > 0:
+            parts.append(f"{cnt} Pending Cash Order(s)")
+        if getattr(self, "_dashboard_active_flag", False):
+            parts.append("Dashboard Active • Alerts Muted")
+        self.tray.setToolTip(" • ".join(parts))
+
+    def _on_dashboard_presence_changed(self, active: bool) -> None:
+        self._dashboard_active_flag = bool(active)
+        self._refresh_tray_tooltip()
+
     def _on_cash_orders(self, all_orders: list, new_orders: list) -> None:
         self._cash_orders = all_orders or []
         cnt = len(self._cash_orders)
         self.tabs.setTabText(self.cash_tab_index, f"Cash Orders ({cnt})" if cnt > 0 else "Cash Orders")
         self.tray_cash_act.setText(f"Pending Cash Orders ({cnt})" if cnt > 0 else "Cash Orders")
-        self.tray.setToolTip(f"EazyPrynt Agent • {cnt} Pending Cash Order(s)" if cnt > 0 else "EazyPrynt Agent")
+        self._refresh_tray_tooltip()
         self._render_cash_table()
 
         if new_orders:
@@ -1466,14 +1487,36 @@ class MainWindow(QMainWindow):
 
     def _on_jobs(self, jobs: list) -> None:
         self._recent_jobs = jobs or []
+        self._render_jobs_table()
+
+    def _render_jobs_table(self) -> None:
+        all_jobs = getattr(self, "_recent_jobs", None) or []
+        show_completed = bool(hasattr(self, "show_completed_cb") and self.show_completed_cb.isChecked())
+        hidden_count = sum(1 for j in all_jobs if str(j.get("status") or "").upper() == "COMPLETED")
+        if show_completed:
+            visible_jobs = list(all_jobs)
+        else:
+            visible_jobs = [j for j in all_jobs if str(j.get("status") or "").upper() != "COMPLETED"]
+        self._filtered_recent_jobs = visible_jobs
+
+        if hasattr(self, "lbl_hidden_completed"):
+            if not show_completed and hidden_count > 0:
+                self.lbl_hidden_completed.setText(f"{hidden_count} completed hidden")
+            else:
+                self.lbl_hidden_completed.setText("")
+
         prev_job_id = self._selected_job_id
         self.jobs_table.blockSignals(True)
-        self.jobs_table.setRowCount(len(self._recent_jobs))
+        self.jobs_table.setRowCount(len(visible_jobs))
         restore_row = -1
-        for r, j in enumerate(self._recent_jobs):
+        for r, j in enumerate(visible_jobs):
             if prev_job_id is not None and int(j.get("job_id", 0)) == int(prev_job_id):
                 restore_row = r
-            self.jobs_table.setItem(r, 0, QTableWidgetItem(j.get("job_uid", "")))
+            print_label = str(j.get("print_number") or j.get("job_uid") or "")
+            label_item = QTableWidgetItem(print_label)
+            if j.get("job_uid"):
+                label_item.setToolTip(f"Job UID: {j.get('job_uid')}")
+            self.jobs_table.setItem(r, 0, label_item)
             self.jobs_table.setItem(r, 1, QTableWidgetItem(j.get("document_name", "")))
             self.jobs_table.setItem(r, 2, QTableWidgetItem(j.get("printer_name", "")))
             self.jobs_table.setItem(r, 3, QTableWidgetItem(j.get("status", "")))
@@ -1487,9 +1530,12 @@ class MainWindow(QMainWindow):
 
     def _selected_recent_job(self):
         row = self.jobs_table.currentRow()
-        if row < 0 or row >= len(self._recent_jobs):
+        items = getattr(self, "_filtered_recent_jobs", None)
+        if items is None:
+            items = getattr(self, "_recent_jobs", None) or []
+        if row < 0 or row >= len(items):
             return None
-        return self._recent_jobs[row]
+        return items[row]
 
     def _on_job_selected(self) -> None:
         job = self._selected_recent_job()

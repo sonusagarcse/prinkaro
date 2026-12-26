@@ -91,12 +91,16 @@ class MacroPrintTest extends TestCase
             'supported_paper_sizes' => ['A4'],
         ]);
 
-        // 1. Portal shows Macro Print tab & studio container with per-photo remove control
+        // 1. Portal shows Macro Print tab & studio container and lazy-loads isolated module with per-photo remove control
         $this->get(route('customer.portal', $shop->slug))
             ->assertOk()
             ->assertSee('Macro Print')
             ->assertSee('macroPrintStudioCard')
-            ->assertSee('macro-remove-thumb-btn');
+            ->assertSee('customer-portal-macro.js');
+        $this->assertStringContainsString(
+            'macro-remove-thumb-btn',
+            (string) file_get_contents(public_path('js/customer-portal-macro.js'))
+        );
 
         // 2. Upload 5 images with per_page=4 -> 4 on Page 1, 1 on Page 2
         $images = [];

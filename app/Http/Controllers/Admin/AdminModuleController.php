@@ -267,14 +267,17 @@ class AdminModuleController extends Controller
         $account->load(['shop.owner', 'logs.actor']);
         $reveal = $request->boolean('reveal');
         $decryptedPan = null;
+        $decryptedAadhaar = null;
         $decryptedBank = null;
 
         if ($reveal) {
             try {
                 $decryptedPan = $account->pan_encrypted ? Crypt::decryptString($account->pan_encrypted) : null;
+                $decryptedAadhaar = $account->aadhaar_encrypted ? Crypt::decryptString($account->aadhaar_encrypted) : null;
                 $decryptedBank = $account->bank_account_encrypted ? Crypt::decryptString($account->bank_account_encrypted) : null;
             } catch (\Throwable) {
                 $decryptedPan = null;
+                $decryptedAadhaar = null;
                 $decryptedBank = null;
             }
 
@@ -283,7 +286,7 @@ class AdminModuleController extends Controller
             ], $request);
         }
 
-        return view('admin.kyc.show', compact('account', 'reveal', 'decryptedPan', 'decryptedBank'));
+        return view('admin.kyc.show', compact('account', 'reveal', 'decryptedPan', 'decryptedAadhaar', 'decryptedBank'));
     }
 
     public function inquiriesIndex(Request $request): View

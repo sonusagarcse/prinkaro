@@ -239,6 +239,17 @@ class AdminDashboardController extends Controller
         return back()->with('success', 'Incomplete registration user removed successfully.');
     }
 
+    public function shopPoster(Request $request, Shop $shop): View
+    {
+        return app(\App\Http\Controllers\Shop\QrCodeController::class)->renderPosterView(
+            $shop,
+            (string) $request->query('template', ''),
+            route('admin.shops.show', $shop),
+            'Back to Shop Details',
+            route('admin.shops.poster', $shop)
+        );
+    }
+
     public function showShop(Shop $shop): View
     {
         $shop->load([
@@ -563,6 +574,10 @@ class AdminDashboardController extends Controller
             'file_retention_minutes',
             'file_retention_hours',
             'audit_log_retention_days',
+            'max_upload_mb_standard',
+            'max_upload_mb_macro',
+            'max_upload_mb_passport',
+            'max_upload_mb_id_card',
             'default_currency',
             'default_tax_percent',
             'maintenance_mode',
@@ -584,6 +599,12 @@ class AdminDashboardController extends Controller
             ['key' => 'audit_log_retention_days'],
             ['value' => '2', 'group' => 'storage']
         );
+        foreach (SystemSetting::UPLOAD_LIMIT_DEFAULTS as $cfg) {
+            SystemSetting::firstOrCreate(
+                ['key' => $cfg['key']],
+                ['value' => (string) $cfg['default'], 'group' => 'uploads']
+            );
+        }
 
         $settings = SystemSetting::whereIn('key', $this->platformSettingKeys())
             ->orderBy('group')
@@ -600,8 +621,12 @@ class AdminDashboardController extends Controller
         $hasMailPassword = trim((string) ($mail['mail_password'] ?? '')) !== '';
         unset($mail['mail_password']);
         $shopSupport = SiteSettingsService::getShopSupportSettings();
+        $phpLimits = [
+            'upload_max_filesize' => (string) (ini_get('upload_max_filesize') ?: 'unknown'),
+            'post_max_size' => (string) (ini_get('post_max_size') ?: 'unknown'),
+        ];
 
-        return view('admin.settings', compact('settings', 'pendingMigrations', 'site', 'mail', 'hasMailPassword', 'shopSupport'));
+        return view('admin.settings', compact('settings', 'pendingMigrations', 'site', 'mail', 'hasMailPassword', 'shopSupport', 'phpLimits'));
     }
 
     public function updateSettings(Request $request): RedirectResponse
@@ -630,6 +655,10 @@ class AdminDashboardController extends Controller
             'settings.file_retention_minutes' => ['nullable', 'integer', 'min:1', 'max:43200'],
             'settings.file_retention_hours' => ['nullable', 'integer', 'min:1', 'max:720'],
             'settings.audit_log_retention_days' => ['nullable', 'integer', 'min:1', 'max:90'],
+            'settings.max_upload_mb_standard' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'settings.max_upload_mb_macro' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'settings.max_upload_mb_passport' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'settings.max_upload_mb_id_card' => ['nullable', 'integer', 'min:1', 'max:100'],
             'settings.default_currency' => ['nullable', 'string', 'max:10'],
             'settings.default_tax_percent' => ['nullable', 'numeric', 'min:0', 'max:50'],
             'settings.maintenance_mode' => ['nullable', 'in:0,1'],
@@ -683,6 +712,7 @@ class AdminDashboardController extends Controller
         }
 
         $allowedKeys = $this->platformSettingKeys();
+        $uploadLimitKeys = array_column(SystemSetting::UPLOAD_LIMIT_DEFAULTS, 'key');
         $data = $request->input('settings', []);
         $savedKeys = [];
         foreach ($data as $key => $value) {
@@ -693,10 +723,12 @@ class AdminDashboardController extends Controller
             $existing = SystemSetting::where('key', $keyStr)->first();
             $defaultGroup = in_array($keyStr, ['file_retention_minutes', 'file_retention_hours', 'audit_log_retention_days'], true)
                 ? 'storage'
-                : 'general';
+                : (in_array($keyStr, $uploadLimitKeys, true) ? 'uploads' : 'general');
             $group = $existing?->group ?: $defaultGroup;
             if (in_array($keyStr, ['file_retention_minutes', 'file_retention_hours', 'audit_log_retention_days'], true)) {
                 $value = (string) max(1, (int) $value);
+            } elseif (in_array($keyStr, $uploadLimitKeys, true)) {
+                $value = (string) max(1, min(100, (int) $value));
             }
             SystemSetting::setValue($keyStr, $value, $group);
             $savedKeys[] = $keyStr;

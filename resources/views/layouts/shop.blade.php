@@ -251,11 +251,17 @@
             </a>
 
             <div class="sidebar-section">Account &amp; Reports</div>
+            <a href="{{ route('shop.customers.index') }}" class="sidebar-link {{ request()->routeIs('shop.customers.*') ? 'active' : '' }}">
+                <i class="bi bi-people"></i><span>Customers</span>
+            </a>
             <a href="{{ route('shop.reports.index') }}" class="sidebar-link {{ request()->routeIs('shop.reports.*', 'shop.reviews.*') ? 'active' : '' }}">
                 <i class="bi bi-bar-chart-line"></i><span>Reports &amp; Reviews</span>
             </a>
             <a href="{{ route('shop.license.index') }}" class="sidebar-link {{ request()->routeIs('shop.license.*', 'shop.plans.*', 'shop.staff.*') ? 'active' : '' }}">
                 <i class="bi bi-key"></i><span>Plan, License &amp; Staff</span>
+            </a>
+            <a href="{{ route('shop-app.page') }}" target="_blank" class="sidebar-link">
+                <i class="bi bi-phone"></i><span>Download Shop App</span>
             </a>
             @if(isset($shop) && auth()->user()->can('update', $shop))
                 <a href="{{ route('shop.profile.edit') }}" class="sidebar-link {{ request()->routeIs('shop.profile.*') ? 'active' : '' }}">
@@ -528,7 +534,9 @@
     const pollLiveRevenue = async () => {
         if (document.hidden) return;
         try {
-            const res = await fetch(liveUrl, { headers: { 'Accept': 'application/json' } });
+            const isTabActive = document.visibilityState === 'visible';
+            const pollUrl = `${liveUrl}${liveUrl.includes('?') ? '&' : '?'}active=${isTabActive ? '1' : '0'}`;
+            const res = await fetch(pollUrl, { headers: { 'Accept': 'application/json' } });
             if (!res.ok) return;
             const json = await res.json();
             if (!json.success) return;

@@ -11,7 +11,7 @@
     <div class="d-flex gap-2">
         @if(!$reveal)
             <a href="{{ route('admin.kyc.show', ['account' => $account, 'reveal' => 1]) }}" class="btn btn-outline-warning btn-sm">
-                <i class="bi bi-eye me-1"></i>Reveal Full PAN &amp; Bank Account
+                <i class="bi bi-eye me-1"></i>Reveal Full PAN, Aadhaar &amp; Bank
             </a>
         @else
             <a href="{{ route('admin.kyc.show', $account) }}" class="btn btn-outline-secondary btn-sm">Mask Sensitive Fields</a>
@@ -32,6 +32,10 @@
                 <div class="col-md-6">
                     <span class="text-muted d-block">PAN Number</span>
                     <code class="fs-6">{{ $reveal && $decryptedPan ? $decryptedPan : $account->pan_masked }}</code>
+                </div>
+                <div class="col-md-6">
+                    <span class="text-muted d-block">Aadhaar Number</span>
+                    <code class="fs-6">{{ $reveal && $decryptedAadhaar ? $decryptedAadhaar : ($account->aadhaar_masked ?? 'Not Provided') }}</code>
                 </div>
                 <div class="col-md-6">
                     <span class="text-muted d-block">Bank Account Number</span>

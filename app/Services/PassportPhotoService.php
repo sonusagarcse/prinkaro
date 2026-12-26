@@ -263,36 +263,38 @@ class PassportPhotoService
     }
 
     /**
-     * Generate a single A4 sheet with Front and Back ID card images placed horizontally side-by-side (1 after 1).
+     * Generate a single A4 sheet with Front (top-center) or Front and Back ID card images placed horizontally or vertically.
      */
-    public function generateIdCardSheetDataUri(string $frontBytes, string $backBytes, int $dpi = 150): string
+    public function generateIdCardSheetDataUri(string $frontBytes, ?string $backBytes = null, int $dpi = 150, string $layout = 'horizontal'): string
     {
-        $png = $this->generateIdCardSheetBytes($frontBytes, $backBytes, $dpi);
+        $png = $this->generateIdCardSheetBytes($frontBytes, $backBytes, $dpi, $layout);
 
         return 'data:image/png;base64,' . base64_encode($png);
     }
 
     /**
-     * Generate raw PNG bytes for a single A4 sheet with Front and Back ID card images placed horizontally side-by-side.
+     * Generate raw PNG bytes for a single A4 sheet with Front (top-center) or Front and Back ID card images.
      */
-    public function generateIdCardSheetBytes(string $frontBytes, string $backBytes, int $dpi = 300): string
+    public function generateIdCardSheetBytes(string $frontBytes, ?string $backBytes = null, int $dpi = 300, string $layout = 'horizontal'): string
     {
         if (!extension_loaded('gd')) {
             throw ValidationException::withMessages(['id_card' => 'PHP GD extension is required for ID card sheet generation.']);
         }
 
         $this->assertSafeImageDimensions($frontBytes, 'id_card');
-        $this->assertSafeImageDimensions($backBytes, 'id_card');
         $front = @imagecreatefromstring($frontBytes);
-        $back = @imagecreatefromstring($backBytes);
-        if (!$front || !$back) {
-            if ($front) {
+        if (!$front) {
+            throw ValidationException::withMessages(['id_card' => 'Front image must be a valid JPG/PNG file.']);
+        }
+
+        $back = null;
+        if ($backBytes !== null && $backBytes !== '') {
+            $this->assertSafeImageDimensions($backBytes, 'id_card');
+            $back = @imagecreatefromstring($backBytes);
+            if (!$back) {
                 imagedestroy($front);
+                throw ValidationException::withMessages(['id_card' => 'Back image must be a valid JPG/PNG file.']);
             }
-            if ($back) {
-                imagedestroy($back);
-            }
-            throw ValidationException::withMessages(['id_card' => 'Both Front and Back images must be valid JPG/PNG files.']);
         }
 
         $mmToPx = static fn (float $mm): int => (int) round(($mm / 25.4) * $dpi);
@@ -309,21 +311,45 @@ class PassportPhotoService
         $border = imagecolorallocate($sheet, 200, 205, 215);
         imagefill($sheet, 0, 0, $white);
 
-        $y = $margin;
-        $x1 = $margin;
-        $x2 = $margin + $cardW + $gap;
+        $mode = strtolower(trim($layout)) === 'vertical' ? 'vertical' : 'horizontal';
 
-        imagecopyresampled($sheet, $front, $x1, $y, 0, 0, $cardW, $cardH, imagesx($front), imagesy($front));
-        imagerectangle($sheet, $x1, $y, $x1 + $cardW - 1, $y + $cardH - 1, $border);
+        if (!$back) {
+            // Single Front side only -> placed at top center of A4 sheet
+            $x = (int) round(($sheetW - $cardW) / 2);
+            $y = $margin;
+            imagecopyresampled($sheet, $front, $x, $y, 0, 0, $cardW, $cardH, imagesx($front), imagesy($front));
+            imagerectangle($sheet, $x, $y, $x + $cardW - 1, $y + $cardH - 1, $border);
+        } elseif ($mode === 'vertical') {
+            // Front + Back stacked vertically, centered at top of A4 sheet
+            $x = (int) round(($sheetW - $cardW) / 2);
+            $y1 = $margin;
+            $y2 = $margin + $cardH + $gap;
 
-        imagecopyresampled($sheet, $back, $x2, $y, 0, 0, $cardW, $cardH, imagesx($back), imagesy($back));
-        imagerectangle($sheet, $x2, $y, $x2 + $cardW - 1, $y + $cardH - 1, $border);
+            imagecopyresampled($sheet, $front, $x, $y1, 0, 0, $cardW, $cardH, imagesx($front), imagesy($front));
+            imagerectangle($sheet, $x, $y1, $x + $cardW - 1, $y1 + $cardH - 1, $border);
+
+            imagecopyresampled($sheet, $back, $x, $y2, 0, 0, $cardW, $cardH, imagesx($back), imagesy($back));
+            imagerectangle($sheet, $x, $y2, $x + $cardW - 1, $y2 + $cardH - 1, $border);
+        } else {
+            // Default horizontal side-by-side at top of A4 sheet
+            $y = $margin;
+            $x1 = $margin;
+            $x2 = $margin + $cardW + $gap;
+
+            imagecopyresampled($sheet, $front, $x1, $y, 0, 0, $cardW, $cardH, imagesx($front), imagesy($front));
+            imagerectangle($sheet, $x1, $y, $x1 + $cardW - 1, $y + $cardH - 1, $border);
+
+            imagecopyresampled($sheet, $back, $x2, $y, 0, 0, $cardW, $cardH, imagesx($back), imagesy($back));
+            imagerectangle($sheet, $x2, $y, $x2 + $cardW - 1, $y + $cardH - 1, $border);
+        }
 
         ob_start();
         imagepng($sheet, null, 6);
         $png = (string) ob_get_clean();
         imagedestroy($front);
-        imagedestroy($back);
+        if ($back) {
+            imagedestroy($back);
+        }
         imagedestroy($sheet);
 
         return $png;

@@ -26,6 +26,8 @@ class MerchantAccount extends Model
         'business_type',
         'pan_encrypted',
         'pan_masked',
+        'aadhaar_encrypted',
+        'aadhaar_masked',
         'bank_account_last4',
         'bank_account_encrypted',
         'ifsc_code',
@@ -42,6 +44,7 @@ class MerchantAccount extends Model
 
     protected $hidden = [
         'pan_encrypted',
+        'aadhaar_encrypted',
         'bank_account_encrypted',
     ];
 

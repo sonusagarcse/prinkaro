@@ -79,6 +79,7 @@ class CashOrderController extends Controller
             return response()->json([
                 'counters' => $counters,
                 'rows_html' => view('shop.cash-orders._rows', compact('orders'))->render(),
+                'cards_html' => view('shop.cash-orders._cards', compact('orders'))->render(),
             ]);
         }
 

@@ -1029,4 +1029,96 @@ class AdminModulesAndCmsTest extends TestCase
         $this->assertDatabaseMissing('audit_logs', ['id' => $inq->id]);
         $this->assertDatabaseHas('audit_logs', ['event' => 'admin.inquiry.deleted']);
     }
+
+    public function test_admin_can_configure_per_mode_max_upload_limits_and_endpoints_enforce_them(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $admin = $this->createSuperAdmin();
+
+        $this->actingAs($admin)
+            ->get(route('admin.settings'))
+            ->assertOk()
+            ->assertSee('Max File Upload Limits per Print Mode')
+            ->assertSee('max_upload_mb_standard', false)
+            ->assertSee('max_upload_mb_macro', false)
+            ->assertSee('max_upload_mb_passport', false)
+            ->assertSee('max_upload_mb_id_card', false);
+
+        $this->actingAs($admin)
+            ->put(route('admin.settings.update'), [
+                'settings' => [
+                    'file_retention_minutes' => 60,
+                    'audit_log_retention_days' => 2,
+                    'max_upload_mb_standard' => 2,
+                    'max_upload_mb_macro' => 1,
+                    'max_upload_mb_passport' => 5,
+                    'max_upload_mb_id_card' => 1,
+                ],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertSame(2, SystemSetting::getMaxUploadMb('standard'));
+        $this->assertSame(1, SystemSetting::getMaxUploadMb('macro'));
+        $this->assertSame(5, SystemSetting::getMaxUploadMb('passport_photo'));
+        $this->assertSame(1, SystemSetting::getMaxUploadMb('id_card'));
+
+        $ownerRole = Role::where('slug', Role::SHOP_OWNER)->firstOrFail();
+        $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+        $shop = Shop::create([
+            'owner_id' => $owner->id,
+            'name' => 'Limit Test Shop',
+            'mobile' => '9876543219',
+            'address' => 'Main Road',
+            'city' => 'Gaya',
+            'district' => 'Gaya',
+            'state' => 'Bihar',
+            'pin_code' => '824206',
+            'status' => Shop::STATUS_ACTIVE,
+            'qr_enabled' => true,
+        ]);
+
+        // Shop API exposes all 4 per-mode upload limits
+        $this->getJson("/api/v1/shops/{$shop->slug}")
+            ->assertOk()
+            ->assertJsonPath('data.upload_limits_mb.standard', 2)
+            ->assertJsonPath('data.upload_limits_mb.macro', 1)
+            ->assertJsonPath('data.upload_limits_mb.passport', 5)
+            ->assertJsonPath('data.upload_limits_mb.id_card', 1);
+
+        // 3 MB valid PDF rejected in Standard (2 MB limit), accepted in Passport (5 MB limit)
+        $pdfPrefix = "%PDF-1.4\n1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n2 0 obj<< /Type /Pages /Count 1 /Kids [3 0 R] >>endobj\n3 0 obj<< /Type /Page >>endobj\n%%EOF\n";
+        $bigPdfPayload = $pdfPrefix . str_repeat('0', (3 * 1024 * 1024) - strlen($pdfPrefix));
+        $bigPdf = \Illuminate\Http\UploadedFile::fake()->createWithContent('big.pdf', $bigPdfPayload);
+
+        $this->postJson('/api/v1/documents/upload', [
+            'shop_slug' => $shop->slug,
+            'upload_mode' => 'standard',
+            'file' => $bigPdf,
+        ])->assertStatus(422)
+            ->assertJsonFragment(['file' => ['File exceeds the maximum upload limit of 2 MB for this print mode.']]);
+
+        $bigPdfForPassport = \Illuminate\Http\UploadedFile::fake()->createWithContent('big-passport.pdf', $bigPdfPayload);
+        $this->postJson('/api/v1/documents/upload', [
+            'shop_slug' => $shop->slug,
+            'upload_mode' => 'passport_photo',
+            'file' => $bigPdfForPassport,
+        ])->assertStatus(201)
+            ->assertJsonPath('success', true);
+
+        // ID Card & Macro Print enforce 1 MB dynamic limit
+        $bigImg = \Illuminate\Http\UploadedFile::fake()->image('card.jpg')->size(1500);
+        $this->postJson('/api/v1/documents/upload-id-card', [
+            'shop_slug' => $shop->slug,
+            'front_image' => $bigImg,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors('front_image');
+
+        $this->postJson('/api/v1/documents/upload-macro-print', [
+            'shop_slug' => $shop->slug,
+            'images' => [$bigImg],
+            'per_page' => 4,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors('images.0');
+    }
 }

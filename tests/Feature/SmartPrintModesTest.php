@@ -79,14 +79,18 @@ class SmartPrintModesTest extends TestCase
         ]);
 
         $svc = app(PassportPhotoService::class);
-        foreach ([2, 4, 6, 9] as $count) {
+        foreach ([6, 12, 18] as $count) {
             $res = $svc->generateSheet($shop, $doc, 'A4', $count);
             Storage::disk('local')->assertExists($res['rendered_path']);
             $this->assertSame($count, $res['count']);
         }
 
-        $resA3 = $svc->generateSheet($shop, $doc, 'A3', 8);
-        Storage::disk('local')->assertExists($resA3['rendered_path']);
+        $pCfg = $shop->settings->effectivePassportConfig();
+        $pCfg['enabled_sizes'] = ['A4', '4x6'];
+        $pCfg['counts_by_size']['4x6'] = [4, 8];
+        $shop->settings()->update(['passport_config' => $pCfg]);
+        $res4x6 = $svc->generateSheet($shop->fresh(), $doc, '4x6', 4);
+        Storage::disk('local')->assertExists($res4x6['rendered_path']);
 
         // Original image preserved
         Storage::disk('local')->assertExists($origPath);
@@ -280,7 +284,7 @@ class SmartPrintModesTest extends TestCase
             'print_mode' => 'color',
             'print_side' => 'single',
             'orientation' => 'portrait',
-            'photo_count_per_sheet' => 4,
+            'photo_count_per_sheet' => 6,
             'passport_name' => 'Rahul Kumar',
             'passport_dob' => '15-08-2002',
             'copies' => 1,

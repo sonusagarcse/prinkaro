@@ -51,7 +51,8 @@ class CustomerPortalApiController extends Controller
                 'slug' => $shop->slug,
                 'city' => $shop->city,
                 'state' => $shop->state,
-                'max_file_size_mb' => $shop->settings?->max_file_size_mb ?? 25,
+                'max_file_size_mb' => \App\Models\SystemSetting::getMaxUploadMb('standard'),
+                'upload_limits_mb' => \App\Models\SystemSetting::getAllMaxUploadLimits(),
                 'currency' => $shop->settings?->currency ?? 'INR',
             ],
         ]);
@@ -93,6 +94,7 @@ class CustomerPortalApiController extends Controller
         $validated = $request->validate([
             'shop_slug' => ['required', 'string', 'exists:shops,slug'],
             'file' => ['required', 'file'],
+            'upload_mode' => ['nullable', 'string', 'in:standard,pdf,passport,passport_photo,macro,macro_print,id_card'],
             'customer_name' => ['nullable', 'string', 'max:120'],
             'customer_mobile' => ['nullable', 'string', 'max:20'],
         ]);
@@ -122,7 +124,7 @@ class CustomerPortalApiController extends Controller
             );
         }
 
-        $document = $this->documentService->upload($shop, $request->file('file'), $customer);
+        $document = $this->documentService->upload($shop, $request->file('file'), $customer, $validated['upload_mode'] ?? 'standard');
 
         $previewUrl = URL::temporarySignedRoute(
             'api.v1.documents.preview',
@@ -147,10 +149,16 @@ class CustomerPortalApiController extends Controller
 
     public function uploadIdCard(Request $request, \App\Services\PassportPhotoService $passportService): JsonResponse
     {
+        $maxIdCardMb = \App\Models\SystemSetting::getMaxUploadMb('id_card');
+        $maxIdCardKb = $maxIdCardMb * 1024;
         $validated = $request->validate([
             'shop_slug' => ['required', 'string', 'exists:shops,slug'],
-            'front_image' => ['required', 'file', 'mimetypes:image/jpeg,image/pjpeg,image/jpg,image/jfif,image/png,image/x-png,image/webp,image/bmp,image/gif', 'max:10240'],
-            'back_image' => ['required', 'file', 'mimetypes:image/jpeg,image/pjpeg,image/jpg,image/jfif,image/png,image/x-png,image/webp,image/bmp,image/gif', 'max:10240'],
+            'front_image' => ['required', 'file', 'mimetypes:image/jpeg,image/pjpeg,image/jpg,image/jfif,image/png,image/x-png,image/webp,image/bmp,image/gif', "max:{$maxIdCardKb}"],
+            'back_image' => ['nullable', 'file', 'mimetypes:image/jpeg,image/pjpeg,image/jpg,image/jfif,image/png,image/x-png,image/webp,image/bmp,image/gif', "max:{$maxIdCardKb}"],
+            'layout' => ['nullable', 'in:horizontal,vertical'],
+        ], [
+            'front_image.max' => "Front image exceeds the maximum upload limit of {$maxIdCardMb} MB for Aadhar / PAN mode.",
+            'back_image.max' => "Back image exceeds the maximum upload limit of {$maxIdCardMb} MB for Aadhar / PAN mode.",
         ]);
 
         $shop = Shop::with('settings')->where('slug', $validated['shop_slug'])->firstOrFail();
@@ -171,8 +179,11 @@ class CustomerPortalApiController extends Controller
         }
 
         $frontBytes = (string) file_get_contents($validated['front_image']->getRealPath());
-        $backBytes = (string) file_get_contents($validated['back_image']->getRealPath());
-        $pngBytes = $passportService->generateIdCardSheetBytes($frontBytes, $backBytes, 300);
+        $backBytes = $request->hasFile('back_image')
+            ? (string) file_get_contents($validated['back_image']->getRealPath())
+            : null;
+        $layout = (string) ($validated['layout'] ?? 'horizontal');
+        $pngBytes = $passportService->generateIdCardSheetBytes($frontBytes, $backBytes, 300, $layout);
 
         $quota = app(\App\Services\PlanQuotaService::class);
         $reservation = $quota->reserveStorageBytes($shop, strlen($pngBytes));

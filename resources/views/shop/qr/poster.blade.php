@@ -109,12 +109,17 @@
 </head>
 <body>
     <div class="poster-toolbar d-flex flex-wrap justify-content-between align-items-center gap-2 no-print">
-        <a href="{{ route('shop.qr.index', ['template' => $activeTemplate['key']]) }}" class="btn btn-outline-secondary btn-sm rounded-pill px-3">
-            <i class="bi bi-arrow-left me-1"></i>Back to QR Settings
+        <a href="{{ $backUrl ?? route('shop.qr.index', ['template' => $activeTemplate['key']]) }}" class="btn btn-outline-secondary btn-sm rounded-pill px-3">
+            <i class="bi bi-arrow-left me-1"></i>{{ $backLabel ?? 'Back to QR Settings' }}
         </a>
         <div class="d-flex flex-wrap align-items-center gap-1 bg-white border rounded-pill p-1 shadow-sm">
             @foreach($templates as $tpl)
-                <a href="{{ route('shop.qr.poster', ['template' => $tpl['key']]) }}"
+                @php
+                    $tplHref = !empty($posterUrlBase)
+                        ? ($posterUrlBase . (str_contains($posterUrlBase, '?') ? '&' : '?') . 'template=' . urlencode($tpl['key']))
+                        : route('shop.qr.poster', ['template' => $tpl['key']]);
+                @endphp
+                <a href="{{ $tplHref }}"
                    class="btn btn-sm rounded-pill px-3 fw-semibold {{ $tpl['key'] === $activeTemplate['key'] ? 'btn-primary' : 'btn-light text-dark' }}">
                     {{ $tpl['name'] }}
                 </a>
