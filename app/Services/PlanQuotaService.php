@@ -187,6 +187,16 @@ class PlanQuotaService
                 ->sum('reserved_bytes');
 
             if (($usedBytes + $reservedBytes + $incomingBytes) > $maxBytes) {
+                $reclaimed = app(DocumentService::class)->reclaimExpiredForShop($shop);
+                if ($reclaimed > 0) {
+                    $usedBytes = (int) Document::where('shop_id', $shop->id)
+                        ->where('status', '!=', 'deleted')
+                        ->lockForUpdate()
+                        ->sum('file_size_bytes');
+                }
+            }
+
+            if (($usedBytes + $reservedBytes + $incomingBytes) > $maxBytes) {
                 throw ValidationException::withMessages([
                     'file' => "Shop storage quota exceeded ({$license->max_storage_mb} MB max on {$license->plan?->name} plan). Please clean up old documents or upgrade.",
                 ]);

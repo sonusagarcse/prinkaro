@@ -156,6 +156,10 @@ class AgentApiTest extends TestCase
             'spooler_job_id' => '42',
         ])->assertStatus(200);
         $this->assertEquals(PrintJob::STATUS_COMPLETED, $job->fresh()->status);
+        $this->assertNotSame('deleted', $doc->fresh()->status);
+        $this->assertNotNull($doc->fresh()->expires_at);
+        $this->travel(2)->minutes();
+        $this->artisan('printkaro:cleanup-documents')->assertExitCode(0);
         $this->assertSame('deleted', $doc->fresh()->status);
         \Illuminate\Support\Facades\Storage::disk('local')->assertMissing($doc->stored_path);
 

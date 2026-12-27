@@ -95,6 +95,8 @@ class CustomerPortalApiController extends Controller
             'shop_slug' => ['required', 'string', 'exists:shops,slug'],
             'file' => ['required', 'file'],
             'upload_mode' => ['nullable', 'string', 'in:standard,pdf,passport,passport_photo,macro,macro_print,id_card'],
+            'replace_document_id' => ['nullable', 'integer', 'exists:documents,id'],
+            'replace_upload_token' => ['nullable', 'string', 'size:64'],
             'customer_name' => ['nullable', 'string', 'max:120'],
             'customer_mobile' => ['nullable', 'string', 'max:20'],
         ]);
@@ -104,6 +106,13 @@ class CustomerPortalApiController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Shop is not accepting uploads.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
+        if ($shop->isCurrentlyClosed()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This shop is currently closed. Please visit again during working hours.',
             ], Response::HTTP_FORBIDDEN);
         }
 
@@ -125,6 +134,17 @@ class CustomerPortalApiController extends Controller
         }
 
         $document = $this->documentService->upload($shop, $request->file('file'), $customer, $validated['upload_mode'] ?? 'standard');
+
+        if (!empty($validated['replace_document_id']) && !empty($validated['replace_upload_token'])) {
+            $oldDoc = Document::where('id', (int) $validated['replace_document_id'])
+                ->where('shop_id', $shop->id)
+                ->where('status', '!=', 'deleted')
+                ->whereDoesntHave('orderItems')
+                ->first();
+            if ($oldDoc && $oldDoc->id !== $document->id && $oldDoc->verifyUploadToken((string) $validated['replace_upload_token'])) {
+                $this->documentService->purgeStoredFilesAndMarkDeleted($oldDoc, 'replaced_by_edit', 'Original draft image deleted after edited replacement upload.');
+            }
+        }
 
         $previewUrl = URL::temporarySignedRoute(
             'api.v1.documents.preview',
@@ -166,6 +186,13 @@ class CustomerPortalApiController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'This shop is not accepting uploads right now.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
+        if ($shop->isCurrentlyClosed()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This shop is currently closed. Please visit again during working hours.',
             ], Response::HTTP_FORBIDDEN);
         }
 

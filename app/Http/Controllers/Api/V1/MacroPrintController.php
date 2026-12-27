@@ -39,6 +39,13 @@ class MacroPrintController extends Controller
             ], Response::HTTP_FORBIDDEN);
         }
 
+        if ($shop->isCurrentlyClosed()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This shop is currently closed. Please visit again during working hours.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
         try {
             $quota->assertShopLicenseAllowsOrders($shop);
         } catch (ValidationException $e) {
@@ -48,13 +55,21 @@ class MacroPrintController extends Controller
             ], Response::HTTP_FORBIDDEN);
         }
 
-        $imageBlobs = [];
+        $filePaths = [];
+        $totalBytes = 0;
         foreach ($validated['images'] as $file) {
-            $imageBlobs[] = (string) file_get_contents($file->getRealPath());
+            $totalBytes += (int) ($file->getSize() ?: 0);
+            $filePaths[] = $file->getRealPath();
+        }
+        if ($totalBytes > 45 * 1024 * 1024) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Selected photos exceed the 45 MB combined Macro Print limit. Please upload fewer photos at once.',
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         $perPage = (int) ($validated['per_page'] ?? 4);
-        $result = $macroService->generateMultiPageA4Pdf($imageBlobs, $perPage);
+        $result = $macroService->generateMultiPageA4PdfFromPaths($filePaths, $perPage);
         $pdfBytes = $result['pdf_bytes'];
 
         $reservation = $quota->reserveStorageBytes($shop, strlen($pdfBytes));

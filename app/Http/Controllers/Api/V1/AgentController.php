@@ -744,6 +744,8 @@ class AgentController extends Controller
         }
 
         $this->routingService->markPrintedManually($job, 'Marked as printed manually from Windows Agent.');
+        $job->loadMissing('document');
+        app(\App\Services\DocumentService::class)->schedulePostPrintExpiry($job->document, 1);
 
         return response()->json([
             'success' => true,
@@ -1014,9 +1016,9 @@ class AgentController extends Controller
                 ]);
         }
 
-        if ($validated['status'] === PrintJob::STATUS_COMPLETED) {
+        if (in_array($validated['status'], [PrintJob::STATUS_COMPLETED, PrintJob::STATUS_SUBMITTED_TO_SPOOLER], true)) {
             $job->loadMissing('document');
-            app(\App\Services\DocumentService::class)->deleteIfAllPrintJobsCompleted($job->document);
+            app(\App\Services\DocumentService::class)->schedulePostPrintExpiry($job->document, 1);
         }
 
         PrintJobLog::create([

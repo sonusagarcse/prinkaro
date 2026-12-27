@@ -10,6 +10,7 @@
     $jobs = $order->printJobs;
     $job = $jobs->first();
     $allJobsPrinted = !$isRejected && $jobs->isNotEmpty() && $jobs->every(fn ($j) => in_array($j->status, ['SUBMITTED_TO_SPOOLER', 'COMPLETED'], true));
+    $isTerminalOrderState = $allJobsPrinted || $isRejected || $order->status === 'cancelled';
     $anyWaitingPrinter = $jobs->contains(fn ($j) => $j->status === 'QUEUED' && ($j->waiting_for_printer || $j->awaiting_confirmation));
 
     $statusText = 'Order Submitted';
@@ -496,6 +497,7 @@
 <script>
 const orderNum = @json($order->order_number);
 const API_BASE = @json(url('/api/v1'));
+const IS_TERMINAL_INITIAL = @json($isTerminalOrderState);
 
 function mapRealtimeStatus(d) {
     const jobs = Array.isArray(d.print_jobs) ? d.print_jobs : [];
@@ -546,12 +548,16 @@ function mapRealtimeStatus(d) {
     return { text: 'Payment Processing...', printed: false, done: false };
 }
 
-const pollTimer = setInterval(async () => {
-    try {
-        const res = await fetch(`${API_BASE}/orders/${orderNum}/status`);
-        const json = await res.json();
-        if (!json.success) return;
-        const d = json.data;
+let pollTimer = null;
+if (!IS_TERMINAL_INITIAL) {
+    pollTimer = setInterval(async () => {
+        if (document.visibilityState === 'hidden') return;
+        try {
+            const res = await fetch(`${API_BASE}/orders/${orderNum}/status`);
+            if (!res.ok) return;
+            const json = await res.json();
+            if (!json.success) return;
+            const d = json.data;
 
         const pBadge = document.getElementById('paymentStatusBadge');
         if (pBadge && d.payment_status) {
@@ -640,8 +646,9 @@ const pollTimer = setInterval(async () => {
         if (st.done) {
             clearInterval(pollTimer);
         }
-    } catch (e) {}
-}, 2500);
+        } catch (e) {}
+    }, 2500);
+}
 
 (function () {
     const form = document.getElementById('customerDetailsForm');

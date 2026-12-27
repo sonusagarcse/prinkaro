@@ -31,6 +31,7 @@ class OrderAndPaymentController extends Controller
             'documents' => ['nullable', 'array', 'min:1', 'max:24'],
             'documents.*.document_id' => ['required', 'integer', 'exists:documents,id'],
             'documents.*.upload_token' => ['required', 'string', 'size:64'],
+            'documents.*.print_mode' => ['nullable', 'in:bw,grayscale,color'],
             'printer_id' => ['nullable', 'integer'],
             'print_category' => ['nullable', 'in:pdf,passport_photo,id_card'],
             'paper_size' => ['required', \App\Models\PricingRule::paperSizeValidationRule()],
@@ -64,6 +65,10 @@ class OrderAndPaymentController extends Controller
         $shop = Shop::with('settings')->where('slug', $validated['shop_slug'])->firstOrFail();
         if ($shop->status !== Shop::STATUS_ACTIVE || !$shop->qr_enabled) {
             return response()->json(['success' => false, 'message' => 'Shop is not accepting orders.'], Response::HTTP_FORBIDDEN);
+        }
+
+        if ($shop->isCurrentlyClosed()) {
+            return response()->json(['success' => false, 'message' => 'This shop is currently closed. Please visit again during working hours.'], Response::HTTP_FORBIDDEN);
         }
 
         try {
@@ -104,7 +109,8 @@ class OrderAndPaymentController extends Controller
             : [['document_id' => $validated['document_id'], 'upload_token' => $validated['upload_token']]];
 
         $documentsList = [];
-        foreach ($docPairs as $pair) {
+        $documentModeOverrides = [];
+        foreach ($docPairs as $idx => $pair) {
             $doc = Document::where('id', $pair['document_id'])
                 ->where('shop_id', $shop->id)
                 ->firstOrFail();
@@ -115,21 +121,12 @@ class OrderAndPaymentController extends Controller
                 ], Response::HTTP_FORBIDDEN);
             }
             $documentsList[] = $doc;
+            $documentModeOverrides[$idx] = !empty($pair['print_mode']) ? (string) $pair['print_mode'] : null;
         }
         $document = $documentsList[0];
 
-        if (($validated['print_category'] ?? 'pdf') === 'passport_photo' && !empty($validated['photo_count_per_sheet'])) {
-            app(\App\Services\PassportPhotoService::class)->generateSheet(
-                $shop,
-                $document,
-                (string) $validated['paper_size'],
-                (int) $validated['photo_count_per_sheet'],
-                (string) ($validated['orientation'] ?? 'portrait'),
-                [
-                    'name' => $validated['passport_name'] ?? null,
-                    'dob' => $validated['passport_dob'] ?? null,
-                ]
-            );
+        $needsPassportSheet = ($validated['print_category'] ?? 'pdf') === 'passport_photo' && !empty($validated['photo_count_per_sheet']);
+        if ($needsPassportSheet) {
             $pCfg = $shop->settings ? $shop->settings->effectivePassportConfig() : [];
             if (!empty($pCfg['passport_printer_id']) && empty($validated['printer_id'])) {
                 $validated['printer_id'] = (int) $pCfg['passport_printer_id'];
@@ -151,8 +148,16 @@ class OrderAndPaymentController extends Controller
         $pricingService = app(\App\Services\PricingService::class);
         $entryConfig = $validated;
         $entryConfig['clamp_color_pages'] = count($documentsList) > 1;
-        foreach ($documentsList as $docItem) {
-            foreach ($pricingService->buildSplitEntries($shop, $docItem, $entryConfig) as $splitEntry) {
+        foreach ($documentsList as $idx => $docItem) {
+            $itemCfg = $entryConfig;
+            $modeOverride = $documentModeOverrides[$idx] ?? null;
+            if ($modeOverride !== null) {
+                $itemCfg['print_mode'] = $modeOverride;
+                if ((int) ($docItem->page_count ?? 1) <= 1) {
+                    unset($itemCfg['color_pages']);
+                }
+            }
+            foreach ($pricingService->buildSplitEntries($shop, $docItem, $itemCfg) as $splitEntry) {
                 $orderEntries[] = $splitEntry;
             }
         }
@@ -184,6 +189,20 @@ class OrderAndPaymentController extends Controller
                     'message' => 'No compatible online printer for ' . implode(' + ', array_keys($missingModes)) . ' right now. Please switch print mode, ask the shopkeeper to turn ON the printer' . ($cashOn ? ', or pay Cash at counter.' : '.'),
                 ], Response::HTTP_UNPROCESSABLE_ENTITY);
             }
+        }
+
+        if ($needsPassportSheet) {
+            app(\App\Services\PassportPhotoService::class)->generateSheet(
+                $shop,
+                $document,
+                (string) $validated['paper_size'],
+                (int) $validated['photo_count_per_sheet'],
+                (string) ($validated['orientation'] ?? 'portrait'),
+                [
+                    'name' => $validated['passport_name'] ?? null,
+                    'dob' => $validated['passport_dob'] ?? null,
+                ]
+            );
         }
 
         if ($paymentMode === Order::MODE_CASH) {

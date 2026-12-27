@@ -1055,7 +1055,12 @@
         try {
             file = await window.normalizeUploadImageFile(raw);
         } catch (convErr) {
-            if (statusTarget) statusTarget.innerHTML = `<span class="text-danger">${convErr.message || 'Invalid image.'}</span>`;
+            if (statusTarget) {
+                const errSpan = document.createElement('span');
+                errSpan.className = 'text-danger';
+                errSpan.textContent = convErr?.message || 'Invalid image.';
+                statusTarget.replaceChildren(errSpan);
+            }
             return;
         }
 

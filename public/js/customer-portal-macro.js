@@ -34,6 +34,7 @@ window.__macroPrintInitialized = true;
                 img.alt = file.name;
                 img.style.cssText = 'width:100%;height:100%;object-fit:cover;';
                 img.onload = () => URL.revokeObjectURL(img.src);
+                img.onerror = () => URL.revokeObjectURL(img.src);
 
                 const removeBtn = document.createElement('button');
                 removeBtn.type = 'button';
@@ -176,12 +177,18 @@ window.__macroPrintInitialized = true;
                 if (typeof calculatePrice === 'function') await calculatePrice();
             } else if (statusEl) {
                 document.getElementById('macroPdfPreviewWrap')?.classList.add('d-none');
-                statusEl.innerHTML = `<span class="text-danger">${data.message || 'Could not generate Macro Print PDF.'}</span>`;
+                const errSpan = document.createElement('span');
+                errSpan.className = 'text-danger';
+                errSpan.textContent = data.message || 'Could not generate Macro Print PDF.';
+                statusEl.replaceChildren(errSpan);
             }
         } catch (err) {
             if (statusEl) {
                 document.getElementById('macroPdfPreviewWrap')?.classList.add('d-none');
-                statusEl.innerHTML = `<span class="text-danger">${err?.message || 'Network error generating Macro Print PDF.'}</span>`;
+                const errSpan = document.createElement('span');
+                errSpan.className = 'text-danger';
+                errSpan.textContent = err?.message || 'Network error generating Macro Print PDF.';
+                statusEl.replaceChildren(errSpan);
             }
         } finally {
             window.hidePortalLoader?.();
@@ -215,7 +222,7 @@ window.__macroPrintInitialized = true;
             }
             const page = await pdf.getPage(p);
             const baseVp = page.getViewport({ scale: 1 });
-            const scale = Math.min(2.2, Math.max(1.4, 1400 / Math.max(1, baseVp.width)));
+            const scale = Math.min(3.0, Math.max(1.8, 2000 / Math.max(1, baseVp.width)));
             const vp = page.getViewport({ scale });
 
             const canvas = document.createElement('canvas');
@@ -226,7 +233,7 @@ window.__macroPrintInitialized = true;
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             await page.render({ canvasContext: ctx, viewport: vp }).promise;
 
-            const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+            const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
             if (blob) {
                 pageFiles.push(new File([blob], `${baseName}-p${p}.jpg`, { type: 'image/jpeg' }));
             }
@@ -260,7 +267,10 @@ window.__macroPrintInitialized = true;
             }
         } catch (err) {
             if (statusEl) {
-                statusEl.innerHTML = `<span class="text-danger">${err?.message || 'Could not read selected PDF/image.'}</span>`;
+                const errSpan = document.createElement('span');
+                errSpan.className = 'text-danger';
+                errSpan.textContent = err?.message || 'Could not read selected PDF/image.';
+                statusEl.replaceChildren(errSpan);
             }
         } finally {
             window.hidePortalLoader?.();

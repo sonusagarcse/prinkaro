@@ -511,6 +511,7 @@ class CashOrderService
             ]);
 
             app(PlanQuotaService::class)->releaseMonthlyOrderSlot($shop);
+            app(DocumentService::class)->deleteOrderDocumentsNow($locked, 'cash_order_rejected');
 
             OrderStatusLog::create([
                 'order_id' => $locked->id,

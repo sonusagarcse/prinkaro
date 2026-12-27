@@ -62,13 +62,21 @@
             font-weight: 700;
         }
         .ready-dot {
+            position: relative;
             display: inline-block;
             width: 7px;
             height: 7px;
             border-radius: 50%;
             background: #22c55e;
-            box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.75);
-            animation: readyPing 1.8s infinite;
+        }
+        .ready-dot::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: 50%;
+            background: rgba(34, 197, 94, 0.65);
+            animation: readyPing 1.8s ease-out infinite;
+            pointer-events: none;
         }
         .step-strip {
             display: grid;
@@ -137,8 +145,71 @@
             box-shadow: 0 12px 32px rgba(11, 59, 140, 0.07);
             padding: 20px;
             margin-bottom: 16px;
+            max-width: 100%;
+            min-width: 0;
+            overflow: hidden;
             animation: portalFadeUp 0.45s ease both;
             transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+        #docPreviewBox {
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            overflow: hidden;
+        }
+        #docPreviewBox .doc-info-col,
+        .multi-doc-row .doc-info-col {
+            flex: 1 1 0%;
+            min-width: 0;
+            overflow: hidden;
+        }
+        #docName,
+        .multi-doc-row .doc-name-text {
+            display: block;
+            width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        #multiDocList {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            gap: 8px;
+            width: 100%;
+            max-width: 100%;
+        }
+        .multi-doc-row {
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            overflow: hidden;
+        }
+        .doc-mode-pill {
+            display: inline-flex;
+            border: 1px solid var(--slate-200);
+            border-radius: 999px;
+            overflow: hidden;
+            background: #fff;
+            flex-shrink: 0;
+        }
+        .doc-mode-pill button {
+            border: 0;
+            background: transparent;
+            color: #475569;
+            font-size: 0.68rem;
+            font-weight: 700;
+            padding: 3px 9px;
+            line-height: 1.2;
+            cursor: pointer;
+            transition: background 0.15s ease, color 0.15s ease;
+        }
+        .doc-mode-pill button.is-bw-active {
+            background: #0f172a;
+            color: #fff;
+        }
+        .doc-mode-pill button.is-color-active {
+            background: linear-gradient(135deg, var(--brand-primary-blue), var(--brand-blue));
+            color: #fff;
         }
         .md-card:nth-child(2) { animation-delay: 0.05s; }
         .md-card:nth-child(3) { animation-delay: 0.10s; }
@@ -579,9 +650,55 @@
             100% { transform: translate(-18px, 12px) scale(1.08); }
         }
         @keyframes readyPing {
-            0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.75); }
-            70% { box-shadow: 0 0 0 7px rgba(34, 197, 94, 0); }
-            100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+            0% { transform: scale(1); opacity: 0.85; }
+            75%, 100% { transform: scale(2.4); opacity: 0; }
+        }
+        /* Mobile GPU & scroll smoothness (60 FPS on budget/mid-range phones) */
+        .mode-btn, .mode-tab-btn, .studio-toolbar-btn, .studio-apply-btn, .passport-bg-btn, .btn-pay, button, a {
+            touch-action: manipulation;
+        }
+        @media (max-width: 767.98px) {
+            body {
+                background-attachment: scroll;
+            }
+            .cool-topbar::after {
+                animation: none;
+            }
+            .shop-avatar,
+            .glass-pill {
+                backdrop-filter: none;
+                -webkit-backdrop-filter: none;
+                background: rgba(255, 255, 255, 0.22);
+            }
+            .md-card {
+                backdrop-filter: none;
+                -webkit-backdrop-filter: none;
+                background: rgba(255, 255, 255, 0.96);
+                box-shadow: 0 6px 18px rgba(11, 59, 140, 0.06);
+                animation-duration: 0.28s;
+            }
+            .studio-glass-subcard {
+                backdrop-filter: none;
+                -webkit-backdrop-filter: none;
+                background: #f4f8ff;
+                box-shadow: 0 2px 8px rgba(11, 59, 140, 0.04);
+            }
+            .upload-pulse-ring {
+                animation: none;
+            }
+            .btn-pay {
+                backdrop-filter: none;
+                -webkit-backdrop-filter: none;
+            }
+            .btn-pay:not(:disabled)::after {
+                animation: none;
+                display: none;
+            }
+            #pkPortalLoader {
+                backdrop-filter: none;
+                -webkit-backdrop-filter: none;
+                background: rgba(15, 23, 42, 0.56);
+            }
         }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after {
@@ -627,6 +744,71 @@
         border-right-color: #FF6A00;
         animation: pkLoaderSpin 0.8s linear infinite;
     }
+    .pk-loader-progress-wrap {
+        margin-top: 14px;
+        text-align: left;
+    }
+    .pk-loader-progress-meta {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 0.72rem;
+        font-weight: 700;
+        color: #0B3B8C;
+        margin-bottom: 5px;
+    }
+    .pk-loader-progress {
+        width: 100%;
+        height: 9px;
+        border-radius: 999px;
+        background: #e2e8f0;
+        overflow: hidden;
+    }
+    .pk-loader-progress-bar {
+        height: 100%;
+        width: 0%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #0B3B8C 0%, #1976FF 55%, #FF6A00 100%);
+        transition: width 0.22s ease;
+    }
+    .pk-loader-progress-bar.is-indeterminate {
+        width: 40% !important;
+        animation: pkIndeterminate 1.2s ease-in-out infinite;
+    }
+    @keyframes pkIndeterminate {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(260%); }
+    }
     @keyframes pkLoaderSpin {
         to { transform: rotate(360deg); }
+    }
+    /* Price Calculation Shimmer Skeleton */
+    .price-skeleton-total,
+    .price-skeleton-line {
+        display: inline-block;
+        border-radius: 8px;
+        background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
+        background-size: 200% 100%;
+        animation: pkPriceShimmer 1.15s ease-in-out infinite;
+        vertical-align: middle;
+    }
+    .price-skeleton-total {
+        width: 112px;
+        height: 32px;
+        border-radius: 10px;
+    }
+    .price-skeleton-line {
+        width: 92px;
+        height: 13px;
+        border-radius: 6px;
+    }
+    @keyframes pkPriceShimmer {
+        0% { background-position: 200% 0; }
+        100% { background-position: -200% 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .price-skeleton-total,
+        .price-skeleton-line {
+            animation: none;
+        }
     }

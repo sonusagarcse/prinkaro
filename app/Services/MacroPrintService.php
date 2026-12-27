@@ -6,10 +6,10 @@ use RuntimeException;
 
 class MacroPrintService
 {
-    private const PAGE_WIDTH_PX = 1654;  // A4 @ 200 DPI
-    private const PAGE_HEIGHT_PX = 2339;
-    private const MARGIN_PX = 56;
-    private const GAP_PX = 32;
+    private const PAGE_WIDTH_PX = 2480;  // A4 @ 300 DPI
+    private const PAGE_HEIGHT_PX = 3508;
+    private const MARGIN_PX = 84;
+    private const GAP_PX = 48;
 
     /**
      * Pack multiple uploaded image blobs onto one or more A4 pages and return multi-page PDF bytes.
@@ -18,6 +18,26 @@ class MacroPrintService
      * @return array{pdf_bytes: string, page_count: int, photo_count: int}
      */
     public function generateMultiPageA4Pdf(array $imageBlobs, int $perPage = 4): array
+    {
+        return $this->renderMultiPageA4Pdf($imageBlobs, $perPage, false);
+    }
+
+    /**
+     * Memory-safe variant that reads one image file from disk at a time (prevents RAM spikes on shared hosting).
+     *
+     * @param  array<int, string>  $filePaths
+     * @return array{pdf_bytes: string, page_count: int, photo_count: int}
+     */
+    public function generateMultiPageA4PdfFromPaths(array $filePaths, int $perPage = 4): array
+    {
+        return $this->renderMultiPageA4Pdf($filePaths, $perPage, true);
+    }
+
+    /**
+     * @param  array<int, string>  $items
+     * @return array{pdf_bytes: string, page_count: int, photo_count: int}
+     */
+    private function renderMultiPageA4Pdf(array $items, int $perPage, bool $isPaths): array
     {
         if (!function_exists('imagecreatetruecolor')) {
             throw new RuntimeException('PHP GD extension is required for Macro Print.');
@@ -36,7 +56,7 @@ class MacroPrintService
         $slotW = (int) floor($usableW / $cols);
         $slotH = (int) floor($usableH / $rows);
 
-        $chunks = array_chunk($imageBlobs, $perPage);
+        $chunks = array_chunk($items, $perPage);
         $jpegPages = [];
 
         foreach ($chunks as $pageImages) {
@@ -48,14 +68,17 @@ class MacroPrintService
             $border = imagecolorallocate($canvas, 226, 232, 240);
             imagefill($canvas, 0, 0, $white);
 
-            foreach ($pageImages as $idx => $blob) {
-                $src = @imagecreatefromstring($blob);
+            foreach ($pageImages as $idx => $item) {
+                $blob = $isPaths ? (string) @file_get_contents($item) : $item;
+                $src = $blob !== '' ? @imagecreatefromstring($blob) : false;
                 if ($src === false) {
+                    unset($blob);
                     imagedestroy($canvas);
                     throw new RuntimeException('One of the uploaded files is not a valid JPG or PNG image.');
                 }
 
                 $src = $this->applyExifOrientation($src, $blob);
+                unset($blob);
                 $srcW = imagesx($src);
                 $srcH = imagesy($src);
 
@@ -89,7 +112,7 @@ class MacroPrintService
             }
 
             ob_start();
-            imagejpeg($canvas, null, 92);
+            imagejpeg($canvas, null, 96);
             $jpegBytes = (string) ob_get_clean();
             imagedestroy($canvas);
 
@@ -103,7 +126,7 @@ class MacroPrintService
         return [
             'pdf_bytes' => $this->buildPdfFromJpegs($jpegPages),
             'page_count' => count($jpegPages),
-            'photo_count' => count($imageBlobs),
+            'photo_count' => count($items),
         ];
     }
 

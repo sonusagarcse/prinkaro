@@ -317,13 +317,27 @@ class DualPaymentCashAndRevenueTest extends TestCase
         $this->assertFalse($missingOrder->print_authorized);
         $this->assertFalse(app(PrintAuthorizationService::class)->isOrderAuthorizedForPrint($missingOrder->fresh(['items.document', 'shop'])));
         $this->assertEquals(0, ShopRevenueEntry::where('order_id', $missingOrder->id)->count());
+        $this->assertSame('deleted', $ctx['doc']->fresh()->status);
 
-        // Expired/suspended license blocks cash approval
-        Storage::disk('local')->put($ctx['doc']->stored_path, '%PDF-1.4 restored');
+        // Expired/suspended license blocks cash approval (use a fresh doc since rejected order's doc was deleted immediately)
+        $freshDocPath = "private/shops/{$ctx['shop']->id}/documents/fresh_sample.pdf";
+        Storage::disk('local')->put($freshDocPath, '%PDF-1.4 restored');
+        $freshDoc = \App\Models\Document::create([
+            'shop_id' => $ctx['shop']->id,
+            'original_name' => 'fresh_sample.pdf',
+            'stored_name' => 'fresh_sample.pdf',
+            'stored_path' => $freshDocPath,
+            'mime_type' => 'application/pdf',
+            'file_size_bytes' => 17,
+            'page_count' => 1,
+            'file_hash' => hash('sha256', '%PDF-1.4 restored'),
+            'status' => 'processed',
+            'expires_at' => now()->addHour(),
+        ]);
         $res2 = $this->postJson('/api/v1/orders', [
             'shop_slug' => $ctx['shop']->slug,
-            'document_id' => $ctx['doc']->id,
-            'upload_token' => $ctx['doc']->uploadToken(),
+            'document_id' => $freshDoc->id,
+            'upload_token' => $freshDoc->uploadToken(),
             'paper_size' => 'A4',
             'print_mode' => 'bw',
             'print_side' => 'single',

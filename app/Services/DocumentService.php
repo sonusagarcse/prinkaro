@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Customer;
 use App\Models\Document;
 use App\Models\DocumentProcessingLog;
+use App\Models\Order;
 use App\Models\Shop;
 use App\Models\SystemSetting;
 use Illuminate\Http\UploadedFile;
@@ -453,11 +454,160 @@ class DocumentService
     }
 
     /**
-     * Safely delete the stored document file once all linked print & duplex jobs are completed/cancelled.
+     * Permanently delete both the original stored file and any generated rendered PDF/PNG,
+     * mark the Document row deleted, soft-delete it, and record a processing log entry.
      */
-    public function deleteIfAllPrintJobsCompleted(?Document $document): bool
+    public function purgeStoredFilesAndMarkDeleted(?Document $document, string $step = 'retention_cleanup', string $message = 'Expired document securely deleted from private storage.'): bool
     {
-        if (!$document || $document->status === 'deleted' || !$document->stored_path) {
+        if (!$document || $document->status === 'deleted') {
+            return false;
+        }
+
+        $paths = array_unique(array_filter([
+            $document->stored_path,
+            $document->rendered_pdf_path,
+        ]));
+        foreach ($paths as $path) {
+            if (Storage::disk('local')->exists($path)) {
+                Storage::disk('local')->delete($path);
+            }
+        }
+
+        $bytes = (int) ($document->file_size_bytes ?? 0);
+        if ($bytes > 0 && $document->shop_id) {
+            $shop = Shop::find($document->shop_id);
+            if ($shop && isset($shop->storage_used_bytes)) {
+                $shop->update(['storage_used_bytes' => max(0, (int) $shop->storage_used_bytes - $bytes)]);
+            }
+        }
+
+        $document->update([
+            'status' => 'deleted',
+            'deleted_at' => now(),
+        ]);
+        if (!$document->trashed()) {
+            $document->delete();
+        }
+
+        DocumentProcessingLog::create([
+            'document_id' => $document->id,
+            'step' => $step,
+            'status' => 'deleted',
+            'message' => $message,
+            'created_at' => now(),
+        ]);
+
+        return true;
+    }
+
+    /**
+     * Schedule automatic deletion shortly after all linked print & duplex jobs complete/spool.
+     * Never extends an already-earlier expiry timestamp.
+     */
+    public function schedulePostPrintExpiry(?Document $document, int $delayMinutes = 1): bool
+    {
+        if (!$document || $document->status === 'deleted') {
+            return false;
+        }
+
+        $hasPendingPrintJob = \App\Models\PrintJob::where('document_id', $document->id)
+            ->whereNotIn('status', [
+                \App\Models\PrintJob::STATUS_COMPLETED,
+                \App\Models\PrintJob::STATUS_SUBMITTED_TO_SPOOLER,
+                \App\Models\PrintJob::STATUS_CANCELLED,
+            ])
+            ->exists();
+        if ($hasPendingPrintJob) {
+            return false;
+        }
+
+        $hasPendingDuplexJob = \App\Models\DuplexJob::whereHas('printJob', fn ($q) => $q->where('document_id', $document->id))
+            ->whereNotIn('current_stage', [\App\Models\DuplexJob::STAGE_COMPLETED, \App\Models\DuplexJob::STAGE_CANCELLED])
+            ->exists();
+        if ($hasPendingDuplexJob) {
+            return false;
+        }
+
+        $hasPendingOrderItem = \App\Models\OrderItem::where('document_id', $document->id)
+            ->whereHas('order', fn ($q) => $q->whereIn('status', ['pending', 'awaiting_approval'])
+                ->where('approval_status', '!=', Order::APPROVAL_REJECTED))
+            ->exists();
+        if ($hasPendingOrderItem) {
+            return false;
+        }
+
+        $targetExpiry = now()->addMinutes(max(0, $delayMinutes));
+        if ($document->expires_at && $document->expires_at->lessThanOrEqualTo($targetExpiry)) {
+            return false;
+        }
+
+        $document->update(['expires_at' => $targetExpiry]);
+        return true;
+    }
+
+    /**
+     * Immediately delete all documents belonging solely to a rejected order.
+     */
+    public function deleteOrderDocumentsNow(Order $order, string $step = 'order_rejected'): int
+    {
+        $order->loadMissing('items.document');
+        $deleted = 0;
+        $seen = [];
+        foreach ($order->items as $item) {
+            $doc = $item->document;
+            if (!$doc || isset($seen[$doc->id])) {
+                continue;
+            }
+            $seen[$doc->id] = true;
+            if ($this->deleteIfAllPrintJobsCompleted($doc, $step, 'Document deleted immediately after order rejection.')) {
+                $deleted++;
+            }
+        }
+        return $deleted;
+    }
+
+    /**
+     * Reclaim expired and abandoned orphan documents for a single shop on demand.
+     */
+    public function reclaimExpiredForShop(Shop $shop): int
+    {
+        $retentionMinutes = SystemSetting::getDocumentRetentionMinutes();
+        $cutoff = now()->subMinutes($retentionMinutes);
+        $orphanCutoff = now()->subMinutes(15);
+        $reclaimed = 0;
+
+        $expired = Document::where('shop_id', $shop->id)
+            ->where('status', '!=', 'deleted')
+            ->where(function ($q) use ($cutoff, $orphanCutoff): void {
+                $q->where(function ($eq): void {
+                    $eq->whereNotNull('expires_at')
+                        ->where('expires_at', '<=', now());
+                })->orWhere(function ($nq) use ($cutoff): void {
+                    $nq->whereNull('expires_at')
+                        ->where('created_at', '<=', $cutoff);
+                })->orWhere(function ($oq) use ($orphanCutoff): void {
+                    $oq->where('created_at', '<=', $orphanCutoff)
+                        ->whereDoesntHave('orderItems');
+                });
+            })
+            ->limit(250)
+            ->get();
+
+        foreach ($expired as $doc) {
+            if ($this->purgeStoredFilesAndMarkDeleted($doc, 'quota_reclaim', 'Expired document auto-reclaimed to free shop storage.')) {
+                $reclaimed++;
+            }
+        }
+
+        return $reclaimed;
+    }
+
+    /**
+     * Safely delete the stored document files once all linked print & duplex jobs are completed/cancelled.
+     */
+    public function deleteIfAllPrintJobsCompleted(?Document $document, string $step = 'retention_cleanup', string $message = 'Document securely deleted from private storage.'): bool
+    {
+        if (!$document || $document->status === 'deleted') {
             return false;
         }
 
@@ -477,29 +627,12 @@ class DocumentService
 
         $hasPendingOrderItem = \App\Models\OrderItem::where('document_id', $document->id)
             ->whereHas('order', fn ($q) => $q->whereIn('status', ['pending', 'awaiting_approval'])
-                ->where('approval_status', '!=', \App\Models\Order::APPROVAL_REJECTED))
+                ->where('approval_status', '!=', Order::APPROVAL_REJECTED))
             ->exists();
         if ($hasPendingOrderItem) {
             return false;
         }
 
-        if (Storage::disk('local')->exists($document->stored_path)) {
-            Storage::disk('local')->delete($document->stored_path);
-        }
-
-        $bytes = (int) ($document->file_size_bytes ?? 0);
-        if ($bytes > 0 && $document->shop_id) {
-            $shop = Shop::find($document->shop_id);
-            if ($shop && isset($shop->storage_used_bytes)) {
-                $shop->update(['storage_used_bytes' => max(0, (int) $shop->storage_used_bytes - $bytes)]);
-            }
-        }
-
-        $document->update([
-            'status' => 'deleted',
-            'deleted_at' => now(),
-        ]);
-
-        return true;
+        return $this->purgeStoredFilesAndMarkDeleted($document, $step, $message);
     }
 }

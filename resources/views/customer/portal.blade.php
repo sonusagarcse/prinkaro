@@ -274,16 +274,16 @@
 
         <div id="uploadStatus" class="small mt-2"></div>
 
-        <div id="docPreviewBox" class="mt-3 d-none p-3 rounded-3 bg-light border d-flex justify-content-between align-items-center">
-            <div class="text-truncate me-2">
-                <div class="fw-semibold text-truncate" id="docName"></div>
+        <div id="docPreviewBox" class="mt-3 d-none p-3 rounded-3 bg-light border d-flex justify-content-between align-items-center gap-2">
+            <div class="doc-info-col min-w-0">
+                <div class="fw-semibold" id="docName"></div>
                 <div class="small text-muted">Pages: <strong id="docPages">1</strong></div>
             </div>
             <a id="docPreviewLink" href="#" target="_blank" class="btn btn-outline-primary btn-sm rounded-pill flex-shrink-0">
                 <i class="bi bi-eye me-1"></i>Preview
             </a>
         </div>
-        <div id="multiDocList" class="mt-2 d-none d-grid gap-2"></div>
+        <div id="multiDocList" class="mt-2 d-none"></div>
     </div>
 
     <!-- Step 1.5: Photo & Passport Auto-Fill Studio (for JPG/PNG) -->
@@ -758,9 +758,14 @@ function ensurePortalModuleLoaded(url, flag) {
     });
     return _portalModulePromises[url];
 }
+const ACTIVE_PAYMENT_GATEWAY = @json(\App\Services\SiteSettingsService::getActiveGateway());
+const DEFAULT_CASHFREE_MODE = @json(\App\Services\SiteSettingsService::getCashfreeCheckoutMode());
 const _paymentSdkPromises = {};
 function ensurePaymentSdkLoaded(gateway) {
     const key = gateway === 'cashfree' ? 'cashfree' : 'razorpay';
+    if (ACTIVE_PAYMENT_GATEWAY && key !== ACTIVE_PAYMENT_GATEWAY) {
+        return Promise.reject(new Error('Selected payment gateway is not enabled. Please refresh the page.'));
+    }
     if (key === 'cashfree' && typeof window.Cashfree === 'function') {
         return Promise.resolve();
     }
@@ -827,12 +832,14 @@ let bgSegInstance = null;
 let bgSegQueue = Promise.resolve();
 let bgSegPendingResolve = null;
 let studioEditsDirty = false;
-let rmbgModuleCache = null;
-let rmbgModelCache = null;
-let rmbgProcessorCache = null;
-let rmbgInitPromise = null;
+let rmbgWorker = null;
+let rmbgWorkerReady = false;
+let rmbgWorkerInitPromise = null;
+let rmbgWorkerReqSeq = 0;
+const rmbgWorkerPending = new Map();
 let rmbgActiveStatusEl = null;
-let rmbgActiveBackend = 'wasm';
+let rmbgLastProgress = { percent: 5, label: 'Loading AI engine...', subtitle: 'First-time setup — saved in browser' };
+const RMBG_WORKER_URL = @json(asset('js/rmbg-worker.js') . '?v=' . (@filemtime(public_path('js/rmbg-worker.js')) ?: 1));
 
 function onPrintSideChange() {
     const side = document.getElementById('printSide')?.value || 'single';
@@ -861,6 +868,14 @@ function selectMode(mode, skipCalc = false) {
     document.querySelectorAll('.mode-btn[data-mode]').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.mode === mode);
     });
+    if (Array.isArray(window.uploadedDocs) && window.uploadedDocs.length > 0) {
+        window.uploadedDocs.forEach((d) => {
+            d.print_mode = mode;
+        });
+        if (window.uploadedDocs.length > 1 && typeof renderMultiDocList === 'function') {
+            renderMultiDocList();
+        }
+    }
     if (!skipCalc) {
         calculatePrice();
     }
@@ -878,6 +893,59 @@ function resetStandardPageAndColorFilters() {
     if (mixSumEl) {
         mixSumEl.textContent = '';
         mixSumEl.classList.add('d-none');
+    }
+}
+
+function syncMultiPageOptionsVisibility() {
+    const mode = window.activeTopPrintMode || 'standard';
+    if (mode !== 'standard' && mode !== 'pdf') return;
+
+    const pageRangeWrap = document.getElementById('pdfOnlyPageRange');
+    const mixedWrap = document.getElementById('mixedColorSplitWrap');
+
+    let showPagesField = true;
+    let showMixedColor = true;
+    const isPdfDoc = (d) => {
+        const mime = String(d?.mime_type || '').toLowerCase();
+        const name = String(d?.original_name || '').toLowerCase();
+        return mime === 'application/pdf' || name.endsWith('.pdf');
+    };
+
+    if (Array.isArray(window.uploadedDocs) && window.uploadedDocs.length > 1) {
+        const allPdfs = window.uploadedDocs.every(isPdfDoc);
+        const anyMultiPagePdf = window.uploadedDocs.some((d) => isPdfDoc(d) && Number(d?.page_count || 1) > 1);
+        // Show Pages only when all uploaded files are PDFs (at least one multi-page); hide if any image is mixed in
+        showPagesField = allPdfs && anyMultiPagePdf;
+        // Multi-file upload uses per-file B&W / Color toggles instead of global Mix Color
+        showMixedColor = false;
+    } else if (Array.isArray(window.uploadedDocs) && window.uploadedDocs.length === 1) {
+        const isMulti = Number(window.uploadedDocs[0]?.page_count || 1) > 1;
+        showPagesField = isMulti;
+        showMixedColor = isMulti;
+    } else if (uploadedDocId) {
+        const singlePages = Number(document.getElementById('docPages')?.textContent || '1');
+        showPagesField = singlePages > 1;
+        showMixedColor = singlePages > 1;
+    }
+
+    if (pageRangeWrap) pageRangeWrap.classList.toggle('d-none', !showPagesField);
+    if (mixedWrap) mixedWrap.classList.toggle('d-none', !showMixedColor);
+
+    if (!showPagesField) {
+        const pageRangeEl = document.getElementById('pageRange');
+        if (pageRangeEl) pageRangeEl.value = 'all';
+    }
+    if (!showMixedColor) {
+        const mixedToggle = document.getElementById('mixedColorToggle');
+        if (mixedToggle) mixedToggle.checked = false;
+        document.getElementById('mixedColorBox')?.classList.add('d-none');
+        const colorPagesEl = document.getElementById('colorPagesInput');
+        if (colorPagesEl) colorPagesEl.value = '';
+        const mixSumEl = document.getElementById('mixedColorSummary');
+        if (mixSumEl) {
+            mixSumEl.textContent = '';
+            mixSumEl.classList.add('d-none');
+        }
     }
 }
 
@@ -973,151 +1041,165 @@ function updatePassportBgButtonsUI(colorHex) {
     });
 }
 
-async function loadRmbgModelAndProcessor(forceWasm = false) {
-    if (!rmbgModuleCache) {
-        if (rmbgActiveStatusEl) {
-            rmbgActiveStatusEl.innerHTML = '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Loading AI background engine...</span>';
-        }
-        rmbgModuleCache = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.4.0/+esm');
-        rmbgModuleCache.env.allowLocalModels = false;
+function ensureRmbgWorker() {
+    if (rmbgWorker) return rmbgWorker;
+    if (typeof window.Worker !== 'function') {
+        throw new Error('Web Workers are not supported in this browser.');
     }
-
-    const { AutoModel, AutoProcessor } = rmbgModuleCache;
-    const useWebGpu = !forceWasm && typeof navigator !== 'undefined' && !!navigator.gpu;
-    const targetDevice = useWebGpu ? 'webgpu' : 'wasm';
-    const targetDtype = useWebGpu ? 'fp16' : 'q8';
-
-    const progressMap = new Map();
-    const buildModelPromise = (device, dtype) => AutoModel.from_pretrained('briaai/RMBG-1.4', {
-        config: { model_type: 'custom' },
-        device,
-        dtype,
-        progress_callback: (info) => {
-            if (!rmbgActiveStatusEl || !info) return;
-            if (info.status === 'progress' && typeof info.progress === 'number') {
-                progressMap.set(info.file || 'model', info.progress);
-                const vals = Array.from(progressMap.values());
-                const avgPct = Math.min(99, Math.round(vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length)));
-                rmbgActiveStatusEl.innerHTML = `<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Downloading AI model (${avgPct}%)...</span>`;
+    const worker = new Worker(RMBG_WORKER_URL, { type: 'module' });
+    worker.onmessage = (event) => {
+        const msg = event.data || {};
+        if (msg.type === 'progress') {
+            rmbgLastProgress = {
+                percent: msg.percent,
+                label: msg.label || 'Downloading AI model...',
+                subtitle: msg.subtitle,
+            };
+            if (rmbgActiveStatusEl) {
+                const pctText = (typeof msg.percent === 'number' && !Number.isNaN(msg.percent))
+                    ? ` (${Math.round(msg.percent)}%)`
+                    : '';
+                rmbgActiveStatusEl.innerHTML = `<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>${rmbgLastProgress.label}${pctText}</span>`;
+                window.setPortalLoaderProgress?.(msg.percent, msg.label, msg.subtitle);
             }
-        },
-    });
-
-    const processorPromise = rmbgProcessorCache
-        ? Promise.resolve(rmbgProcessorCache)
-        : AutoProcessor.from_pretrained('briaai/RMBG-1.4', {
-            config: {
-                do_normalize: true,
-                do_pad: false,
-                do_rescale: true,
-                do_resize: true,
-                image_mean: [0.5, 0.5, 0.5],
-                feature_extractor_type: 'ImageFeatureExtractor',
-                image_std: [1, 1, 1],
-                resample: 2,
-                rescale_factor: 0.00392156862745098,
-                size: { width: 640, height: 640 },
-            },
-        });
-
-    let model;
-    let processor;
-    try {
-        [model, processor] = await Promise.all([
-            buildModelPromise(targetDevice, targetDtype),
-            processorPromise,
-        ]);
-        rmbgActiveBackend = targetDevice;
-    } catch (gpuErr) {
-        if (!useWebGpu) {
-            throw gpuErr;
+            return;
         }
-        progressMap.clear();
-        [model, processor] = await Promise.all([
-            buildModelPromise('wasm', 'q8'),
-            processorPromise,
-        ]);
-        rmbgActiveBackend = 'wasm';
-    }
+        const pending = rmbgWorkerPending.get(msg.id);
+        if (!pending) return;
+        rmbgWorkerPending.delete(msg.id);
+        if (msg.type === 'ready') {
+            rmbgWorkerReady = true;
+            pending.resolve(true);
+        } else if (msg.type === 'result') {
+            rmbgWorkerReady = true;
+            pending.resolve(msg);
+        } else if (msg.type === 'error') {
+            pending.reject(new Error(msg.message || 'Background worker failed.'));
+        }
+    };
+    worker.onerror = (err) => {
+        rmbgWorkerReady = false;
+        rmbgWorkerInitPromise = null;
+        for (const [, pending] of rmbgWorkerPending.entries()) {
+            pending.reject(new Error(err?.message || 'Background worker crashed.'));
+        }
+        rmbgWorkerPending.clear();
+        try { worker.terminate(); } catch (_) {}
+        rmbgWorker = null;
+    };
+    rmbgWorker = worker;
+    return worker;
+}
 
-    rmbgModelCache = model;
-    rmbgProcessorCache = processor;
+function sendRmbgWorkerMessage(payload, transferables = []) {
+    const worker = ensureRmbgWorker();
+    const id = ++rmbgWorkerReqSeq;
+    return new Promise((resolve, reject) => {
+        rmbgWorkerPending.set(id, { resolve, reject });
+        worker.postMessage({ ...payload, id }, transferables);
+    });
 }
 
 function ensureRmbgEngineReady(statusEl = null) {
     if (statusEl) {
         rmbgActiveStatusEl = statusEl;
+        if (rmbgWorkerInitPromise && !rmbgWorkerReady && rmbgLastProgress) {
+            window.setPortalLoaderProgress?.(rmbgLastProgress.percent, rmbgLastProgress.label, rmbgLastProgress.subtitle);
+        }
     }
-    if (rmbgModelCache && rmbgProcessorCache && rmbgModuleCache) {
+    if (rmbgWorkerReady) {
         return Promise.resolve();
     }
-    if (!rmbgInitPromise) {
-        rmbgInitPromise = loadRmbgModelAndProcessor(false).catch((err) => {
-            rmbgInitPromise = null;
+    if (!rmbgWorkerInitPromise) {
+        rmbgWorkerInitPromise = sendRmbgWorkerMessage({ type: 'preload' }).catch((err) => {
+            rmbgWorkerInitPromise = null;
             throw err;
         });
     }
-    return rmbgInitPromise;
+    return rmbgWorkerInitPromise;
+}
+
+function schedulePassportBgSilentPreload() {
+    if (window.activeTopPrintMode !== 'passport_photo' || rmbgWorkerReady || rmbgWorkerInitPromise) return;
+    const kick = () => {
+        if (window.activeTopPrintMode !== 'passport_photo' || rmbgWorkerReady || rmbgWorkerInitPromise) return;
+        preloadPassportBgEngine();
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(kick, { timeout: 1500 });
+    } else {
+        setTimeout(kick, 400);
+    }
 }
 
 function preloadPassportBgEngine() {
-    if (rmbgModelCache || rmbgInitPromise) return;
+    if (rmbgWorkerReady || rmbgWorkerInitPromise) return;
     ensureRmbgEngineReady(null).catch(() => {
         // Silent background warmup; on-demand click handles fallback cleanly
     });
 }
 
 async function computeForegroundViaRmbg14(rawCanvas, statusEl) {
-    await ensureRmbgEngineReady(statusEl);
     rmbgActiveStatusEl = statusEl;
-
-    const { RawImage } = rmbgModuleCache;
-
     if (statusEl) {
-        const accelLabel = rmbgActiveBackend === 'webgpu' ? 'GPU Fast' : 'AI';
-        statusEl.innerHTML = `<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Cutting out portrait (${accelLabel})...</span>`;
+        statusEl.innerHTML = '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Cutting out portrait (AI)...</span>';
     }
+    window.setPortalLoaderProgress?.(
+        rmbgWorkerReady ? null : rmbgLastProgress.percent,
+        rmbgWorkerReady ? 'Analyzing portrait...' : rmbgLastProgress.label,
+        rmbgWorkerReady ? 'Removing background cleanly' : rmbgLastProgress.subtitle
+    );
 
-    // Feed capped 640px canvas to processor for 2.5x faster inference, then apply alpha onto full-resolution original canvas
+    // Feed capped 640px canvas to Web Worker off the main UI thread
     const maxDim = 640;
     const scale = Math.min(1, maxDim / Math.max(rawCanvas.width, rawCanvas.height));
     const inCanvas = document.createElement('canvas');
     inCanvas.width = Math.max(1, Math.round(rawCanvas.width * scale));
     inCanvas.height = Math.max(1, Math.round(rawCanvas.height * scale));
-    inCanvas.getContext('2d').drawImage(rawCanvas, 0, 0, inCanvas.width, inCanvas.height);
+    const inCtx = inCanvas.getContext('2d');
+    inCtx.drawImage(rawCanvas, 0, 0, inCanvas.width, inCanvas.height);
+    const inputImg = inCtx.getImageData(0, 0, inCanvas.width, inCanvas.height);
 
-    const rawImg = RawImage.fromCanvas(inCanvas);
-    const { pixel_values } = await rmbgProcessorCache(rawImg);
+    const res = await sendRmbgWorkerMessage(
+        {
+            type: 'remove_bg',
+            width: inCanvas.width,
+            height: inCanvas.height,
+            buffer: inputImg.data.buffer,
+        },
+        [inputImg.data.buffer]
+    );
 
-    let output;
-    try {
-        ({ output } = await rmbgModelCache({ input: pixel_values }));
-    } catch (inferErr) {
-        if (rmbgActiveBackend === 'webgpu') {
-            rmbgModelCache = null;
-            rmbgInitPromise = loadRmbgModelAndProcessor(true);
-            await rmbgInitPromise;
-            ({ output } = await rmbgModelCache({ input: pixel_values }));
-        } else {
-            throw inferErr;
-        }
+    window.setPortalLoaderProgress?.(96, 'Applying clean background...', 'Finishing portrait');
+
+    // Write small mask into alpha channel and composite smoothly onto full-resolution canvas via GPU
+    const mW = Math.max(1, Number(res.width || inCanvas.width));
+    const mH = Math.max(1, Number(res.height || inCanvas.height));
+    const mBytes = new Uint8Array(res.buffer);
+    const mCanvas = document.createElement('canvas');
+    mCanvas.width = mW;
+    mCanvas.height = mH;
+    const mCtx = mCanvas.getContext('2d');
+    const mImg = mCtx.createImageData(mW, mH);
+    const md = mImg.data;
+    const totalPixels = mW * mH;
+    const mStep = Math.max(1, Math.round(mBytes.length / totalPixels));
+    for (let px = 0, i = 0; px < totalPixels; px++, i += 4) {
+        md[i] = 255;
+        md[i + 1] = 255;
+        md[i + 2] = 255;
+        md[i + 3] = mBytes[px * mStep];
     }
-
-    const mask = await RawImage.fromTensor(output[0].mul(255).to('uint8')).resize(rawCanvas.width, rawCanvas.height);
+    mCtx.putImageData(mImg, 0, 0);
 
     const fgCanvas = document.createElement('canvas');
     fgCanvas.width = rawCanvas.width;
     fgCanvas.height = rawCanvas.height;
     const fCtx = fgCanvas.getContext('2d');
     fCtx.drawImage(rawCanvas, 0, 0);
-    const imgData = fCtx.getImageData(0, 0, fgCanvas.width, fgCanvas.height);
-    const d = imgData.data;
-    const mData = mask.data;
-    const mChannels = mask.channels || Math.max(1, Math.round(mData.length / (fgCanvas.width * fgCanvas.height)));
-    for (let i = 0, p = 0; i < d.length; i += 4, p += mChannels) {
-        d[i + 3] = mData[p];
-    }
-    fCtx.putImageData(imgData, 0, 0);
+    fCtx.globalCompositeOperation = 'destination-in';
+    fCtx.drawImage(mCanvas, 0, 0, fgCanvas.width, fgCanvas.height);
+    fCtx.globalCompositeOperation = 'source-over';
     return fgCanvas;
 }
 
@@ -1192,15 +1274,18 @@ async function applyPassportBg(colorHex) {
     }
 
     if (statusEl) statusEl.innerHTML = '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Precision AI removing background...</span>';
-    window.showPortalLoader?.('Please Wait...', 'Removing background & preparing your photo...');
+    window.showPortalLoader?.('Removing Background...', 'Starting AI engine...');
+    window.setPortalLoaderProgress?.(rmbgWorkerReady ? null : rmbgLastProgress.percent, rmbgWorkerReady ? 'Preparing portrait...' : rmbgLastProgress.label, rmbgWorkerReady ? 'Removing background cleanly' : rmbgLastProgress.subtitle);
 
     try {
         const raw = getRawOrientedCanvas();
         try {
             bgForegroundCanvas = await computeForegroundViaRmbg14(raw, statusEl);
         } catch (rmbgErr) {
+            window.setPortalLoaderProgress?.(null, 'Switching to backup background engine...');
             bgForegroundCanvas = await computeForegroundViaMediaPipeFallback(raw);
         }
+        window.setPortalLoaderProgress?.(100, 'Done!');
         bgMaskKey = currentKey;
         studioEditsDirty = true;
         if (statusEl) statusEl.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>Background applied</span>';
@@ -1208,8 +1293,14 @@ async function applyPassportBg(colorHex) {
     } catch (err) {
         passportBgColor = '';
         updatePassportBgButtonsUI('');
-        if (statusEl) statusEl.innerHTML = `<span class="text-danger">${err?.message || 'Background change failed.'}</span>`;
+        if (statusEl) {
+            const errSpan = document.createElement('span');
+            errSpan.className = 'text-danger';
+            errSpan.textContent = err?.message || 'Background change failed.';
+            statusEl.replaceChildren(errSpan);
+        }
     } finally {
+        rmbgActiveStatusEl = null;
         window.hidePortalLoader?.();
     }
 }
@@ -1509,6 +1600,7 @@ function setCropUiActive(active) {
 
 function startManualCrop() {
     if (!originalImage) return;
+    _faceDetectSeq++;
     const base = getTransformedBaseCanvas();
     draftCrop = manualCropNorm ? { ...manualCropNorm } : makeCenteredCropBox(base.width, base.height, getCropTargetRatio());
     setCropUiActive(true);
@@ -1531,6 +1623,7 @@ function onCropAspectChange() {
 }
 
 function applyManualCrop() {
+    _faceDetectSeq++;
     if (draftCrop && draftCrop.w > 0.03 && draftCrop.h > 0.03) {
         manualCropNorm = {
             x: Math.max(0, Math.min(1 - draftCrop.w, draftCrop.x)),
@@ -1580,14 +1673,311 @@ function onPassportCountChange(preserveOrientation = false, skipCalc = false) {
     if (!skipCalc && typeof calculatePrice === 'function') calculatePrice();
 }
 
+let _faceDetScriptPromise = null;
+let _faceDetInitPromise = null;
+let _faceDetectorInstance = null;
+let _faceDetReady = false;
+let _faceDetQueue = Promise.resolve();
+let _faceDetPendingResolve = null;
+let _faceDetectSeq = 0;
+
+function getPassportTargetAspectRatio() {
+    const w = Math.max(1, Number({{ (float) ($passportCfg['photo_width_mm'] ?? 35) }}));
+    const h = Math.max(1, Number({{ (float) ($passportCfg['photo_height_mm'] ?? 45) }}));
+    return w / h;
+}
+
+function ensurePassportFaceDetector() {
+    if (_faceDetectorInstance && _faceDetReady) return Promise.resolve(_faceDetectorInstance);
+    if (_faceDetInitPromise) return _faceDetInitPromise;
+
+    _faceDetInitPromise = (async () => {
+        try {
+            if (typeof window.FaceDetection !== 'function') {
+                if (!_faceDetScriptPromise) {
+                    _faceDetScriptPromise = new Promise((resolve, reject) => {
+                        const s = document.createElement('script');
+                        s.src = 'https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/face_detection.js';
+                        s.crossOrigin = 'anonymous';
+                        s.async = true;
+                        s.onload = resolve;
+                        s.onerror = () => {
+                            _faceDetScriptPromise = null;
+                            reject(new Error('Face detection script failed to load.'));
+                        };
+                        document.head.appendChild(s);
+                    });
+                }
+                await _faceDetScriptPromise;
+            }
+            if (!_faceDetectorInstance) {
+                const detector = new window.FaceDetection({
+                    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/${file}`,
+                });
+                detector.setOptions({
+                    model: 'short',
+                    minDetectionConfidence: 0.5,
+                });
+                detector.onResults((results) => {
+                    _faceDetReady = true;
+                    if (_faceDetPendingResolve) {
+                        const fn = _faceDetPendingResolve;
+                        _faceDetPendingResolve = null;
+                        fn(results?.detections || []);
+                    }
+                });
+                _faceDetectorInstance = detector;
+            }
+            if (typeof _faceDetectorInstance.initialize === 'function') {
+                await _faceDetectorInstance.initialize();
+                _faceDetReady = true;
+            }
+            return _faceDetectorInstance;
+        } catch (err) {
+            _faceDetInitPromise = null;
+            _faceDetectorInstance = null;
+            throw err;
+        }
+    })();
+
+    return _faceDetInitPromise;
+}
+
+function extractNormalizedFaceBox(det) {
+    if (!det) return null;
+    if (det.boundingBox && Number.isFinite(det.boundingBox.width) && Number.isFinite(det.boundingBox.height)) {
+        return {
+            xCenter: Number(det.boundingBox.xCenter),
+            yCenter: Number(det.boundingBox.yCenter),
+            width: Number(det.boundingBox.width),
+            height: Number(det.boundingBox.height),
+        };
+    }
+    const rel = det.locationData?.relativeBoundingBox;
+    if (rel && Number.isFinite(rel.width) && Number.isFinite(rel.height)) {
+        return {
+            xCenter: Number(rel.xMin) + Number(rel.width) / 2,
+            yCenter: Number(rel.yMin) + Number(rel.height) / 2,
+            width: Number(rel.width),
+            height: Number(rel.height),
+        };
+    }
+    return null;
+}
+
+async function detectPrimaryFaceNorm(rawCanvas, timeoutMs) {
+    const maxDim = 512;
+    const scale = Math.min(1, maxDim / Math.max(rawCanvas.width, rawCanvas.height));
+    const inputCanvas = document.createElement('canvas');
+    inputCanvas.width = Math.max(64, Math.round(rawCanvas.width * scale));
+    inputCanvas.height = Math.max(64, Math.round(rawCanvas.height * scale));
+    inputCanvas.getContext('2d').drawImage(rawCanvas, 0, 0, inputCanvas.width, inputCanvas.height);
+
+    // Fast path: native browser FaceDetector (0 KB download, ~10 ms) when supported
+    if (typeof window.FaceDetector === 'function') {
+        try {
+            const nativeDet = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 3 });
+            const nativeFaces = await nativeDet.detect(inputCanvas);
+            if (Array.isArray(nativeFaces) && nativeFaces.length > 0) {
+                let bestNative = null;
+                let bestArea = 0;
+                for (const nf of nativeFaces) {
+                    const bb = nf?.boundingBox;
+                    if (!bb || !bb.width || !bb.height) continue;
+                    const normBox = {
+                        xCenter: (bb.x + bb.width / 2) / inputCanvas.width,
+                        yCenter: (bb.y + bb.height / 2) / inputCanvas.height,
+                        width: bb.width / inputCanvas.width,
+                        height: bb.height / inputCanvas.height,
+                    };
+                    if (normBox.width <= 0.04 || normBox.height <= 0.04) continue;
+                    const area = normBox.width * normBox.height;
+                    if (area > bestArea) {
+                        bestArea = area;
+                        bestNative = normBox;
+                    }
+                }
+                if (bestNative) return bestNative;
+            }
+        } catch (_) {
+            // Fall through to MediaPipe Face Detection
+        }
+    }
+
+    const wasReady = _faceDetReady;
+    const effectiveTimeout = Number.isFinite(timeoutMs) ? timeoutMs : (wasReady ? 4500 : 7000);
+    const detector = await Promise.race([
+        ensurePassportFaceDetector(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Face detector load timeout')), effectiveTimeout)),
+    ]);
+
+    const detections = await new Promise((resolve, reject) => {
+        _faceDetQueue = _faceDetQueue.then(() => new Promise((stepDone) => {
+            let settled = false;
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                if (_faceDetPendingResolve) _faceDetPendingResolve = null;
+                resolve([]);
+                stepDone();
+            }, effectiveTimeout);
+            _faceDetPendingResolve = (dets) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                resolve(dets);
+                stepDone();
+            };
+            Promise.resolve(detector.send({ image: inputCanvas })).catch((err) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                if (_faceDetPendingResolve) _faceDetPendingResolve = null;
+                reject(err);
+                stepDone();
+            });
+        }));
+    });
+
+    let best = null;
+    let bestArea = 0;
+    for (const det of (detections || [])) {
+        const box = extractNormalizedFaceBox(det);
+        if (!box || box.width <= 0.04 || box.height <= 0.04) continue;
+        const area = box.width * box.height;
+        if (area > bestArea) {
+            bestArea = area;
+            best = box;
+        }
+    }
+    return best;
+}
+
+function computePassportCropFromFace(faceBox, imgW, imgH, targetRatio) {
+    if (!faceBox || imgW <= 0 || imgH <= 0) return null;
+    const ratio = Math.max(0.4, Math.min(2.0, Number(targetRatio) || (35 / 45)));
+    const faceCx = faceBox.xCenter * imgW;
+    const faceCy = faceBox.yCenter * imgH;
+    const faceW = faceBox.width * imgW;
+    const faceH = faceBox.height * imgH;
+
+    let cropH = Math.max(faceH * 2.20, (faceW / ratio) * 1.55);
+    let cropW = cropH * ratio;
+
+    if (cropH > imgH) {
+        cropH = imgH;
+        cropW = cropH * ratio;
+    }
+    if (cropW > imgW) {
+        cropW = imgW;
+        cropH = cropW / ratio;
+    }
+    if (cropW < imgW * 0.08 || cropH < imgH * 0.08) {
+        return null;
+    }
+
+    let x = faceCx - cropW / 2;
+    // Place face center around 50% so head/hair get generous top headroom while keeping shoulders visible
+    let y = faceCy - cropH * 0.50;
+
+    x = Math.max(0, Math.min(imgW - cropW, x));
+    y = Math.max(0, Math.min(imgH - cropH, y));
+
+    return {
+        x: x / imgW,
+        y: y / imgH,
+        w: cropW / imgW,
+        h: cropH / imgH,
+    };
+}
+
+function setAutoFaceStatusHint(message, tone = 'success', autoClearMs = 3000) {
+    const st = document.getElementById('studioStatus');
+    if (!st) return;
+    if (st.dataset.faceHint !== '1' && st.textContent.trim() !== '') return;
+    if (!message) {
+        if (st.dataset.faceHint === '1') {
+            st.innerHTML = '';
+            delete st.dataset.faceHint;
+        }
+        return;
+    }
+    const span = document.createElement('span');
+    span.className = tone === 'muted' ? 'text-muted' : (tone === 'info' ? 'text-primary' : 'text-success fw-semibold');
+    span.textContent = message;
+    st.replaceChildren(span);
+    st.dataset.faceHint = '1';
+    if (autoClearMs > 0) {
+        const token = String(Date.now() + Math.random());
+        st.dataset.faceHintToken = token;
+        st.dataset.faceHintText = message;
+        setTimeout(() => {
+            if (st.dataset.faceHint === '1' && st.dataset.faceHintToken === token && st.textContent.trim() === st.dataset.faceHintText) {
+                st.innerHTML = '';
+                delete st.dataset.faceHint;
+                delete st.dataset.faceHintToken;
+                delete st.dataset.faceHintText;
+            }
+        }, autoClearMs);
+    }
+}
+
+async function autoCenterPassportFace(options = {}) {
+    const silent = options.silent !== false;
+    if (window.activeTopPrintMode !== 'passport_photo' || !originalImage) return false;
+    const mySeq = ++_faceDetectSeq;
+    if (!silent) {
+        setAutoFaceStatusHint('Detecting face & centering...', 'info', 0);
+    }
+    try {
+        const raw = getRawOrientedCanvas();
+        const faceBox = await detectPrimaryFaceNorm(raw);
+        if (mySeq !== _faceDetectSeq || !originalImage || window.activeTopPrintMode !== 'passport_photo') {
+            return false;
+        }
+        if (silent && manualCropNorm) {
+            return false;
+        }
+        if (!faceBox) {
+            if (!silent) {
+                setAutoFaceStatusHint('No face detected — standard centered crop applied.', 'muted', 3200);
+            }
+            return false;
+        }
+        const cropBox = computePassportCropFromFace(faceBox, raw.width, raw.height, getPassportTargetAspectRatio());
+        if (!cropBox) {
+            if (!silent) {
+                setAutoFaceStatusHint('Standard centered crop applied.', 'muted', 2500);
+            }
+            return false;
+        }
+        manualCropNorm = cropBox;
+        autoCropped = false;
+        studioEditsDirty = true;
+        drawStudioPreview();
+        setAutoFaceStatusHint('Face auto-centered for passport photo.', 'success', 3200);
+        return true;
+    } catch (_) {
+        if (mySeq === _faceDetectSeq && !silent) {
+            setAutoFaceStatusHint('Standard centered crop applied.', 'muted', 2500);
+        }
+        return false;
+    }
+}
+
 function applyAutoCrop() {
+    _faceDetectSeq++;
     setCropUiActive(false);
     manualCropNorm = null;
     autoCropped = true;
     drawStudioPreview();
+    if (window.activeTopPrintMode === 'passport_photo' && originalImage) {
+        autoCenterPassportFace({ silent: false });
+    }
 }
 
 function rotateImage() {
+    _faceDetectSeq++;
     setCropUiActive(false);
     rotationDeg = (rotationDeg + 90) % 360;
     manualCropNorm = null;
@@ -1601,6 +1991,7 @@ function rotateImage() {
 }
 
 function flipImage() {
+    _faceDetectSeq++;
     setCropUiActive(false);
     flipH = !flipH;
     manualCropNorm = null;
@@ -1636,6 +2027,15 @@ function updateLightingSummaryPill() {
         : `${brightnessPct}% / ${contrastPct}%`;
 }
 
+let _studioPreviewRafId = null;
+function scheduleStudioPreview() {
+    if (_studioPreviewRafId) return;
+    _studioPreviewRafId = requestAnimationFrame(() => {
+        _studioPreviewRafId = null;
+        drawStudioPreview();
+    });
+}
+
 function onAdjustmentChange() {
     brightnessPct = parseInt(document.getElementById('studioBrightness').value || '100', 10);
     contrastPct = parseInt(document.getElementById('studioContrast').value || '100', 10);
@@ -1643,10 +2043,11 @@ function onAdjustmentChange() {
     document.getElementById('contrastVal').textContent = contrastPct + '%';
     updateLightingSummaryPill();
     studioEditsDirty = true;
-    drawStudioPreview();
+    scheduleStudioPreview();
 }
 
 function resetStudio(skipCalc = false) {
+    _faceDetectSeq++;
     rotationDeg = 0;
     flipH = false;
     brightnessPct = 100;
@@ -1821,11 +2222,20 @@ function resetStudio(skipCalc = false) {
 async function saveEditedImage() {
     const canvas = document.getElementById('studioCanvas');
     const isPassportGrid = window.activeTopPrintMode === 'passport_photo' && parseInt(document.getElementById('passportCount')?.value || '0', 10) > 0;
-    const exportCanvas = (isPassportGrid && originalImage) ? getWorkingImageCanvas() : canvas;
+    const rawExportCanvas = (isPassportGrid && originalImage) ? getWorkingImageCanvas() : canvas;
     const btn = document.getElementById('applyEditBtn');
     const st = document.getElementById('studioStatus');
     btn.disabled = true;
     st.innerHTML = '<span class="text-primary">Saving edited print sheet...</span>';
+
+    // Flatten onto white background and export high-quality JPEG (~10x smaller than PNG for fast mobile uploads)
+    const exportCanvas = document.createElement('canvas');
+    exportCanvas.width = rawExportCanvas.width;
+    exportCanvas.height = rawExportCanvas.height;
+    const exCtx = exportCanvas.getContext('2d');
+    exCtx.fillStyle = '#ffffff';
+    exCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+    exCtx.drawImage(rawExportCanvas, 0, 0);
 
     return new Promise((resolve) => {
         exportCanvas.toBlob(async (blob) => {
@@ -1839,14 +2249,18 @@ async function saveEditedImage() {
                 const formData = new FormData();
                 formData.append('shop_slug', shopSlug);
                 formData.append('upload_mode', window.activeTopPrintMode === 'passport_photo' ? 'passport_photo' : 'standard');
-                formData.append('file', blob, 'edited-print-sheet.png');
+                if (uploadedDocId && uploadedDocToken) {
+                    formData.append('replace_document_id', String(uploadedDocId));
+                    formData.append('replace_upload_token', String(uploadedDocToken));
+                }
+                formData.append('file', blob, 'edited-print-sheet.jpg');
 
                 const res = await fetch(`${API_BASE}/documents/upload`, {
                     method: 'POST',
                     headers: { 'Accept': 'application/json' },
                     body: formData,
                 });
-                const data = await res.json();
+                const data = await parseApiJsonSafely(res, 'Save failed');
                 if (!res.ok || !data.success) {
                     const errSpan = document.createElement('span');
                     errSpan.className = 'text-danger';
@@ -1878,7 +2292,7 @@ async function saveEditedImage() {
                 btn.disabled = false;
                 window.hidePortalLoader?.();
             }
-        }, 'image/png');
+        }, 'image/jpeg', 0.93);
     });
 }
 
@@ -1991,26 +2405,97 @@ function renderMultiDocList() {
             uploadedDocToken = null;
             box?.classList.add('d-none');
         }
+        syncMultiPageOptionsVisibility();
         return;
     }
 
     box?.classList.add('d-none');
     listEl.classList.remove('d-none');
     listEl.innerHTML = '';
+    const defaultModeNow = document.getElementById('printMode')?.value || DEFAULT_SHOP_PRINT_MODE || 'bw';
     window.uploadedDocs.forEach((docItem, idx) => {
+        if (!docItem.print_mode) {
+            docItem.print_mode = defaultModeNow;
+        }
+        const itemMode = docItem.print_mode === 'color' ? 'color' : 'bw';
         const row = document.createElement('div');
-        row.className = 'p-2 rounded-3 bg-light border d-flex justify-content-between align-items-center gap-2';
-        row.innerHTML = `
-            <div class="text-truncate">
-                <div class="small fw-semibold text-truncate">${docItem.original_name}</div>
-                <div class="text-muted" style="font-size: 0.72rem;">Pages: <strong>${docItem.page_count}</strong></div>
-            </div>
-            <div class="d-flex align-items-center gap-1 flex-shrink-0">
-                <a href="${docItem.preview_url}" target="_blank" class="btn btn-outline-primary btn-sm py-0 px-2 rounded-pill">Preview</a>
-                <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 rounded-pill" data-idx="${idx}" title="Remove">&times;</button>
-            </div>
-        `;
-        row.querySelector('button')?.addEventListener('click', async () => {
+        row.className = 'multi-doc-row p-2 rounded-3 bg-light border d-flex flex-column gap-2';
+
+        const topRow = document.createElement('div');
+        topRow.className = 'd-flex justify-content-between align-items-center gap-2 min-w-0';
+
+        const infoCol = document.createElement('div');
+        infoCol.className = 'doc-info-col';
+        const nameEl = document.createElement('div');
+        nameEl.className = 'small fw-semibold doc-name-text';
+        nameEl.textContent = docItem.original_name || 'Document';
+        nameEl.title = docItem.original_name || 'Document';
+        const pagesEl = document.createElement('div');
+        pagesEl.className = 'text-muted';
+        pagesEl.style.fontSize = '0.72rem';
+        pagesEl.innerHTML = 'Pages: ';
+        const pagesStrong = document.createElement('strong');
+        pagesStrong.textContent = String(docItem.page_count || 1);
+        pagesEl.appendChild(pagesStrong);
+        infoCol.append(nameEl, pagesEl);
+
+        const actionsCol = document.createElement('div');
+        actionsCol.className = 'd-flex align-items-center gap-1 flex-shrink-0';
+        const previewA = document.createElement('a');
+        previewA.href = docItem.preview_url || '#';
+        previewA.target = '_blank';
+        previewA.className = 'btn btn-outline-primary btn-sm py-0 px-2 rounded-pill';
+        previewA.textContent = 'Preview';
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'btn btn-outline-danger btn-sm py-0 px-2 rounded-pill';
+        removeBtn.dataset.idx = String(idx);
+        removeBtn.title = 'Remove';
+        removeBtn.innerHTML = '&times;';
+        actionsCol.append(previewA, removeBtn);
+        topRow.append(infoCol, actionsCol);
+
+        const modeRow = document.createElement('div');
+        modeRow.className = 'd-flex justify-content-between align-items-center gap-2 pt-1 border-top';
+        const modeHint = document.createElement('span');
+        modeHint.className = 'text-muted';
+        modeHint.style.fontSize = '0.7rem';
+        modeHint.textContent = 'Print Mode:';
+
+        const pill = document.createElement('div');
+        pill.className = 'doc-mode-pill';
+        pill.setAttribute('role', 'group');
+        pill.setAttribute('aria-label', 'File print mode');
+
+        const bwBtn = document.createElement('button');
+        bwBtn.type = 'button';
+        bwBtn.textContent = 'B&W';
+        bwBtn.className = itemMode === 'bw' ? 'is-bw-active' : '';
+        bwBtn.addEventListener('click', () => {
+            if (docItem.print_mode === 'bw') return;
+            docItem.print_mode = 'bw';
+            bwBtn.className = 'is-bw-active';
+            colorBtn.className = '';
+            calculatePrice();
+        });
+
+        const colorBtn = document.createElement('button');
+        colorBtn.type = 'button';
+        colorBtn.textContent = 'Color';
+        colorBtn.className = itemMode === 'color' ? 'is-color-active' : '';
+        colorBtn.addEventListener('click', () => {
+            if (docItem.print_mode === 'color') return;
+            docItem.print_mode = 'color';
+            colorBtn.className = 'is-color-active';
+            bwBtn.className = '';
+            calculatePrice();
+        });
+
+        pill.append(bwBtn, colorBtn);
+        modeRow.append(modeHint, pill);
+
+        row.append(topRow, modeRow);
+        removeBtn.addEventListener('click', async () => {
             window.uploadedDocs.splice(idx, 1);
             renderMultiDocList();
             if (window.uploadedDocs.length > 0) {
@@ -2022,6 +2507,7 @@ function renderMultiDocList() {
         });
         listEl.appendChild(row);
     });
+    syncMultiPageOptionsVisibility();
 }
 
 async function parseApiJsonSafely(res, fallbackMessage = 'Request failed') {
@@ -2086,23 +2572,28 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
             return;
         }
 
+        const isPassportImageUpload = window.activeTopPrintMode === 'passport_photo' && file.type.startsWith('image/');
+        let passportImgReadyPromise = Promise.resolve();
+
         if (file.type.startsWith('image/')) {
-            const reader = new FileReader();
-            reader.onload = (ev) => {
-                const img = new Image();
-                img.onload = () => {
-                    originalImage = img;
-                    document.getElementById('editStudioCard').classList.remove('d-none');
-                    resetStudio(true);
-                    window.setStudioAccordionState('passportBg', window.activeTopPrintMode === 'passport_photo');
-                    window.setStudioAccordionState('lightingClarity', false);
-                    if (window.activeTopPrintMode === 'passport_photo' && typeof preloadPassportBgEngine === 'function') {
-                        preloadPassportBgEngine();
-                    }
+            passportImgReadyPromise = new Promise((resolveImg) => {
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                    const img = new Image();
+                    img.onload = () => {
+                        originalImage = img;
+                        document.getElementById('editStudioCard').classList.remove('d-none');
+                        resetStudio(true);
+                        window.setStudioAccordionState('passportBg', window.activeTopPrintMode === 'passport_photo');
+                        window.setStudioAccordionState('lightingClarity', false);
+                        resolveImg(true);
+                    };
+                    img.onerror = () => resolveImg(false);
+                    img.src = ev.target.result;
                 };
-                img.src = ev.target.result;
-            };
-            reader.readAsDataURL(file);
+                reader.onerror = () => resolveImg(false);
+                reader.readAsDataURL(file);
+            });
         } else {
             document.getElementById('editStudioCard').classList.add('d-none');
             originalImage = null;
@@ -2113,7 +2604,16 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
         formData.append('upload_mode', window.activeTopPrintMode === 'passport_photo' ? 'passport_photo' : 'standard');
         formData.append('file', file);
 
-        window.showPortalLoader?.('Please Wait...', isNeedsConvert ? 'Converting photo & uploading...' : 'Uploading & preparing your document...');
+        window.showPortalLoader?.(
+            'Please Wait...',
+            isNeedsConvert
+                ? 'Converting photo & uploading...'
+                : (isPassportImageUpload ? 'Uploading photo & preparing face auto-center...' : 'Uploading & preparing your document...')
+        );
+        if (isPassportImageUpload && !_faceDetReady && typeof window.FaceDetector !== 'function') {
+            window.setPortalLoaderProgress?.(null, 'Loading AI face detector...', 'Uploading photo & preparing face auto-center');
+            ensurePassportFaceDetector().catch(() => {});
+        }
         try {
             const res = await fetch(`${API_BASE}/documents/upload`, {
                 method: 'POST',
@@ -2152,7 +2652,28 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
                 previewBox?.classList.remove('d-none');
             }
             status.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>Document ready!</span>';
-            if (window.activeTopPrintMode === 'passport_photo' && typeof onPassportCountChange === 'function') {
+            if (isPassportImageUpload) {
+                await passportImgReadyPromise;
+                if (typeof onPassportCountChange === 'function') {
+                    const pSelNow = document.getElementById('passportCount');
+                    if (pSelNow && (!pSelNow.value || pSelNow.value === '0') && pSelNow.options.length > 1) {
+                        const twoOpt = Array.from(pSelNow.options).find(o => o.value === '2');
+                        pSelNow.value = twoOpt ? '2' : pSelNow.options[1].value;
+                        onPassportCountChange(false, true);
+                    } else {
+                        onPassportCountChange(true, true);
+                    }
+                }
+                if (originalImage) {
+                    if (!_faceDetReady && typeof window.FaceDetector !== 'function') {
+                        window.updatePortalLoaderText?.('Detecting Face...', 'First-time setup — saved in browser');
+                        window.setPortalLoaderProgress?.(null, 'Loading AI face detector...');
+                    } else {
+                        window.updatePortalLoaderText?.('Detecting Face...', 'Auto-centering your face...');
+                    }
+                    await autoCenterPassportFace({ silent: true });
+                }
+            } else if (window.activeTopPrintMode === 'passport_photo' && typeof onPassportCountChange === 'function') {
                 const pSelNow = document.getElementById('passportCount');
                 if (pSelNow && (!pSelNow.value || pSelNow.value === '0') && pSelNow.options.length > 1) {
                     const twoOpt = Array.from(pSelNow.options).find(o => o.value === '2');
@@ -2163,6 +2684,9 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
                 }
             }
             await calculatePrice();
+            if (isPassportImageUpload) {
+                schedulePassportBgSilentPreload();
+            }
         } catch (err) {
             const errSpan = document.createElement('span');
             errSpan.className = 'text-danger';
@@ -2259,8 +2783,31 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
     }
 });
 
+function setPriceSkeletonLoading(isLoading) {
+    const totalEl = document.getElementById('summaryTotal');
+    const sidesEl = document.getElementById('summarySides');
+    const sheetsEl = document.getElementById('summarySheets');
+    const extrasEl = document.getElementById('summaryExtras');
+    const payBtn = document.getElementById('payNowBtn');
+    if (isLoading) {
+        if (totalEl) {
+            totalEl.dataset.pkPriceLoading = '1';
+            totalEl.innerHTML = '<span class="price-skeleton-total" aria-label="Calculating price"></span>';
+        }
+        if (sidesEl) sidesEl.innerHTML = '<span class="price-skeleton-line"></span>';
+        if (sheetsEl) sheetsEl.innerHTML = '<span class="price-skeleton-line" style="width: 66px;"></span>';
+        if (extrasEl) extrasEl.innerHTML = '<span class="price-skeleton-line" style="width: 108px;"></span>';
+        if (payBtn) payBtn.disabled = true;
+    } else if (totalEl) {
+        delete totalEl.dataset.pkPriceLoading;
+    }
+}
+
 let _priceCalcDebounceTimer = null;
 function schedulePriceCalculation(delayMs = 260) {
+    if (uploadedDocId) {
+        setPriceSkeletonLoading(true);
+    }
     if (_priceCalcDebounceTimer) clearTimeout(_priceCalcDebounceTimer);
     _priceCalcDebounceTimer = setTimeout(() => {
         _priceCalcDebounceTimer = null;
@@ -2335,7 +2882,10 @@ function resetPriceSummaryOnError(errBox, message) {
     if (sSides) sSides.textContent = '-';
     if (sSheets) sSheets.textContent = '-';
     if (sExtras) sExtras.textContent = '-';
-    if (sTotal) sTotal.textContent = '₹0.00';
+    if (sTotal) {
+        setPriceSkeletonLoading(false);
+        sTotal.textContent = '₹0.00';
+    }
     if (bulkHintEl) {
         bulkHintEl.innerHTML = '';
         bulkHintEl.classList.add('d-none');
@@ -2360,6 +2910,7 @@ window.currentModePrinterWarning = '';
 async function calculatePrice() {
     if (!uploadedDocId) return;
     const mySeq = ++priceCalcSeq;
+    setPriceSkeletonLoading(true);
     const errBox = document.getElementById('priceError');
     errBox.classList.add('d-none');
     const warnBox = document.getElementById('printerOfflineWarning');
@@ -2410,19 +2961,27 @@ async function calculatePrice() {
         let nextBulkInfo = null;
         let anyPrinterUnavailable = false;
         let printerWarnMsg = '';
-        for (const docItem of docsToCalc) {
+        const calcResults = await Promise.all(docsToCalc.map(async (docItem) => {
+            const docPrintMode = (docsToCalc.length > 1 && docItem.print_mode) ? docItem.print_mode : payload.print_mode;
+            const docColorPages = (docsToCalc.length > 1 && Number(docItem.page_count || 1) <= 1) ? null : payload.color_pages;
             const res = await fetch(`${API_BASE}/orders/calculate`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
                 body: JSON.stringify({
                     ...payload,
+                    print_mode: docPrintMode,
+                    color_pages: docColorPages,
                     document_id: docItem.id,
                     upload_token: docItem.upload_token,
                     clamp_color_pages: docsToCalc.length > 1,
                 }),
             });
             const data = await parseApiJsonSafely(res, 'Unable to calculate price.');
-            if (mySeq !== priceCalcSeq) return;
+            return { res, data };
+        }));
+        if (mySeq !== priceCalcSeq) return;
+
+        for (const { res, data } of calcResults) {
             if (!res.ok || !data.success) {
                 resetPriceSummaryOnError(errBox, data.message || 'Unable to calculate price.');
                 return;
@@ -2480,6 +3039,7 @@ async function calculatePrice() {
         document.getElementById('summarySheets').textContent = `${totalSheets} sheet(s)`;
         document.getElementById('summaryExtras').textContent = `-₹${totalDiscount.toFixed(2)} / +₹${totalTax.toFixed(2)} tax`;
         const totalEl = document.getElementById('summaryTotal');
+        setPriceSkeletonLoading(false);
         totalEl.textContent = `₹${grandTotal.toFixed(2)}`;
         totalEl.classList.remove('price-pop');
         void totalEl.offsetWidth;
@@ -2528,7 +3088,12 @@ function updatePayButtonLabel() {
     const modeInput = document.getElementById('selectedPaymentMode');
     if (!payBtn || !modeInput) return;
     const mode = modeInput.value;
-    const hasTotal = (document.getElementById('summaryTotal')?.textContent || '₹0.00') !== '₹0.00';
+    const hasTotal = totalIsReady();
+    function totalIsReady() {
+        const el = document.getElementById('summaryTotal');
+        if (!el || el.dataset.pkPriceLoading === '1') return false;
+        return (el.textContent || '₹0.00') !== '₹0.00';
+    }
 
     if (mode === 'cash') {
         if (hasTotal && uploadedDocId) payBtn.disabled = false;
@@ -2593,22 +3158,40 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
     const orderPayload = isMultiStandard
         ? {
             ...payload,
-            documents: window.uploadedDocs.map((d) => ({ document_id: d.id, upload_token: d.upload_token })),
+            documents: window.uploadedDocs.map((d) => ({
+                document_id: d.id,
+                upload_token: d.upload_token,
+                print_mode: d.print_mode || payload.print_mode,
+            })),
         }
         : payload;
+
+    const orderSig = JSON.stringify(orderPayload);
+    if (window._pendingOrderSig !== orderSig || !window._pendingOrderIdemKey) {
+        window._pendingOrderSig = orderSig;
+        const rand = (window.crypto && typeof window.crypto.randomUUID === 'function')
+            ? window.crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+        window._pendingOrderIdemKey = `ep-${rand}`.slice(0, 100);
+    }
+    orderPayload.idempotency_key = window._pendingOrderIdemKey;
 
     window.showPortalLoader?.('Please Wait...', paymentMode === 'cash' ? 'Creating your cash print order...' : 'Creating your order & opening payment...');
     let res, json;
     try {
         res = await fetch(`${API_BASE}/orders`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-Idempotency-Key': window._pendingOrderIdemKey,
+            },
             body: JSON.stringify(orderPayload),
         });
-        json = await res.json();
+        json = await parseApiJsonSafely(res, 'Could not initiate order.');
     } catch (netErr) {
         window.hidePortalLoader?.();
-        errBox.textContent = 'Network error initiating order. Please try again.';
+        errBox.textContent = netErr?.message || 'Network error initiating order. Please try again.';
         errBox.classList.remove('d-none');
         btn.disabled = false;
         return;
@@ -2631,6 +3214,8 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
     }
 
     const d = json.data;
+    window._pendingOrderSig = null;
+    window._pendingOrderIdemKey = null;
     if (d.payment_mode === 'cash') {
         window.updatePortalLoaderText?.('Please Wait...', 'Redirecting to your Print Code...');
         window.location.href = d.tracking_url;
@@ -2649,7 +3234,7 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
             return;
         }
         window.hidePortalLoader?.();
-        const cashfree = Cashfree({ mode: d.cashfree_mode || 'sandbox' });
+        const cashfree = Cashfree({ mode: d.cashfree_mode || DEFAULT_CASHFREE_MODE || 'production' });
         cashfree.checkout({
             paymentSessionId: d.cashfree_payment_session_id,
             redirectTarget: '_modal',
@@ -2667,7 +3252,7 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
                     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
                     body: JSON.stringify({ gateway: 'cashfree', cashfree_order_id: d.cashfree_order_id }),
                 });
-                const verifyJson = await verifyRes.json();
+                const verifyJson = await parseApiJsonSafely(verifyRes, 'Cashfree payment verification failed.');
                 if (verifyRes.ok && verifyJson.success) {
                     window.location.href = verifyJson.data.tracking_url;
                 } else {
@@ -2678,11 +3263,24 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
                 }
             } catch (vErr) {
                 window.hidePortalLoader?.();
-                errBox.textContent = 'Payment verification network error.';
+                errBox.textContent = vErr?.message || 'Payment verification network error.';
                 errBox.classList.remove('d-none');
                 btn.disabled = false;
             }
+        }).catch((cfErr) => {
+            window.hidePortalLoader?.();
+            errBox.textContent = cfErr?.message || 'Cashfree checkout could not be opened. Please try again.';
+            errBox.classList.remove('d-none');
+            btn.disabled = false;
         });
+        return;
+    }
+
+    if ((d.gateway || ACTIVE_PAYMENT_GATEWAY) !== 'razorpay') {
+        window.hidePortalLoader?.();
+        errBox.textContent = 'Payment gateway mismatch. Please refresh the page and try again.';
+        errBox.classList.remove('d-none');
+        btn.disabled = false;
         return;
     }
 
@@ -2712,18 +3310,20 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
                     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
                     body: JSON.stringify(response),
                 });
-                const verifyJson = await verifyRes.json();
+                const verifyJson = await parseApiJsonSafely(verifyRes, 'Payment verification failed.');
                 if (verifyRes.ok && verifyJson.success) {
                     window.location.href = verifyJson.data.tracking_url;
                 } else {
                     window.hidePortalLoader?.();
                     errBox.textContent = verifyJson.message || 'Payment verification failed.';
                     errBox.classList.remove('d-none');
+                    btn.disabled = false;
                 }
             } catch (vErr) {
                 window.hidePortalLoader?.();
-                errBox.textContent = 'Payment verification network error.';
+                errBox.textContent = vErr?.message || 'Payment verification network error.';
                 errBox.classList.remove('d-none');
+                btn.disabled = false;
             }
         }
     });
@@ -2803,7 +3403,12 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
                 macroStudio?.classList.remove('d-none');
                 ensurePortalModuleLoaded(MACRO_PRINT_MODULE_URL, '__macroPrintInitialized').catch((err) => {
                     const st = document.getElementById('macroPrintStatus');
-                    if (st) st.innerHTML = `<span class="text-danger">${err.message}</span>`;
+                    if (st) {
+                        const errSpan = document.createElement('span');
+                        errSpan.className = 'text-danger';
+                        errSpan.textContent = err?.message || 'Could not load Macro Print module.';
+                        st.replaceChildren(errSpan);
+                    }
                 });
                 if (pageRangeWrap) pageRangeWrap.classList.remove('d-none');
                 if (printSideEl) printSideEl.classList.remove('d-none');
@@ -2818,7 +3423,12 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
                 idCardStudio?.classList.remove('d-none');
                 ensurePortalModuleLoaded(ID_CARD_MODULE_URL, '__idCardStudioInitialized').catch((err) => {
                     const st = document.getElementById('idCardPreviewStatus');
-                    if (st) st.innerHTML = `<span class="text-danger">${err.message}</span>`;
+                    if (st) {
+                        const errSpan = document.createElement('span');
+                        errSpan.className = 'text-danger';
+                        errSpan.textContent = err?.message || 'Could not load Aadhar/PAN module.';
+                        st.replaceChildren(errSpan);
+                    }
                 });
                 if (pageRangeWrap) pageRangeWrap.classList.add('d-none');
                 if (printSideEl) printSideEl.classList.add('d-none');
@@ -2918,7 +3528,10 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
         if (sSides) sSides.textContent = '-';
         if (sSheets) sSheets.textContent = '-';
         if (sExtras) sExtras.textContent = '-';
-        if (sTotal) sTotal.textContent = '₹0.00';
+        if (sTotal) {
+        setPriceSkeletonLoading(false);
+        sTotal.textContent = '₹0.00';
+    }
         const payBtn = document.getElementById('payNowBtn');
         if (payBtn) payBtn.disabled = true;
     }
@@ -3003,6 +3616,15 @@ function updatePortalJourneyStep(stepNum) {
         <div class="pk-loader-ring"></div>
         <div id="pkPortalLoaderTitle" class="fw-bold fs-6" style="color: #0B3B8C;">Please Wait...</div>
         <div id="pkPortalLoaderSub" class="small text-muted mt-1">Processing your request...</div>
+        <div id="pkPortalLoaderProgressWrap" class="pk-loader-progress-wrap d-none">
+            <div class="pk-loader-progress-meta">
+                <span id="pkPortalLoaderProgressLabel">Working...</span>
+                <span id="pkPortalLoaderPct">0%</span>
+            </div>
+            <div class="pk-loader-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <div id="pkPortalLoaderProgressBar" class="pk-loader-progress-bar"></div>
+            </div>
+        </div>
     </div>
 </div>
 <script>
@@ -3011,7 +3633,43 @@ function updatePortalJourneyStep(stepNum) {
     const overlay = () => document.getElementById('pkPortalLoader');
     const titleEl = () => document.getElementById('pkPortalLoaderTitle');
     const subEl = () => document.getElementById('pkPortalLoaderSub');
+    const progWrap = () => document.getElementById('pkPortalLoaderProgressWrap');
+    const progBar = () => document.getElementById('pkPortalLoaderProgressBar');
+    const progPct = () => document.getElementById('pkPortalLoaderPct');
+    const progLbl = () => document.getElementById('pkPortalLoaderProgressLabel');
 
+    window.setPortalLoaderProgress = function (percent, label, subtitle) {
+        const wrap = progWrap();
+        const bar = progBar();
+        const pctEl = progPct();
+        const lblEl = progLbl();
+        if (!wrap || !bar) return;
+        wrap.classList.remove('d-none');
+        if (label !== undefined && lblEl) lblEl.textContent = label;
+        if (subtitle !== undefined && subEl()) subEl().textContent = subtitle;
+        if (percent === null || percent === undefined || Number.isNaN(Number(percent))) {
+            bar.classList.add('is-indeterminate');
+            if (pctEl) pctEl.textContent = '...';
+            return;
+        }
+        const clamped = Math.max(0, Math.min(100, Math.round(Number(percent))));
+        bar.classList.remove('is-indeterminate');
+        bar.style.width = clamped + '%';
+        bar.parentElement?.setAttribute('aria-valuenow', String(clamped));
+        if (pctEl) pctEl.textContent = clamped + '%';
+    };
+    window.resetPortalLoaderProgress = function () {
+        const wrap = progWrap();
+        const bar = progBar();
+        const pctEl = progPct();
+        if (wrap) wrap.classList.add('d-none');
+        if (bar) {
+            bar.classList.remove('is-indeterminate');
+            bar.style.width = '0%';
+            bar.parentElement?.setAttribute('aria-valuenow', '0');
+        }
+        if (pctEl) pctEl.textContent = '0%';
+    };
     window.updatePortalLoaderText = function (title, sub) {
         if (title && titleEl()) titleEl().textContent = title;
         if (sub !== undefined && subEl()) subEl().textContent = sub;
@@ -3028,6 +3686,7 @@ function updatePortalJourneyStep(stepNum) {
     window.hidePortalLoader = function (force = false) {
         depth = force ? 0 : Math.max(0, depth - 1);
         if (depth === 0) {
+            window.resetPortalLoaderProgress();
             const el = overlay();
             if (el) {
                 el.classList.remove('is-open');

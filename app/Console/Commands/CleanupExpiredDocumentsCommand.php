@@ -37,23 +37,11 @@ class CleanupExpiredDocumentsCommand extends Command
                 ->limit(500)
                 ->get();
 
+            $docService = app(\App\Services\DocumentService::class);
             foreach ($expired as $doc) {
-                if ($doc->stored_path && Storage::disk('local')->exists($doc->stored_path)) {
-                    Storage::disk('local')->delete($doc->stored_path);
+                if ($docService->purgeStoredFilesAndMarkDeleted($doc, 'retention_cleanup', 'Expired document securely deleted from private storage.')) {
+                    $count++;
                 }
-
-                $doc->update(['status' => 'deleted']);
-                $doc->delete();
-
-                DocumentProcessingLog::create([
-                    'document_id' => $doc->id,
-                    'step' => 'retention_cleanup',
-                    'status' => 'deleted',
-                    'message' => 'Expired document securely deleted from private storage.',
-                    'created_at' => now(),
-                ]);
-
-                $count++;
             }
         } while ($expired->count() === 500);
 

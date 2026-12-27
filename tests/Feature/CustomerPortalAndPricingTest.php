@@ -592,4 +592,54 @@ class CustomerPortalAndPricingTest extends TestCase
         ])->assertOk();
         $this->assertSame(30.0, (float) $calcPassport->json('data.total_amount'));
     }
+
+    public function test_per_image_bw_and_color_override_in_multi_image_order(): void
+    {
+        Storage::fake('local');
+        $shop = $this->createShopWithSettings();
+        $shop->settings()->update(['cash_payment_enabled' => true]);
+
+        $img1 = UploadedFile::fake()->image('photo1.jpg', 400, 400);
+        $img2 = UploadedFile::fake()->image('photo2.jpg', 400, 400);
+
+        $u1 = $this->postJson('/api/v1/documents/upload', [
+            'shop_slug' => $shop->slug,
+            'file' => $img1,
+        ])->assertCreated();
+        $u2 = $this->postJson('/api/v1/documents/upload', [
+            'shop_slug' => $shop->slug,
+            'file' => $img2,
+        ])->assertCreated();
+
+        $resp = $this->postJson('/api/v1/orders', [
+            'shop_slug' => $shop->slug,
+            'documents' => [
+                [
+                    'document_id' => $u1->json('data.id'),
+                    'upload_token' => $u1->json('data.upload_token'),
+                    'print_mode' => 'color',
+                ],
+                [
+                    'document_id' => $u2->json('data.id'),
+                    'upload_token' => $u2->json('data.upload_token'),
+                    'print_mode' => 'bw',
+                ],
+            ],
+            'paper_size' => 'A4',
+            'print_mode' => 'bw',
+            'print_side' => 'single',
+            'copies' => 1,
+            'page_range' => 'all',
+            'payment_mode' => 'cash',
+        ])->assertCreated();
+
+        $this->assertSame(12.0, (float) $resp->json('data.total_amount'));
+
+        $order = \App\Models\Order::with('items.settings')
+            ->where('order_number', $resp->json('data.order_number'))
+            ->firstOrFail();
+
+        $modes = $order->items->map(fn ($it) => $it->settings?->print_mode)->sort()->values()->all();
+        $this->assertSame(['bw', 'color'], $modes);
+    }
 }
