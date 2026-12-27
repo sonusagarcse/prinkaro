@@ -163,5 +163,39 @@ class MacroPrintTest extends TestCase
         ])->assertCreated();
         $this->assertSame(2, $resp12->json('data.page_count'));
         $this->assertSame(13, $resp12->json('data.photo_count'));
+
+        // 6. Batched 48-photo upload (4 batches x 12 images -> bypasses PHP max_file_uploads = 20)
+        $batchId = 'mp-test-batch-48photos-01';
+        $finalResp = null;
+        for ($b = 0; $b < 4; $b++) {
+            $chunk = [];
+            for ($k = 0; $k < 12; $k++) {
+                $idx = ($b * 12) + $k + 1;
+                $chunk[] = UploadedFile::fake()->createWithContent(
+                    "batch_{$idx}.png",
+                    $this->makePngBytes(120, 120, [($idx * 5) % 255, 100, 180])
+                );
+            }
+            $r = $this->postJson('/api/v1/documents/upload-macro-print', [
+                'shop_slug' => $shop->slug,
+                'per_page' => 12,
+                'batch_id' => $batchId,
+                'batch_index' => $b,
+                'batch_total' => 4,
+                'images' => $chunk,
+            ]);
+            if ($b < 3) {
+                $r->assertOk()
+                    ->assertJsonPath('batch_received', true)
+                    ->assertJsonPath('stored_count', ($b + 1) * 12);
+            } else {
+                $r->assertCreated()
+                    ->assertJsonPath('data.photo_count', 48)
+                    ->assertJsonPath('data.page_count', 4);
+                $finalResp = $r;
+            }
+        }
+        $this->assertNotNull($finalResp);
+        $this->assertFalse(Storage::disk('local')->exists("private/macro_batches/{$shop->id}/{$batchId}"));
     }
 }

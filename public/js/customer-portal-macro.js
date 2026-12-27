@@ -143,23 +143,55 @@ window.__macroPrintInitialized = true;
         }
         previewLink?.classList.add('d-none');
 
-        const fd = new FormData();
-        fd.append('shop_slug', shopSlug);
-        fd.append('per_page', String(perPage));
+        const BATCH_SIZE = 12; // Stays safely under PHP's default max_file_uploads = 20 on every host
+        const totalFiles = selectedFiles.length;
+        const batchTotal = Math.ceil(totalFiles / BATCH_SIZE);
+        const useBatched = batchTotal > 1;
+        const batchId = useBatched
+            ? `mp-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`
+            : null;
 
-        window.showPortalLoader?.('Please Wait...', `Creating your PDF from ${selectedFiles.length} image(s)...`);
+        window.showPortalLoader?.('Please Wait...', `Creating your PDF from ${totalFiles} image(s)...`);
         try {
-            for (const f of selectedFiles) {
-                const normalized = await window.normalizeUploadImageFile(f);
-                fd.append('images[]', normalized);
+            let res = null;
+            let data = null;
+
+            for (let b = 0; b < batchTotal; b++) {
+                const start = b * BATCH_SIZE;
+                const chunk = selectedFiles.slice(start, start + BATCH_SIZE);
+                const fd = new FormData();
+                fd.append('shop_slug', shopSlug);
+                fd.append('per_page', String(perPage));
+                if (useBatched) {
+                    fd.append('batch_id', batchId);
+                    fd.append('batch_index', String(b));
+                    fd.append('batch_total', String(batchTotal));
+                    const sentSoFar = Math.min(totalFiles, start + chunk.length);
+                    const pct = Math.max(5, Math.min(92, Math.round((sentSoFar / totalFiles) * 90)));
+                    window.setPortalLoaderProgress?.(
+                        b === batchTotal - 1 ? null : pct,
+                        b === batchTotal - 1 ? `Generating A4 PDF (${totalFiles} photos)...` : `Uploading batch ${b + 1} of ${batchTotal} (${sentSoFar}/${totalFiles} photos)...`,
+                        b === batchTotal - 1 ? 'Combining all photos at 300 DPI' : 'Sending photos safely in small batches'
+                    );
+                }
+
+                for (const f of chunk) {
+                    const normalized = await window.normalizeUploadImageFile(f);
+                    fd.append('images[]', normalized);
+                }
+
+                res = await fetch(`${API_BASE}/documents/upload-macro-print`, {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json' },
+                    body: fd,
+                });
+                data = await parseApiJsonSafely(res, 'Could not generate Macro Print PDF.');
+                if (!res.ok || !data.success) {
+                    break;
+                }
             }
-            const res = await fetch(`${API_BASE}/documents/upload-macro-print`, {
-                method: 'POST',
-                headers: { 'Accept': 'application/json' },
-                body: fd,
-            });
-            const data = await parseApiJsonSafely(res, 'Could not generate Macro Print PDF.');
-            if (res.ok && data.success && data.data) {
+
+            if (res && res.ok && data && data.success && data.data) {
                 uploadedDocId = data.data.id;
                 uploadedDocToken = data.data.upload_token || null;
                 if (previewLink && data.data.preview_url) {
@@ -179,7 +211,7 @@ window.__macroPrintInitialized = true;
                 document.getElementById('macroPdfPreviewWrap')?.classList.add('d-none');
                 const errSpan = document.createElement('span');
                 errSpan.className = 'text-danger';
-                errSpan.textContent = data.message || 'Could not generate Macro Print PDF.';
+                errSpan.textContent = (data && data.message) || 'Could not generate Macro Print PDF.';
                 statusEl.replaceChildren(errSpan);
             }
         } catch (err) {

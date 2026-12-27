@@ -27,6 +27,9 @@ class MacroPrintController extends Controller
             'images' => ['required', 'array', 'min:1', 'max:48'],
             'images.*' => ['required', 'file', 'mimetypes:image/jpeg,image/pjpeg,image/jpg,image/jfif,image/png,image/x-png,image/webp,image/bmp,image/gif', "max:{$maxMacroKb}"],
             'per_page' => ['nullable', 'integer', 'in:2,4,6,8,10,12'],
+            'batch_id' => ['nullable', 'string', 'regex:/^[a-zA-Z0-9\-]{16,64}$/'],
+            'batch_index' => ['nullable', 'integer', 'min:0', 'max:20'],
+            'batch_total' => ['nullable', 'integer', 'min:1', 'max:20'],
         ], [
             'images.*.max' => "Each image exceeds the maximum upload limit of {$maxMacroMb} MB for Macro Print mode.",
         ]);
@@ -55,21 +58,89 @@ class MacroPrintController extends Controller
             ], Response::HTTP_FORBIDDEN);
         }
 
+        $isBatched = !empty($validated['batch_id']) && isset($validated['batch_index'], $validated['batch_total']);
+        $batchDir = null;
         $filePaths = [];
         $totalBytes = 0;
-        foreach ($validated['images'] as $file) {
-            $totalBytes += (int) ($file->getSize() ?: 0);
-            $filePaths[] = $file->getRealPath();
-        }
-        if ($totalBytes > 45 * 1024 * 1024) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Selected photos exceed the 45 MB combined Macro Print limit. Please upload fewer photos at once.',
-            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+
+        if ($isBatched) {
+            $batchId = (string) $validated['batch_id'];
+            $batchIndex = (int) $validated['batch_index'];
+            $batchTotal = (int) $validated['batch_total'];
+            if ($batchIndex >= $batchTotal) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Invalid Macro Print batch index.',
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
+            $batchDir = "private/macro_batches/{$shop->id}/{$batchId}";
+            $disk = Storage::disk('local');
+            $existingFiles = $disk->exists($batchDir) ? $disk->files($batchDir) : [];
+            $existingBytes = 0;
+            foreach ($existingFiles as $ef) {
+                $existingBytes += (int) ($disk->size($ef) ?: 0);
+            }
+            $incomingCount = count($validated['images']);
+            if (count($existingFiles) + $incomingCount > 48) {
+                $disk->deleteDirectory($batchDir);
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Maximum 48 photos allowed in Macro Print.',
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+            $incomingBytes = 0;
+            foreach ($validated['images'] as $file) {
+                $incomingBytes += (int) ($file->getSize() ?: 0);
+            }
+            if ($existingBytes + $incomingBytes > 45 * 1024 * 1024) {
+                $disk->deleteDirectory($batchDir);
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Selected photos exceed the 45 MB combined Macro Print limit. Please upload fewer photos at once.',
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
+            foreach ($validated['images'] as $idx => $file) {
+                $name = sprintf('%03d_%02d_%s.img', $batchIndex, $idx, Str::random(6));
+                $disk->putFileAs($batchDir, $file, $name);
+            }
+
+            if ($batchIndex < $batchTotal - 1) {
+                return response()->json([
+                    'success' => true,
+                    'batch_received' => true,
+                    'batch_index' => $batchIndex,
+                    'stored_count' => count($existingFiles) + $incomingCount,
+                ]);
+            }
+
+            $allStored = $disk->files($batchDir);
+            sort($allStored, SORT_STRING);
+            foreach ($allStored as $sp) {
+                $filePaths[] = $disk->path($sp);
+            }
+        } else {
+            foreach ($validated['images'] as $file) {
+                $totalBytes += (int) ($file->getSize() ?: 0);
+                $filePaths[] = $file->getRealPath();
+            }
+            if ($totalBytes > 45 * 1024 * 1024) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Selected photos exceed the 45 MB combined Macro Print limit. Please upload fewer photos at once.',
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
         }
 
         $perPage = (int) ($validated['per_page'] ?? 4);
-        $result = $macroService->generateMultiPageA4PdfFromPaths($filePaths, $perPage);
+        try {
+            $result = $macroService->generateMultiPageA4PdfFromPaths($filePaths, $perPage);
+        } finally {
+            if ($batchDir !== null && Storage::disk('local')->exists($batchDir)) {
+                Storage::disk('local')->deleteDirectory($batchDir);
+            }
+        }
         $pdfBytes = $result['pdf_bytes'];
 
         $reservation = $quota->reserveStorageBytes($shop, strlen($pdfBytes));

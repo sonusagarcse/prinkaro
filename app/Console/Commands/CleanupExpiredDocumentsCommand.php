@@ -45,6 +45,27 @@ class CleanupExpiredDocumentsCommand extends Command
             }
         } while ($expired->count() === 500);
 
+        // Clean up any abandoned Macro Print batch temp directories older than 15 minutes
+        $disk = Storage::disk('local');
+        if ($disk->exists('private/macro_batches')) {
+            $batchCutoffTs = $orphanCutoff->getTimestamp();
+            foreach ($disk->directories('private/macro_batches') as $shopBatchDir) {
+                foreach ($disk->directories($shopBatchDir) as $batchDir) {
+                    $files = $disk->files($batchDir);
+                    $latestTs = 0;
+                    foreach ($files as $bf) {
+                        $ts = (int) $disk->lastModified($bf);
+                        if ($ts > $latestTs) {
+                            $latestTs = $ts;
+                        }
+                    }
+                    if ($latestTs === 0 || $latestTs <= $batchCutoffTs) {
+                        $disk->deleteDirectory($batchDir);
+                    }
+                }
+            }
+        }
+
         $this->info("Deleted {$count} expired document(s).");
         return self::SUCCESS;
     }
