@@ -66,9 +66,22 @@ class AdminModuleController extends Controller
             }
         }
 
-        AuditLog::record('admin.cms.updated', $request->user(), null, null, ['keys' => array_keys($input)], $request);
+        AuditLog::record('admin.cms.updated', $request->user(), null, null, [
+            'section' => $request->input('section_name', 'all'),
+            'keys' => array_keys($input),
+        ], $request);
 
-        return back()->with('success', 'Website frontend content updated successfully.');
+        $sectionLabel = match ((string) $request->input('section_name', '')) {
+            'hero' => 'Brand & Hero Section',
+            'seo' => 'SEO & Search Ranking',
+            'stats' => 'Homepage Stats Counter Strip',
+            'demo' => 'Counter Standee Demo Preview',
+            'about' => 'About Page Content',
+            'team' => 'Meet Our Team section',
+            default => 'Website frontend content',
+        };
+
+        return back()->with('success', "{$sectionLabel} updated successfully.");
     }
 
     public function razorpayIndex(): View

@@ -263,7 +263,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::put('/razorpay', [AdminModuleController::class, 'razorpayUpdate'])->name('razorpay.update');
         Route::post('/razorpay/test', [AdminModuleController::class, 'razorpayTest'])->name('razorpay.test');
         Route::get('/cms', [AdminModuleController::class, 'cmsIndex'])->name('cms.index');
-        Route::put('/cms', [AdminModuleController::class, 'cmsUpdate'])->name('cms.update');
+        Route::match(['put', 'post'], '/cms', [AdminModuleController::class, 'cmsUpdate'])->name('cms.update');
         Route::get('/inquiries', [AdminModuleController::class, 'inquiriesIndex'])->name('inquiries.index');
         Route::post('/inquiries/{inquiry}/delete/send-otp', [AdminModuleController::class, 'sendInquiryDeleteOtp'])->name('inquiries.delete.send-otp');
         Route::delete('/inquiries/{inquiry}', [AdminModuleController::class, 'destroyInquiry'])->name('inquiries.destroy');
