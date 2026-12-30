@@ -125,8 +125,9 @@ class OrderAndPaymentController extends Controller
         }
         $document = $documentsList[0];
 
-        $needsPassportSheet = ($validated['print_category'] ?? 'pdf') === 'passport_photo' && !empty($validated['photo_count_per_sheet']);
-        if ($needsPassportSheet) {
+        $isPassportCategory = ($validated['print_category'] ?? 'pdf') === 'passport_photo';
+        $needsPassportSheet = $isPassportCategory && !empty($validated['photo_count_per_sheet']);
+        if ($isPassportCategory) {
             $pCfg = $shop->settings ? $shop->settings->effectivePassportConfig() : [];
             if (!empty($pCfg['passport_printer_id']) && empty($validated['printer_id'])) {
                 $validated['printer_id'] = (int) $pCfg['passport_printer_id'];
@@ -182,11 +183,15 @@ class OrderAndPaymentController extends Controller
             }
 
             if (!empty($missingModes)) {
+                $isDedicatedPassportOffline = $isPassportCategory && !empty($validated['printer_id']);
+                $offlineMsg = $isDedicatedPassportOffline
+                    ? ('Dedicated Passport Photo printer is currently offline. Please ask the shopkeeper to turn ON the Passport printer' . ($cashOn ? ', or pay Cash at counter.' : '.'))
+                    : ('No compatible online printer for ' . implode(' + ', array_keys($missingModes)) . ' right now. Please switch print mode, ask the shopkeeper to turn ON the printer' . ($cashOn ? ', or pay Cash at counter.' : '.'));
                 return response()->json([
                     'success' => false,
                     'printer_offline' => true,
                     'unavailable_modes' => array_keys($missingModes),
-                    'message' => 'No compatible online printer for ' . implode(' + ', array_keys($missingModes)) . ' right now. Please switch print mode, ask the shopkeeper to turn ON the printer' . ($cashOn ? ', or pay Cash at counter.' : '.'),
+                    'message' => $offlineMsg,
                 ], Response::HTTP_UNPROCESSABLE_ENTITY);
             }
         }

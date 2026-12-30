@@ -97,7 +97,7 @@ class AgentController extends Controller
                     && $existing->print_agent_id
                     && (int) $existing->print_agent_id !== (int) $agent->id
                     && $existing->printAgent?->device?->status === LicenseDevice::STATUS_ACTIVE
-                    && $existing->printAgent?->last_heartbeat_at?->gt(now()->subMinutes(2))
+                    && $existing->printAgent?->last_heartbeat_at?->gt(now()->subMinutes(5))
                 ) {
                     continue;
                 }
@@ -198,11 +198,13 @@ class AgentController extends Controller
         foreach ($validated['printers_snapshot'] ?? [] as $snap) {
             if (!empty($snap['name']) && !empty($snap['status'])) {
                 $printer = Printer::where('shop_id', $shop->id)
-                    ->where(function ($q) use ($agent): void {
-                        $q->where('print_agent_id', $agent->id)->orWhereNull('print_agent_id');
-                    })
+                    ->where('print_agent_id', $agent->id)
                     ->where('name', $snap['name'])
-                    ->first();
+                    ->first()
+                    ?? Printer::where('shop_id', $shop->id)
+                        ->whereNull('print_agent_id')
+                        ->where('name', $snap['name'])
+                        ->first();
                 if ($printer) {
                     $prev = $printer->status;
                     $printer->update(['status' => $snap['status']]);
@@ -569,7 +571,14 @@ class AgentController extends Controller
                 }
                 if ($job->printer_id !== null) {
                     $p = $job->printer;
+                    $isStrictPassportJob = (($job->configuration['print_category'] ?? 'pdf') === 'passport_photo');
                     if (!$p || !$p->is_enabled || in_array($p->status, [Printer::STATUS_OFFLINE, Printer::STATUS_ERROR], true)) {
+                        if ($isStrictPassportJob) {
+                            if (!$job->waiting_for_printer) {
+                                $job->update(['waiting_for_printer' => true]);
+                            }
+                            return false;
+                        }
                         $queuedAt = $job->queued_at ?? $job->created_at;
                         if ($queuedAt && $queuedAt->gte(now()->subMinutes(PrintJob::AUTO_RECOVER_MAX_AGE_MINUTES))) {
                             $reassigned = $this->routingService->reassignWithFallback($job, 'Assigned printer is offline.');
@@ -1253,6 +1262,20 @@ class AgentController extends Controller
         $crypto = app(\App\Services\LicenseCryptoService::class);
         $manifest = $crypto->signUpdateManifest($latest, $downloadUrl, $sha256, $minSupported);
 
+        $deltaManifest = null;
+        $onedirInfo = \App\Services\AgentReleaseSyncService::loadOnedirManifest();
+        if ($onedirInfo !== null && $onedirInfo['total_files'] > 0) {
+            $deltaManifest = $crypto->signDeltaManifest(
+                $onedirInfo['version'],
+                route('agent.delta.manifest'),
+                $onedirInfo['sha256'],
+                route('agent.delta.file'),
+                $onedirInfo['total_files'],
+                $onedirInfo['total_bytes'],
+                $minSupported
+            );
+        }
+
         return response()->json([
             'success' => true,
             'data' => [
@@ -1262,6 +1285,7 @@ class AgentController extends Controller
                 'sha256' => $sha256,
                 'release_notes' => "v{$latest}: Latest EazyPrynt Windows Print Agent.",
                 'manifest' => $manifest,
+                'delta_manifest' => $deltaManifest,
                 'public_keys' => $crypto->publicVerificationKeys(),
             ],
         ]);

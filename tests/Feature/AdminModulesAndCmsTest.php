@@ -362,6 +362,65 @@ class AdminModulesAndCmsTest extends TestCase
         @unlink($tempDest);
     }
 
+    public function test_admin_auto_sync_extracts_onedir_delta_zip_safely(): void
+    {
+        $fakeExe = str_repeat('MZ', 1024);
+        $tempZipPath = storage_path('framework/testing/fake-onedir.zip');
+        @unlink($tempZipPath);
+        @mkdir(dirname($tempZipPath), 0755, true);
+
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($tempZipPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) === true);
+        $manifestJson = json_encode([
+            'version' => '1.1.5',
+            'total_files' => 1,
+            'total_bytes' => strlen($fakeExe),
+            'files' => [
+                ['path' => 'EazyPrynt-Agent.exe', 'size' => strlen($fakeExe), 'sha256' => hash('sha256', $fakeExe)],
+            ],
+        ]);
+        $zip->addFromString('EazyPrynt-Agent.exe', $fakeExe);
+        $zip->addFromString('onedir-manifest.json', (string) $manifestJson);
+        $zip->close();
+        $zipBytes = (string) file_get_contents($tempZipPath);
+
+        Http::fake([
+            'https://api.github.com/repos/sonusagarcse/prinkaro/releases/latest' => Http::response([
+                'tag_name' => 'v1.1.5',
+                'assets' => [
+                    [
+                        'name' => 'EazyPrynt-Agent-Setup-v1.1.5.exe',
+                        'browser_download_url' => 'https://objects.githubusercontent.com/fake/EazyPrynt-Agent-Setup-v1.1.5.exe',
+                    ],
+                    [
+                        'name' => 'EazyPrynt-Agent-v1.1.5-onedir.zip',
+                        'browser_download_url' => 'https://objects.githubusercontent.com/fake/EazyPrynt-Agent-v1.1.5-onedir.zip',
+                    ],
+                ],
+            ], 200),
+            'https://objects.githubusercontent.com/fake/EazyPrynt-Agent-Setup-v1.1.5.exe' => Http::response($fakeExe, 200),
+            'https://objects.githubusercontent.com/fake/EazyPrynt-Agent-v1.1.5-onedir.zip' => Http::response($zipBytes, 200),
+        ]);
+
+        $tempExeDest = storage_path('framework/testing/EazyPrynt-Setup-test.exe');
+        $tempOnedir = storage_path('framework/testing/EazyPrynt-Onedir-test');
+        @unlink($tempExeDest);
+
+        $res = app(\App\Services\AgentReleaseSyncService::class)->syncFromGitHub(true, $tempExeDest, $tempOnedir);
+
+        $this->assertTrue($res['updated']);
+        $this->assertTrue($res['delta_synced']);
+        $this->assertSame('1.1.5', $res['version']);
+        $this->assertFileExists($tempOnedir . DIRECTORY_SEPARATOR . 'onedir-manifest.json');
+        $this->assertFileExists($tempOnedir . DIRECTORY_SEPARATOR . 'EazyPrynt-Agent.exe');
+
+        @unlink($tempZipPath);
+        @unlink($tempExeDest);
+        @unlink($tempOnedir . DIRECTORY_SEPARATOR . 'onedir-manifest.json');
+        @unlink($tempOnedir . DIRECTORY_SEPARATOR . 'EazyPrynt-Agent.exe');
+        @rmdir($tempOnedir);
+    }
+
     public function test_admin_can_run_database_migrations_from_admin_panel(): void
     {
         $admin = $this->createSuperAdmin();

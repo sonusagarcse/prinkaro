@@ -410,6 +410,7 @@ class CashOrderService
                         'pages_count' => $orderItem->pages_count,
                         'copies' => $orderItem->copies,
                         'configuration' => [
+                            'print_category' => $settings?->print_category ?? 'pdf',
                             'paper_size' => $settings?->paper_size ?? 'A4',
                             'print_mode' => $settings?->print_mode ?? 'bw',
                             'print_side' => $settings?->print_side ?? 'single',

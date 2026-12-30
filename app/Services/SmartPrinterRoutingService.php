@@ -67,6 +67,45 @@ class SmartPrinterRoutingService
                 ->lockForUpdate()
                 ->get();
 
+            // Strict dedicated Passport Photo printer lock: NEVER fall back to another printer
+            $dedicatedPassportPrinterId = $this->resolveDedicatedPassportPrinterId($shop, $config, $lockedJob->printer_id);
+            if ($dedicatedPassportPrinterId !== null) {
+                $dedicated = $printers->firstWhere('id', $dedicatedPassportPrinterId);
+                if ($dedicated && $this->isPrinterEligible($dedicated, $config, null)) {
+                    $this->assignPrinter(
+                        $shop,
+                        $lockedJob,
+                        $dedicated,
+                        'passport_dedicated',
+                        0.0,
+                        "Dedicated Passport Photo printer '{$dedicated->name}' selected (fallback disabled).",
+                        false
+                    );
+                    return $dedicated;
+                }
+
+                $lockedJob->update([
+                    'printer_id' => $dedicated ? $dedicated->id : $dedicatedPassportPrinterId,
+                    'waiting_for_printer' => true,
+                ]);
+                $this->recordHistory(
+                    $shop,
+                    $lockedJob,
+                    null,
+                    'passport_dedicated',
+                    null,
+                    'Dedicated Passport Photo printer is offline/unavailable (fallback blocked).',
+                    false
+                );
+                $this->notifyOwner(
+                    $shop,
+                    'routing.passport_printer_offline',
+                    'Passport Printer Offline',
+                    "Passport job {$lockedJob->job_uid} is waiting because the dedicated Passport Printer is offline. Fallback to other printers is blocked."
+                );
+                return null;
+            }
+
             $eligible = $this->filterEligiblePrinters($printers, $config, $excludePrinterId);
 
             if ($eligible->isEmpty()) {
@@ -150,6 +189,27 @@ class SmartPrinterRoutingService
             return null;
         }
 
+        $shop = Shop::with('settings')->find($job->shop_id);
+        $config = $job->configuration ?? [];
+        if ($shop && $this->resolveDedicatedPassportPrinterId($shop, $config, $job->printer_id) !== null) {
+            $job->update([
+                'waiting_for_printer' => true,
+            ]);
+            PrintJobLog::create([
+                'print_job_id' => $job->id,
+                'status' => PrintJob::STATUS_QUEUED,
+                'message' => "Automatic fallback blocked: Passport Photo job is locked to its dedicated printer ({$reason}).",
+                'created_at' => now(),
+            ]);
+            $this->notifyOwner(
+                $shop,
+                'routing.passport_printer_offline',
+                'Passport Printer Offline',
+                "Passport job {$job->job_uid} stayed queued because fallback to another printer is disabled."
+            );
+            return null;
+        }
+
         $failedPrinterId = $job->printer_id;
         $job->update([
             'printer_id' => null,
@@ -167,7 +227,26 @@ class SmartPrinterRoutingService
     }
 
     /**
+     * Resolve the pinned dedicated Passport Photo printer ID for a passport job, if configured.
+     */
+    public function resolveDedicatedPassportPrinterId(Shop $shop, array $config, ?int $jobPrinterId = null): ?int
+    {
+        if (($config['print_category'] ?? 'pdf') !== 'passport_photo') {
+            return null;
+        }
+
+        $shop->loadMissing('settings');
+        $configuredId = (int) ($shop->settings?->effectivePassportConfig()['passport_printer_id'] ?? 0);
+        if ($configuredId > 0) {
+            return $configuredId;
+        }
+
+        return ($jobPrinterId && $jobPrinterId > 0) ? $jobPrinterId : null;
+    }
+
+    /**
      * Check whether the shop currently has at least one enabled online printer compatible with the job config.
+     * For Passport Photo jobs with a dedicated printer configured, checks ONLY that dedicated printer.
      * Shops with zero enabled printers yet return true so initial onboarding/testing flows remain unblocked.
      */
     public function hasCompatibleOnlinePrinter(Shop $shop, array $config): bool
@@ -179,6 +258,16 @@ class SmartPrinterRoutingService
 
         if ($enabledPrinters->isEmpty()) {
             return true;
+        }
+
+        $dedicatedPassportId = $this->resolveDedicatedPassportPrinterId(
+            $shop,
+            $config,
+            isset($config['printer_id']) ? (int) $config['printer_id'] : null
+        );
+        if ($dedicatedPassportId !== null) {
+            $dedicated = $enabledPrinters->firstWhere('id', $dedicatedPassportId);
+            return $dedicated ? $this->isPrinterEligible($dedicated, $config) : false;
         }
 
         return $enabledPrinters->contains(fn (Printer $p) => $this->isPrinterEligible($p, $config));

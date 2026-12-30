@@ -649,6 +649,7 @@ class PaymentService
                         'pages_count' => $item->pages_count,
                         'copies' => $item->copies,
                         'configuration' => [
+                            'print_category' => $settings?->print_category ?? 'pdf',
                             'paper_size' => $settings?->paper_size ?? 'A4',
                             'print_mode' => $settings?->print_mode ?? 'bw',
                             'print_side' => $settings?->print_side ?? 'single',

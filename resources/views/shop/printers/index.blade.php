@@ -34,7 +34,14 @@
                                 <td class="fw-semibold">
                                     {{ $printer->name }}
                                     @if($printer->is_default)<span class="badge bg-primary ms-1">Default</span>@endif
-                                    <div class="text-muted fw-normal" style="font-size: 0.75rem;">{{ $printer->driver_name ?? 'Windows Driver' }}</div>
+                                    <div class="text-muted fw-normal" style="font-size: 0.75rem;">
+                                        {{ $printer->driver_name ?? 'Windows Driver' }}
+                                        @if($printer->printAgent)
+                                            <span class="badge bg-light text-dark border ms-1" style="font-size: 0.65rem;" title="Connected Windows PC / Agent">
+                                                <i class="bi bi-pc-display me-1"></i>{{ $printer->printAgent->name }}
+                                            </span>
+                                        @endif
+                                    </div>
                                     @php
                                         $modeAssign = $printer->capabilities?->modeAssignment() ?? 'bw_only';
                                     @endphp

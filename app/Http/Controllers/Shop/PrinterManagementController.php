@@ -22,7 +22,7 @@ class PrinterManagementController extends Controller
         $shop = $request->attributes->get('current_shop');
         Gate::authorize('manageStaff', $shop);
 
-        $printers = $shop->printers()->with('capabilities')->orderByDesc('is_enabled')->orderBy('name')->get();
+        $printers = $shop->printers()->with(['capabilities', 'printAgent'])->orderByDesc('is_enabled')->orderBy('name')->get();
         $agents = $shop->printAgents()->latest('last_heartbeat_at')->get();
         $license = License::where('shop_id', $shop->id)->latest()->first();
 

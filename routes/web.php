@@ -138,6 +138,54 @@ Route::get('/download/print-agent', function () {
     ]);
 })->name('agent.download');
 
+Route::get('/download/print-agent/delta-manifest', function () {
+    $info = \App\Services\AgentReleaseSyncService::loadOnedirManifest();
+    if ($info === null || !is_file($info['raw_path'])) {
+        abort(404, 'Delta update manifest is not available on this server.');
+    }
+
+    return response()->file($info['raw_path'], [
+        'Content-Type' => 'application/json',
+        'X-Content-Type-Options' => 'nosniff',
+        'Cache-Control' => 'no-cache, must-revalidate',
+    ]);
+})->middleware('throttle:60,1')->name('agent.delta.manifest');
+
+Route::get('/download/print-agent/file', function (\Illuminate\Http\Request $request) {
+    $relPath = str_replace('\\', '/', trim((string) $request->query('path', '')));
+    if ($relPath === '' || str_contains($relPath, '..') || str_starts_with($relPath, '/') || str_contains($relPath, "\0")) {
+        abort(400, 'Invalid file path.');
+    }
+
+    $info = \App\Services\AgentReleaseSyncService::loadOnedirManifest();
+    if ($info === null) {
+        abort(404, 'Delta bundle not available.');
+    }
+
+    $allowed = false;
+    foreach ($info['files'] as $entry) {
+        if (isset($entry['path']) && str_replace('\\', '/', (string) $entry['path']) === $relPath) {
+            $allowed = true;
+            break;
+        }
+    }
+    if (!$allowed) {
+        abort(404, 'Requested file is not part of the signed release manifest.');
+    }
+
+    $baseDir = realpath(\App\Services\AgentReleaseSyncService::resolveOnedirDir());
+    $fullPath = $baseDir ? realpath($baseDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relPath)) : false;
+    if (!$baseDir || !$fullPath || !str_starts_with($fullPath, $baseDir . DIRECTORY_SEPARATOR) || !is_file($fullPath)) {
+        abort(404, 'Release file not found.');
+    }
+
+    return response()->file($fullPath, [
+        'Content-Type' => 'application/octet-stream',
+        'X-Content-Type-Options' => 'nosniff',
+        'Cache-Control' => 'public, max-age=86400',
+    ]);
+})->middleware('throttle:600,1')->name('agent.delta.file');
+
 Route::get('/download/shop-app', function () {
     return view('public.download-shop-app');
 })->name('shop-app.page');

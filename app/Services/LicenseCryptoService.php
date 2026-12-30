@@ -370,6 +370,37 @@ class LicenseCryptoService
     }
 
     /**
+     * Sign the compact onedir delta manifest envelope so --onedir agents only download changed files.
+     *
+     * @return array<string, mixed>
+     */
+    public function signDeltaManifest(
+        string $version,
+        string $manifestUrl,
+        string $manifestSha256,
+        string $fileBaseUrl,
+        int $totalFiles,
+        int $totalBytes,
+        string $minSupportedVersion = '1.0.0'
+    ): array {
+        $payload = [
+            'version' => $version,
+            'manifest_url' => $manifestUrl,
+            'manifest_sha256' => $manifestSha256,
+            'file_base_url' => $fileBaseUrl,
+            'total_files' => $totalFiles,
+            'total_bytes' => $totalBytes,
+            'min_supported_version' => $minSupportedVersion,
+            'issued_at' => now()->utc()->toIso8601String(),
+            'signing_key_id' => $this->activeSigningKeyId(),
+        ];
+
+        $payload['signature'] = $this->signCanonical($payload);
+
+        return $payload;
+    }
+
+    /**
      * Generate a single-use cryptographic challenge bound to a device & action.
      *
      * @return array{challenge_id: string, challenge: string, expires_at: string}

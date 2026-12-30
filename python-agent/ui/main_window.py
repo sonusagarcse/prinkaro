@@ -36,7 +36,15 @@ from PySide6.QtWidgets import (
 from api_client import DownloadCancelledError
 from config import APP_VERSION, create_desktop_shortcut, get_app_data_dir, get_resource_path, is_allowed_server_url, mask_license_key, set_windows_autostart
 from ui.update_dialog import UpdateProgressDialog
-from updater import apply_update_and_restart, download_and_verify_update, is_newer_version, verify_update_manifest
+from updater import (
+    apply_delta_update_and_restart,
+    apply_update_and_restart,
+    download_and_verify_delta_update,
+    download_and_verify_update,
+    is_newer_version,
+    is_onedir_install,
+    verify_update_manifest,
+)
 from voice_alert import HindiVoiceNotifier
 
 
@@ -137,6 +145,26 @@ class UpdateDownloadThread(QThread):
 
     def run(self) -> None:
         try:
+            # Option 2: Prefer changed-files delta update when running as --onedir and server offers a signed delta_manifest
+            if is_onedir_install() and isinstance(self.ver_data.get("delta_manifest"), dict):
+                try:
+                    delta_plan = download_and_verify_delta_update(
+                        self.api,
+                        self.ver_data,
+                        trusted_public_keys=self.trusted_public_keys,
+                        progress_callback=lambda dl, total: self.progress.emit(int(dl), int(total)),
+                        stage_callback=lambda st: self.stage.emit(str(st)),
+                        cancel_check=self._cancel_event.is_set,
+                    )
+                    if delta_plan is not None:
+                        self.downloaded.emit(str(delta_plan))
+                        return
+                except DownloadCancelledError:
+                    raise
+                except Exception:
+                    # Fall back cleanly to full EXE download if delta manifest is unavailable/incompatible
+                    pass
+
             new_exe = download_and_verify_update(
                 self.api,
                 self.ver_data,
@@ -150,6 +178,42 @@ class UpdateDownloadThread(QThread):
             self.cancelled.emit()
         except Exception as exc:
             self.failed.emit(str(exc))
+
+
+class SyncPrintersThread(QThread):
+    succeeded = Signal(list, int, int, str)
+    failed = Signal(str, list)
+
+    def __init__(self, api, config, license_mgr, printer_mgr, device_mgr):
+        super().__init__()
+        self.api = api
+        self.config = config
+        self.license_mgr = license_mgr
+        self.printer_mgr = printer_mgr
+        self.device_mgr = device_mgr
+
+    def run(self) -> None:
+        printers_objs = self.printer_mgr.list_printers(
+            skip_virtual=bool(getattr(self.config, "skip_virtual_printers", True))
+        )
+        payload = [p.to_api_dict() for p in printers_objs]
+        if not self.license_mgr.is_activated():
+            self.failed.emit("Device is not activated yet. Activate license first to sync printers to the portal.", payload)
+            return
+        try:
+            res = self.api.connect_agent(
+                agent_name=self.config.device_name or self.config.device_uid,
+                version=APP_VERSION,
+                system_info=self.device_mgr.get_system_metrics(),
+                printers=payload,
+            )
+            data = (res or {}).get("data") or {}
+            synced_cnt = int(data.get("printers_synced", len(payload)))
+            max_printers = int(data.get("max_printers", 0) or 0)
+            msg = str((res or {}).get("message") or "Printers synced with portal.")
+            self.succeeded.emit(payload, synced_cnt, max_printers, msg)
+        except Exception as exc:
+            self.failed.emit(str(exc), payload)
 
 
 class CashApproveThread(QThread):
@@ -679,10 +743,15 @@ class MainWindow(QMainWindow):
         self.test_print_btn = QPushButton("Print Test Page")
         self.test_print_btn.setObjectName("SecondaryBtn")
         self.test_print_btn.clicked.connect(self._print_test_page)
+        self.sync_printers_btn = QPushButton("Sync Printers")
+        self.sync_printers_btn.setObjectName("PrimaryBtn")
+        self.sync_printers_btn.setToolTip("Rescan Windows printers and push any missing printer to the portal")
+        self.sync_printers_btn.clicked.connect(self._sync_printers_now)
         row.addWidget(QLabel("Fallback Printer:"))
         row.addWidget(self.default_printer_combo, 1)
         row.addWidget(save_btn)
         row.addWidget(self.test_print_btn)
+        row.addWidget(self.sync_printers_btn)
         layout.addLayout(row)
 
         self.skip_virtual_cb = QCheckBox("Skip Virtual Printers (PDF, XPS, OneNote, Fax)")
@@ -1128,7 +1197,9 @@ class MainWindow(QMainWindow):
 
         def _apply_now() -> None:
             try:
-                if apply_update_and_restart(new_exe):
+                is_delta = new_exe.name == "delta-plan.json"
+                applied = apply_delta_update_and_restart(new_exe) if is_delta else apply_update_and_restart(new_exe)
+                if applied:
                     if dlg:
                         dlg._installing = False
                         dlg._finished = True
@@ -1167,9 +1238,41 @@ class MainWindow(QMainWindow):
 
     def _toggle_skip_virtual(self, checked: bool) -> None:
         self.config.skip_virtual_printers = bool(checked)
-        save_config(self.config)
+        self.config.save()
         self._on_log("Virtual printers hidden." if checked else "Virtual printers shown.")
-        self.worker.force_sync()
+        self.worker.trigger_sync()
+
+    def _sync_printers_now(self) -> None:
+        if getattr(self, "_sync_printers_thread", None) and self._sync_printers_thread.isRunning():
+            return
+        self.sync_printers_btn.setEnabled(False)
+        self.sync_printers_btn.setText("Syncing...")
+        self._on_log("Rescanning Windows printers & syncing with portal...")
+        self._sync_printers_thread = SyncPrintersThread(
+            self.api, self.config, self.license_mgr, self.printer_mgr, self.worker.device_mgr
+        )
+        self._sync_printers_thread.succeeded.connect(self._on_sync_printers_done)
+        self._sync_printers_thread.failed.connect(self._on_sync_printers_failed)
+        self._sync_printers_thread.start()
+
+    def _on_sync_printers_done(self, printers: list, synced_cnt: int, max_printers: int, msg: str) -> None:
+        self.sync_printers_btn.setEnabled(True)
+        self.sync_printers_btn.setText("Sync Printers")
+        self._on_printers(printers)
+        self.worker.trigger_sync()
+        summary = f"Detected {len(printers)} Windows printer(s). Synced {synced_cnt} printer(s) with the portal."
+        if max_printers > 0 and len(printers) > max_printers:
+            summary += f"\n\nNote: Your plan allows {max_printers} enabled printer(s). Disable unused ones on the portal if a new printer appears disabled."
+        self._on_log(summary.replace("\n\n", " "))
+        QMessageBox.information(self, "Printers Synced", summary)
+
+    def _on_sync_printers_failed(self, err: str, printers: list) -> None:
+        self.sync_printers_btn.setEnabled(True)
+        self.sync_printers_btn.setText("Sync Printers")
+        if printers:
+            self._on_printers(printers)
+        self._on_log(f"Printer sync failed: {err}")
+        QMessageBox.warning(self, "Sync Printers Failed", err)
 
     def _toggle_cash_sound(self, checked: bool) -> None:
         self.config.cash_sound_enabled = bool(checked)

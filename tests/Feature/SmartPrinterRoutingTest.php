@@ -302,4 +302,123 @@ class SmartPrinterRoutingTest extends TestCase
         $routed = $routing->routeJob($colorJob);
         $this->assertSame($colorPrinter->id, $routed?->id);
     }
+
+    public function test_dedicated_passport_printer_never_falls_back_to_other_printers(): void
+    {
+        $ownerRole = Role::where('slug', Role::SHOP_OWNER)->firstOrFail();
+        $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+        $shop = Shop::create([
+            'owner_id' => $owner->id,
+            'name' => 'Passport Lock Shop',
+            'mobile' => '9111222334',
+            'address' => 'Main Road',
+            'city' => 'Patna',
+            'district' => 'Patna',
+            'state' => 'Bihar',
+            'pin_code' => '800001',
+            'status' => Shop::STATUS_ACTIVE,
+            'qr_enabled' => true,
+        ]);
+
+        $passportPrinter = Printer::create([
+            'shop_id' => $shop->id,
+            'name' => 'Epson Passport (Copy 1)',
+            'status' => Printer::STATUS_ONLINE,
+            'is_enabled' => true,
+        ]);
+        PrinterCapability::create([
+            'printer_id' => $passportPrinter->id,
+            'supports_color' => true,
+            'supports_bw' => false,
+            'supports_duplex' => false,
+            'supported_paper_sizes' => ['A4', '4x6'],
+        ]);
+
+        $otherColorPrinter = Printer::create([
+            'shop_id' => $shop->id,
+            'name' => 'Canon Color Normal',
+            'status' => Printer::STATUS_ONLINE,
+            'is_enabled' => true,
+        ]);
+        PrinterCapability::create([
+            'printer_id' => $otherColorPrinter->id,
+            'supports_color' => true,
+            'supports_bw' => true,
+            'supports_duplex' => false,
+            'supported_paper_sizes' => ['A4', '4x6'],
+        ]);
+
+        $settings = \App\Models\ShopSetting::firstOrCreate(['shop_id' => $shop->id]);
+        $pCfg = $settings->effectivePassportConfig();
+        $pCfg['passport_printer_id'] = $passportPrinter->id;
+        $settings->update(['passport_config' => $pCfg]);
+
+        PrinterRoutingSetting::updateOrCreate(
+            ['shop_id' => $shop->id],
+            ['routing_mode' => PrinterRoutingSetting::MODE_HYBRID, 'fallback_enabled' => true]
+        );
+
+        $doc = Document::create([
+            'shop_id' => $shop->id,
+            'original_name' => 'passport.png',
+            'stored_name' => 'passport.png',
+            'stored_path' => 'private/passport.png',
+            'mime_type' => 'image/png',
+            'file_size_bytes' => 100,
+            'page_count' => 1,
+            'file_hash' => hash('sha256', 'pp'),
+            'status' => 'processed',
+        ]);
+        $order = Order::create([
+            'order_number' => 'PK-PP-1',
+            'shop_id' => $shop->id,
+            'subtotal' => 20,
+            'total_amount' => 20,
+            'status' => 'paid',
+            'payment_status' => 'paid',
+        ]);
+
+        $routing = app(SmartPrinterRoutingService::class);
+        $ppConfig = ['print_category' => 'passport_photo', 'paper_size' => '4x6', 'print_mode' => 'color', 'print_side' => 'single'];
+
+        // 1. Online: routes strictly to dedicated passport printer even in hybrid mode
+        $this->assertTrue($routing->hasCompatibleOnlinePrinter($shop, $ppConfig));
+        $job = PrintJob::create([
+            'job_uid' => 'PJ-PP-LOCK-1',
+            'shop_id' => $shop->id,
+            'order_id' => $order->id,
+            'document_id' => $doc->id,
+            'printer_id' => $passportPrinter->id,
+            'status' => PrintJob::STATUS_QUEUED,
+            'pages_count' => 1,
+            'copies' => 1,
+            'configuration' => $ppConfig,
+        ]);
+        $selected = $routing->routeJob($job);
+        $this->assertSame($passportPrinter->id, $selected?->id);
+
+        // 2. Offline: MUST NOT fall back to the other online color printer
+        $passportPrinter->update(['status' => Printer::STATUS_OFFLINE]);
+        $this->assertFalse($routing->hasCompatibleOnlinePrinter($shop, $ppConfig));
+
+        $fallbackResult = $routing->reassignWithFallback($job->fresh(), 'Passport printer offline');
+        $this->assertNull($fallbackResult);
+        $this->assertSame($passportPrinter->id, $job->fresh()->printer_id);
+        $this->assertTrue((bool) $job->fresh()->waiting_for_printer);
+
+        // Fresh routing while offline also keeps job locked and waiting
+        $job2 = PrintJob::create([
+            'job_uid' => 'PJ-PP-LOCK-2',
+            'shop_id' => $shop->id,
+            'order_id' => $order->id,
+            'document_id' => $doc->id,
+            'status' => PrintJob::STATUS_QUEUED,
+            'pages_count' => 1,
+            'copies' => 1,
+            'configuration' => $ppConfig,
+        ]);
+        $this->assertNull($routing->routeJob($job2));
+        $this->assertSame($passportPrinter->id, $job2->fresh()->printer_id);
+        $this->assertTrue((bool) $job2->fresh()->waiting_for_printer);
+    }
 }

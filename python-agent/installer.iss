@@ -1,31 +1,25 @@
+; Inno Setup script for EazyPrynt Agent v1.1.4
 [Setup]
-AppName=PrintKaro Agent
-AppVersion=1.1.0
-AppPublisher=PrintKaro
-DefaultDirName={localappdata}\Programs\PrintKaro Agent
-PrivilegesRequired=lowest
-DefaultGroupName=PrintKaro Agent
+AppName=EazyPrynt Agent
+AppVersion=1.1.4
+AppPublisher=EazyPrynt
+DefaultDirName={localappdata}\Programs\EazyPrynt Agent
+DefaultGroupName=EazyPrynt Agent
 OutputDir=dist
-OutputBaseFilename=PrintKaro-Agent-Setup
+OutputBaseFilename=EazyPrynt-Agent-Setup-v1.1.4
 Compression=lzma
 SolidCompression=yes
-ArchitecturesInstallIn64BitMode=x64compatible
-UninstallDisplayIcon={app}\PrintKaro-Agent.exe
-
-[Tasks]
-Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"
-Name: "autostart"; Description: "Start PrintKaro Agent automatically with Windows"; GroupDescription: "Startup:"
+PrivilegesRequired=lowest
+SetupIconFile=assets\printkaro.ico
+UninstallDisplayIcon={app}\EazyPrynt-Agent.exe
 
 [Files]
-Source: "dist\PrintKaro-Agent.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist\EazyPrynt-Agent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\PrintKaro Agent"; Filename: "{app}\PrintKaro-Agent.exe"
-Name: "{group}\Uninstall PrintKaro Agent"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\PrintKaro Agent"; Filename: "{app}\PrintKaro-Agent.exe"; Tasks: desktopicon
-
-[Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "PrintKaroAgent"; ValueData: """{app}\PrintKaro-Agent.exe"""; Flags: uninsdeletevalue; Tasks: autostart
+Name: "{group}\EazyPrynt Agent"; Filename: "{app}\EazyPrynt-Agent.exe"
+Name: "{autodesktop}\EazyPrynt Agent"; Filename: "{app}\EazyPrynt-Agent.exe"
+Name: "{userstartup}\EazyPrynt Agent"; Filename: "{app}\EazyPrynt-Agent.exe"; Parameters: "--tray"
 
 [Run]
-Filename: "{app}\PrintKaro-Agent.exe"; Description: "Launch PrintKaro Agent"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\EazyPrynt-Agent.exe"; Description: "Launch EazyPrynt Agent"; Flags: nowait postinstall skipifsilent

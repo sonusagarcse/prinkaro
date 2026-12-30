@@ -1,0 +1,104 @@
+name: Build & Release EazyPrynt Agent
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag (e.g. v1.1.5) — leave empty to read APP_VERSION from config.py'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-agent:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'python-agent/requirements.txt'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r python-agent/requirements.txt
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $isccDir = "C:\Program Files (x86)\Inno Setup 6"
+          if (Test-Path "$isccDir\ISCC.exe") {
+            Add-Content -Path $env:GITHUB_PATH -Value $isccDir
+          }
+
+      - name: Resolve and validate agent version
+        id: version
+        shell: pwsh
+        run: |
+          $appVer = python -c "import sys; sys.path.insert(0, 'python-agent'); import config; print(config.APP_VERSION)"
+          $appVer = $appVer.Trim()
+          if ($env:GITHUB_EVENT_NAME -eq "push" -and $env:GITHUB_REF -like "refs/tags/v*") {
+            $tag = $env:GITHUB_REF_NAME
+            $tagVer = $tag.TrimStart("v", "V")
+            if ($tagVer -ne $appVer) {
+              Write-Error "Tag version ($tagVer) does not match python-agent/config.py APP_VERSION ($appVer). Update APP_VERSION before tagging."
+              exit 1
+            }
+          } elseif ("${{ inputs.tag_name }}" -ne "") {
+            $tag = "${{ inputs.tag_name }}".Trim()
+          } else {
+            $tag = "v$appVer"
+          }
+          Write-Output "version=$appVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Output "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Building EazyPrynt Agent $tag (APP_VERSION=$appVer)"
+
+      - name: Run Python syntax & updater checks
+        shell: pwsh
+        run: |
+          python -m py_compile python-agent/config.py python-agent/updater.py python-agent/build.py python-agent/agent_worker.py python-agent/ui/main_window.py
+          python -c "import sys; sys.path.insert(0, 'python-agent'); import updater; assert updater._is_safe_rel_path('_internal/lib.dll'); assert not updater._is_safe_rel_path('../evil.exe'); print('Checks OK')"
+
+      - name: Build onedir bundle, delta manifest ZIP & Inno Setup installer
+        shell: pwsh
+        run: |
+          python python-agent/build.py --onedir --installer
+
+      - name: Verify release artifacts exist
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.version.outputs.version }}"
+          $setupExe = "python-agent/dist/EazyPrynt-Agent-Setup-v$ver.exe"
+          $onedirZip = "python-agent/dist/EazyPrynt-Agent-v$ver-onedir.zip"
+          if (-not (Test-Path $setupExe)) {
+            Write-Error "Missing Inno Setup installer: $setupExe"
+            exit 1
+          }
+          if (-not (Test-Path $onedirZip)) {
+            Write-Error "Missing delta bundle ZIP: $onedirZip"
+            exit 1
+          }
+          Get-Item $setupExe, $onedirZip | Format-Table Name, Length
+          Get-FileHash $setupExe, $onedirZip -Algorithm SHA256 | Format-Table Algorithm, Hash, Path
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: EazyPrynt Agent ${{ steps.version.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            python-agent/dist/EazyPrynt-Agent-Setup-v${{ steps.version.outputs.version }}.exe
+            python-agent/dist/EazyPrynt-Agent-v${{ steps.version.outputs.version }}-onedir.zip

@@ -1,11 +1,54 @@
 import argparse
+import hashlib
+import json
 import os
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 from config import APP_VERSION
+
+
+def generate_onedir_manifest_and_zip(onedir_path: Path, version: str) -> tuple[Path, Path]:
+    """Generate SHA-256 delta manifest JSON inside dist/EazyPrynt-Agent/ and a single uploadable ZIP."""
+    files_list = []
+    total_bytes = 0
+    for fpath in sorted(onedir_path.rglob("*")):
+        if not fpath.is_file():
+            continue
+        rel = fpath.relative_to(onedir_path).as_posix()
+        if rel == "onedir-manifest.json":
+            continue
+        size = fpath.stat().st_size
+        sha = hashlib.sha256()
+        with open(fpath, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                sha.update(chunk)
+        files_list.append({
+            "path": rel,
+            "size": size,
+            "sha256": sha.hexdigest().lower(),
+        })
+        total_bytes += size
+
+    manifest = {
+        "version": version,
+        "total_files": len(files_list),
+        "total_bytes": total_bytes,
+        "files": files_list,
+    }
+    manifest_path = onedir_path / "onedir-manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+    zip_path = onedir_path.parent / f"EazyPrynt-Agent-v{version}-onedir.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for entry in files_list:
+            zf.write(onedir_path / entry["path"], arcname=entry["path"])
+        zf.write(manifest_path, arcname="onedir-manifest.json")
+
+    return manifest_path, zip_path
 
 
 def write_inno_setup_script(root: Path, version: str) -> Path:
@@ -116,12 +159,30 @@ def build(onedir: bool = False, with_installer: bool = False) -> None:
     sign_binary_if_configured(out_exe)
     print(f"Build complete ({mode_flag}): {out_exe}")
 
+    if onedir:
+        manifest_path, zip_path = generate_onedir_manifest_and_zip(root / "dist" / "EazyPrynt-Agent", APP_VERSION)
+        print(f"Generated delta manifest: {manifest_path}")
+        print(f"Generated onedir bundle ZIP: {zip_path}")
+
     if with_installer or onedir:
         iss = write_inno_setup_script(root, APP_VERSION)
         print(f"Generated Inno Setup script: {iss}")
-        iscc = shutil.which("ISCC")
+        iscc = shutil.which("ISCC") or next(
+            (
+                str(p)
+                for p in (
+                    Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Inno Setup 6" / "ISCC.exe",
+                    Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Inno Setup 6" / "ISCC.exe",
+                    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
+                )
+                if p.is_file()
+            ),
+            None,
+        )
         if with_installer and iscc:
             subprocess.check_call([iscc, str(iss)], cwd=str(root))
+        elif with_installer:
+            raise RuntimeError("Inno Setup compiler (ISCC.exe) not found. Install Inno Setup 6 to build Setup.exe.")
 
 
 if __name__ == "__main__":
