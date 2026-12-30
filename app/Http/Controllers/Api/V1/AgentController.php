@@ -75,8 +75,9 @@ class AgentController extends Controller
         $syncedPrinters = [];
         $maxPrinters = (int) $license->max_printers;
 
-        DB::transaction(function () use ($shop, $agent, $validated, $maxPrinters, &$syncedPrinters): void {
-            $enabledCount = Printer::where('shop_id', $shop->id)
+        $pooledShopIds = app(\App\Services\PlanQuotaService::class)->pooledShopIdsForShop($shop, $license);
+        DB::transaction(function () use ($shop, $agent, $validated, $maxPrinters, $pooledShopIds, &$syncedPrinters): void {
+            $enabledCount = Printer::whereIn('shop_id', $pooledShopIds)
                 ->where('is_enabled', true)
                 ->lockForUpdate()
                 ->count();

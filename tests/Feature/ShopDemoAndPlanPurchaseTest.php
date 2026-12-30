@@ -381,4 +381,224 @@ class ShopDemoAndPlanPurchaseTest extends TestCase
         $this->artisan('licenses:security-maintenance')->assertExitCode(0);
         $this->assertSame(License::STATUS_ACTIVE, $monthlyLicense->fresh()->status);
     }
+
+    public function test_branch_inherits_main_shop_plan_and_only_main_shop_can_purchase_or_renew(): void
+    {
+        $ownerRole = Role::where('slug', Role::SHOP_OWNER)->firstOrFail();
+        $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+        $mainShop = Shop::create([
+            'owner_id' => $owner->id,
+            'name' => 'Main HQ Shop',
+            'mobile' => '9876500001',
+            'email' => 'main@shop.in',
+            'address' => 'Main Road',
+            'city' => 'Patna',
+            'district' => 'Patna',
+            'state' => 'Bihar',
+            'pin_code' => '800001',
+            'status' => Shop::STATUS_ACTIVE,
+        ]);
+        ShopSetting::create(['shop_id' => $mainShop->id]);
+        $owner->forceFill(['current_shop_id' => $mainShop->id])->save();
+
+        $biz = LicensePlan::where('slug', 'business')->firstOrFail();
+        $issued = app(\App\Services\LicenseService::class)->issueLicense($mainShop, $biz, 'monthly');
+        $mainLicense = $issued['license'];
+
+        // Create a branch shop under the same owner
+        $this->actingAs($owner)->post(route('shop.onboarding.store'), [
+            'name' => 'Branch 2 Shop',
+            'mobile' => '9876500002',
+            'email' => 'branch2@shop.in',
+            'address' => 'Station Road',
+            'city' => 'Gaya',
+            'district' => 'Gaya',
+            'state' => 'Bihar',
+            'pin_code' => '823001',
+        ])->assertRedirect();
+
+        $branchShop = Shop::where('name', 'Branch 2 Shop')->firstOrFail();
+        $quota = app(\App\Services\PlanQuotaService::class);
+
+        // Branch automatically gets its OWN separate conflict-free License & Activation Key synced to Main Shop
+        $this->assertTrue($quota->isBranchShop($branchShop));
+        $this->assertSame($mainShop->id, $quota->mainShopForOwner($branchShop)->id);
+        $branchLicense = $quota->activeLicenseForShop($branchShop);
+        $this->assertNotNull($branchLicense);
+        $this->assertSame($branchShop->id, (int) $branchLicense->shop_id);
+        $this->assertNotSame($mainLicense->id, $branchLicense->id);
+        $this->assertNotSame($mainLicense->license_code, $branchLicense->license_code);
+        $this->assertNotSame($mainLicense->decryptPlainKey(), $branchLicense->decryptPlainKey());
+        $this->assertSame($mainLicense->expires_at?->toDateTimeString(), $branchLicense->expires_at?->toDateTimeString());
+
+        // Calling ensureBranchLicense again keeps the EXACT SAME key (zero duplicate / zero key conflict!)
+        $recheckedBranchLicense = app(\App\Services\LicenseService::class)->ensureBranchLicense($branchShop);
+        $this->assertSame($branchLicense->id, $recheckedBranchLicense?->id);
+        $this->assertSame($branchLicense->license_code, $recheckedBranchLicense?->license_code);
+        $this->assertSame(1, License::where('shop_id', $branchShop->id)->count());
+
+        // Branch Plans page shows inherited plan + Switch to Main Shop, hides purchase cards
+        $this->actingAs($owner)
+            ->get(route('shop.plans.index'))
+            ->assertOk()
+            ->assertSee('Managed by Main Shop (Main HQ Shop)')
+            ->assertSee('Switch to Main Shop')
+            ->assertDontSee('purchase-plan-btn');
+
+        // Branch CANNOT purchase or claim demo directly
+        $this->actingAs($owner)
+            ->postJson(route('shop.plans.order'), [
+                'plan_id' => $biz->id,
+                'billing_cycle' => 'monthly',
+            ])
+            ->assertStatus(403)
+            ->assertJsonFragment(['success' => false]);
+
+        $this->actingAs($owner)
+            ->post(route('shop.plans.claim-demo'))
+            ->assertSessionHas('error');
+
+        // When Main Shop license expires, branch key AUTOMATICALLY expires too & blocks orders
+        $mainLicense->update(['expires_at' => now()->subDay()]);
+        app(\App\Services\LicenseService::class)->syncExpiredLicenses($mainShop->id);
+        $this->assertSame(License::STATUS_EXPIRED, $branchLicense->fresh()->status);
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        $quota->assertShopLicenseAllowsOrders($branchShop);
+    }
+
+    public function test_main_shop_and_branches_share_single_pooled_storage_orders_and_printers_quota(): void
+    {
+        $ownerRole = Role::where('slug', Role::SHOP_OWNER)->firstOrFail();
+        $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+        $mainShop = Shop::create([
+            'owner_id' => $owner->id,
+            'name' => 'Pool Main Shop',
+            'mobile' => '9876501111',
+            'email' => 'poolmain@shop.in',
+            'address' => 'Main Road',
+            'city' => 'Patna',
+            'district' => 'Patna',
+            'state' => 'Bihar',
+            'pin_code' => '800001',
+            'status' => Shop::STATUS_ACTIVE,
+        ]);
+        $branchShop = Shop::create([
+            'owner_id' => $owner->id,
+            'name' => 'Pool Branch Shop',
+            'mobile' => '9876502222',
+            'email' => 'poolbranch@shop.in',
+            'address' => 'Station Road',
+            'city' => 'Gaya',
+            'district' => 'Gaya',
+            'state' => 'Bihar',
+            'pin_code' => '823001',
+            'status' => Shop::STATUS_ACTIVE,
+        ]);
+        ShopSetting::create(['shop_id' => $mainShop->id]);
+        ShopSetting::create(['shop_id' => $branchShop->id]);
+
+        $biz = LicensePlan::where('slug', 'business')->firstOrFail();
+        $biz->update(['max_printers' => 2, 'max_storage_mb' => 10, 'max_monthly_orders' => 2]);
+        app(\App\Services\LicenseService::class)->issueLicense($mainShop, $biz, 'monthly');
+
+        $quota = app(\App\Services\PlanQuotaService::class);
+
+        // 1 printer on Main + 1 printer on Branch = 2/2 pooled -> 3rd printer blocked
+        \App\Models\Printer::create(['shop_id' => $mainShop->id, 'name' => 'Main P1', 'status' => 'online', 'is_enabled' => true]);
+        \App\Models\Printer::create(['shop_id' => $branchShop->id, 'name' => 'Branch P1', 'status' => 'online', 'is_enabled' => true]);
+
+        // 6 MB doc on Main + 3 MB doc on Branch = 9 MB / 10 MB pooled
+        \App\Models\Document::create([
+            'shop_id' => $mainShop->id, 'original_name' => 'm.pdf', 'stored_name' => 'm.pdf', 'stored_path' => 'p/m.pdf',
+            'mime_type' => 'application/pdf', 'file_size_bytes' => 6 * 1024 * 1024, 'page_count' => 1, 'file_hash' => hash('sha256', 'm'), 'status' => 'processed',
+        ]);
+        \App\Models\Document::create([
+            'shop_id' => $branchShop->id, 'original_name' => 'b.pdf', 'stored_name' => 'b.pdf', 'stored_path' => 'p/b.pdf',
+            'mime_type' => 'application/pdf', 'file_size_bytes' => 3 * 1024 * 1024, 'page_count' => 1, 'file_hash' => hash('sha256', 'b'), 'status' => 'processed',
+        ]);
+
+        // 1 order on Main + 1 order on Branch = 2/2 pooled orders
+        \App\Models\Order::create(['order_number' => 'POOL-M1', 'shop_id' => $mainShop->id, 'subtotal' => 10, 'total_amount' => 10, 'status' => 'paid', 'payment_status' => 'paid']);
+        \App\Models\Order::create(['order_number' => 'POOL-B1', 'shop_id' => $branchShop->id, 'subtotal' => 10, 'total_amount' => 10, 'status' => 'paid', 'payment_status' => 'paid']);
+
+        $summary = $quota->getUsageSummary($branchShop);
+        $this->assertTrue($summary['is_pooled']);
+        $this->assertSame(2, $summary['pooled_shops_count']);
+        $this->assertSame(2, $summary['printers_used']);
+        $this->assertSame(9.0, $summary['storage_used_mb']);
+        $this->assertSame(2, $summary['monthly_orders_used']);
+
+        // Pooled printer limit blocks enabling another printer on branch
+        $printerBlocked = false;
+        try {
+            $quota->assertCanEnablePrinter($branchShop);
+        } catch (\Illuminate\Validation\ValidationException) {
+            $printerBlocked = true;
+        }
+        $this->assertTrue($printerBlocked);
+
+        // Pooled storage limit blocks 2 MB upload on branch (9 + 2 > 10 MB)
+        $storageBlocked = false;
+        try {
+            $quota->assertCanStoreBytes($branchShop, 2 * 1024 * 1024);
+        } catch (\Illuminate\Validation\ValidationException) {
+            $storageBlocked = true;
+        }
+        $this->assertTrue($storageBlocked);
+
+        // Pooled monthly orders limit blocks a 3rd order on branch
+        $orderBlocked = false;
+        try {
+            $quota->assertCanCreateOrder($branchShop);
+        } catch (\Illuminate\Validation\ValidationException) {
+            $orderBlocked = true;
+        }
+        $this->assertTrue($orderBlocked);
+
+        // Main Shop cannot delete itself, but CAN delete a secondary branch after Email OTP verification
+        $this->actingAs($owner)
+            ->delete(route('shop.branches.destroy', $mainShop), ['otp' => '123456'])
+            ->assertSessionHas('error');
+        $this->assertNotNull(Shop::find($mainShop->id));
+
+        // Without valid OTP, branch deletion is blocked
+        $this->actingAs($owner)
+            ->delete(route('shop.branches.destroy', $branchShop), ['otp' => '000000'])
+            ->assertSessionHasErrors('otp');
+        $this->assertNotNull(Shop::find($branchShop->id));
+
+        // Send verification OTP email
+        \Illuminate\Support\Facades\Mail::fake();
+        $this->actingAs($owner)
+            ->postJson(route('shop.branches.delete.send-otp', $branchShop))
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $sentOtp = null;
+        \Illuminate\Support\Facades\Mail::assertSent(\App\Mail\SystemNotificationMail::class, function ($mail) use (&$sentOtp) {
+            if (preg_match('/\((\d{6})\)/', (string) $mail->emailSubject, $m)) {
+                $sentOtp = $m[1];
+                return true;
+            }
+            return false;
+        });
+        $this->assertNotNull($sentOtp);
+
+        // Wrong OTP rejected
+        $this->actingAs($owner)
+            ->delete(route('shop.branches.destroy', $branchShop), ['otp' => $sentOtp === '111111' ? '222222' : '111111'])
+            ->assertSessionHasErrors('otp');
+        $this->assertNotNull(Shop::find($branchShop->id));
+
+        // Valid OTP deletes branch cleanly and frees pooled quota back to Main Shop
+        $this->actingAs($owner)
+            ->delete(route('shop.branches.destroy', $branchShop), ['otp' => $sentOtp])
+            ->assertRedirect(route('shop.dashboard'))
+            ->assertSessionHas('success');
+        $this->assertNull(Shop::find($branchShop->id));
+        $this->assertSame($mainShop->id, (int) $owner->fresh()->current_shop_id);
+        $postSummary = $quota->getUsageSummary($mainShop);
+        $this->assertFalse($postSummary['is_pooled']);
+        $this->assertSame(1, $postSummary['printers_used']);
+    }
 }

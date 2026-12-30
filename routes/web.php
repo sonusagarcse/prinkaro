@@ -289,6 +289,8 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('/onboarding', [ShopOnboardingController::class, 'create'])->name('onboarding.create');
         Route::post('/onboarding', [ShopOnboardingController::class, 'store'])->name('onboarding.store');
         Route::post('/switch/{shop}', [ShopOnboardingController::class, 'switch'])->name('switch');
+        Route::post('/branches/{shop}/delete/send-otp', [ShopOnboardingController::class, 'sendBranchDeleteOtp'])->middleware('throttle:5,1')->name('branches.delete.send-otp');
+        Route::delete('/branches/{shop}', [ShopOnboardingController::class, 'destroyBranch'])->name('branches.destroy');
 
         Route::middleware('tenant')->group(function () {
             Route::get('/dashboard', [ShopDashboardController::class, 'index'])->name('dashboard');

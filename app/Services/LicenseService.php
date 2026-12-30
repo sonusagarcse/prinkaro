@@ -146,6 +146,8 @@ class LicenseService
             return $license;
         });
 
+        $this->syncBranchLicensesForMainShop($shop, $license);
+
         return [
             'license' => $license,
             'plain_key' => $plainKey,
@@ -242,16 +244,22 @@ class LicenseService
                 ]);
             }
 
-            // Active count strictly inside locked transaction prevents simultaneous race activation
-            $activeCount = LicenseDevice::where('license_id', $license->id)
+            // Active count strictly inside locked transaction across the shared license pool (Main + branches)
+            $pooledShopIds = app(PlanQuotaService::class)->pooledShopIdsForShop($license->shop, $license);
+            $pooledLicenseIds = License::whereIn('shop_id', $pooledShopIds)->pluck('id')->all();
+            if (!in_array($license->id, $pooledLicenseIds, true)) {
+                $pooledLicenseIds[] = $license->id;
+            }
+            $activeCount = LicenseDevice::whereIn('license_id', $pooledLicenseIds)
                 ->where('status', LicenseDevice::STATUS_ACTIVE)
                 ->lockForUpdate()
                 ->count();
 
             $isAlreadyActiveSameDevice = $existing && $existing->status === LicenseDevice::STATUS_ACTIVE;
             if (!$isAlreadyActiveSameDevice && $activeCount >= (int) $license->max_devices) {
+                $scopeLabel = count($pooledShopIds) > 1 ? ' across your Main Shop and branches' : '';
                 throw ValidationException::withMessages([
-                    'device_uid' => "Device limit reached ({$license->max_devices} max). Deactivate an existing device first.",
+                    'device_uid' => "Device limit reached ({$license->max_devices} max{$scopeLabel}). Deactivate an existing device first.",
                 ]);
             }
 
@@ -560,14 +568,156 @@ class LicenseService
                 'plan_version' => (int) ($plan->version ?? 1),
             ]);
 
+            if ($lockedLicense->shop) {
+                $this->syncBranchLicensesForMainShop($lockedLicense->shop, $lockedLicense->fresh());
+            }
+
             return $lockedLicense->fresh();
         });
+    }
+
+    /**
+     * Ensure a secondary branch shop has its own unique License & Activation Key tied to the Main Shop's lifecycle.
+     * - If the branch ALREADY has its own key generated, NEVER creates a duplicate key (updates lifecycle in place!).
+     * - If the branch has no key yet and Main Shop has a license, issues a fresh unique PKR-... key bound strictly to branch->id.
+     */
+    public function ensureBranchLicense(Shop $branch, ?User $actor = null): ?License
+    {
+        $quota = app(PlanQuotaService::class);
+        $mainShop = $quota->mainShopForOwner($branch);
+        if ((int) $mainShop->id === (int) $branch->id) {
+            return License::with('plan')->where('shop_id', $branch->id)->latest('id')->first();
+        }
+
+        $mainLicense = License::with('plan')
+            ->where('shop_id', $mainShop->id)
+            ->latest('id')
+            ->first();
+
+        if (!$mainLicense) {
+            return License::with('plan')->where('shop_id', $branch->id)->latest('id')->first();
+        }
+
+        return DB::transaction(function () use ($branch, $mainShop, $mainLicense, $actor): License {
+            Shop::lockForUpdate()->findOrFail($branch->id);
+
+            $existing = License::where('shop_id', $branch->id)
+                ->latest('id')
+                ->lockForUpdate()
+                ->first();
+
+            $isMainUsable = in_array($mainLicense->status, [
+                License::STATUS_ACTIVE,
+                License::STATUS_PENDING_ACTIVATION,
+                License::STATUS_TRANSFER_PENDING_ACTIVATION,
+            ], true) && ($mainLicense->isLifetime() || !$mainLicense->expires_at || $mainLicense->expires_at->isFuture());
+
+            if ($existing) {
+                $targetStatus = $isMainUsable
+                    ? (in_array($existing->status, [License::STATUS_ACTIVE, License::STATUS_TRANSFER_PENDING_ACTIVATION], true)
+                        ? $existing->status
+                        : ($existing->devices()->where('status', LicenseDevice::STATUS_ACTIVE)->exists()
+                            ? License::STATUS_ACTIVE
+                            : License::STATUS_PENDING_ACTIVATION))
+                    : $mainLicense->status;
+
+                $existing->update([
+                    'plan_id' => $mainLicense->plan_id,
+                    'plan_version' => (int) ($mainLicense->plan_version ?? 1),
+                    'type' => $mainLicense->type,
+                    'status' => $targetStatus,
+                    'max_devices' => (int) $mainLicense->max_devices,
+                    'max_printers' => (int) $mainLicense->max_printers,
+                    'max_storage_mb' => (int) $mainLicense->max_storage_mb,
+                    'max_monthly_orders' => (int) $mainLicense->max_monthly_orders,
+                    'features_snapshot' => $mainLicense->features_snapshot ?? [],
+                    'entitlements_snapshot' => $mainLicense->entitlements_snapshot ?? [],
+                    'expires_at' => $mainLicense->expires_at,
+                ]);
+
+                return $existing->fresh(['plan']);
+            }
+
+            $crypto = $this->crypto();
+            $normalizedKey = strtoupper($this->generatePlainKey());
+            $now = now();
+
+            $branchLicense = License::create([
+                'license_code' => $this->generateLicenseCode(),
+                'license_key_hash' => $crypto->hashSecretWithPepper($normalizedKey),
+                'license_key_encrypted' => $crypto->encryptActivationKey($normalizedKey),
+                'shop_id' => $branch->id,
+                'plan_id' => $mainLicense->plan_id,
+                'plan_version' => (int) ($mainLicense->plan_version ?? 1),
+                'subscription_id' => null,
+                'type' => $mainLicense->type,
+                'status' => $isMainUsable ? License::STATUS_PENDING_ACTIVATION : $mainLicense->status,
+                'max_devices' => (int) $mainLicense->max_devices,
+                'max_printers' => (int) $mainLicense->max_printers,
+                'max_storage_mb' => (int) $mainLicense->max_storage_mb,
+                'max_monthly_orders' => (int) $mainLicense->max_monthly_orders,
+                'features_snapshot' => $mainLicense->features_snapshot ?? [],
+                'entitlements_snapshot' => $mainLicense->entitlements_snapshot ?? [],
+                'offline_grace_hours' => (int) ($mainLicense->offline_grace_hours ?: config('license.default_offline_grace_hours', 48)),
+                'issued_at' => $now,
+                'expires_at' => $mainLicense->expires_at,
+            ]);
+
+            LicenseEvent::create([
+                'license_id' => $branchLicense->id,
+                'event_type' => 'license.branch_issued',
+                'actor_id' => $actor?->id,
+                'metadata' => [
+                    'main_shop_id' => $mainShop->id,
+                    'main_license_id' => $mainLicense->id,
+                    'plan_id' => $mainLicense->plan_id,
+                ],
+                'created_at' => $now,
+            ]);
+
+            AuditLog::record('license.branch_issued', $actor, $branchLicense, null, [
+                'license_code' => $branchLicense->license_code,
+                'branch_shop_id' => $branch->id,
+                'main_shop_id' => $mainShop->id,
+            ]);
+
+            return $branchLicense->fresh(['plan']);
+        });
+    }
+
+    /**
+     * Propagate Main Shop license status, expiry, plan, and limits to all sibling branch licenses in place.
+     */
+    public function syncBranchLicensesForMainShop(Shop $shop, ?License $mainLicense = null): int
+    {
+        if (!$shop->owner_id) {
+            return 0;
+        }
+        $mainShop = app(PlanQuotaService::class)->mainShopForOwner($shop);
+        if ((int) $mainShop->id !== (int) $shop->id) {
+            return 0;
+        }
+
+        $branches = Shop::where('owner_id', $mainShop->owner_id)
+            ->where('id', '!=', $mainShop->id)
+            ->get();
+
+        $synced = 0;
+        foreach ($branches as $branch) {
+            if ($this->ensureBranchLicense($branch) !== null) {
+                $synced++;
+            }
+        }
+        return $synced;
     }
 
     public function setLicenseStatus(License $license, string $status, ?User $actor = null, ?string $reason = null): void
     {
         $oldStatus = $license->status;
         $license->update(['status' => $status]);
+        if ($license->shop) {
+            $this->syncBranchLicensesForMainShop($license->shop, $license->fresh());
+        }
 
         LicenseEvent::create([
             'license_id' => $license->id,
@@ -631,6 +781,7 @@ class LicenseService
     {
         $now = now();
         $expiredCount = 0;
+        $affectedMainShops = [];
 
         $overdueLicenses = License::query()
             ->when($shopId !== null, fn ($q) => $q->where('shop_id', $shopId))
@@ -655,6 +806,7 @@ class LicenseService
 
             if ($updated > 0) {
                 $expiredCount++;
+                $affectedMainShops[(int) $license->shop_id] = true;
                 LicenseEvent::create([
                     'license_id' => $license->id,
                     'event_type' => 'license.expired',
@@ -674,6 +826,13 @@ class LicenseService
             ->whereNotNull('ends_at')
             ->where('ends_at', '<=', $now)
             ->update(['status' => Subscription::STATUS_EXPIRED]);
+
+        foreach (array_keys($affectedMainShops) as $affectedShopId) {
+            $affectedShop = Shop::find($affectedShopId);
+            if ($affectedShop) {
+                $this->syncBranchLicensesForMainShop($affectedShop);
+            }
+        }
 
         return $expiredCount;
     }

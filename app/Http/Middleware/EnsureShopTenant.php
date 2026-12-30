@@ -63,11 +63,28 @@ class EnsureShopTenant
             if ($request->expectsJson() || $request->is('api/*')) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'This shop is currently suspended.',
+                    'message' => 'This shop is currently suspended. Please contact EazyPrynt support.',
                 ], Response::HTTP_FORBIDDEN);
             }
 
-            abort(Response::HTTP_FORBIDDEN, 'This shop is currently suspended. Please contact PrintKaro support.');
+            $frontend = \App\Services\SiteSettingsService::getFrontendSettings();
+            $support = \App\Services\SiteSettingsService::getShopSupportSettings();
+            $brandName = \App\Services\SiteSettingsService::brandName();
+            $brandLogoUrl = \App\Services\SiteSettingsService::brandLogoUrl();
+            $otherActiveShops = $user
+                ? $user->accessibleShops()->filter(fn (Shop $s) => $s->id !== $shop->id && $s->status !== Shop::STATUS_SUSPENDED)->values()
+                : collect();
+
+            return response()->view('shop.suspended', [
+                'shop' => $shop,
+                'brandName' => $brandName,
+                'brandLogoUrl' => $brandLogoUrl,
+                'contactPhone' => trim((string) ($frontend['contact_phone'] ?? $support['whatsapp_number'] ?? '')),
+                'contactEmail' => trim((string) ($frontend['contact_email'] ?? '')),
+                'contactHours' => trim((string) ($frontend['contact_hours'] ?? '')),
+                'whatsappUrl' => $support['whatsapp_url'] ?? null,
+                'otherActiveShops' => $otherActiveShops,
+            ], Response::HTTP_FORBIDDEN);
         }
 
         $request->attributes->set('current_shop', $shop);

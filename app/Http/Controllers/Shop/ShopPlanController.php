@@ -33,12 +33,16 @@ class ShopPlanController extends Controller
         $shop = $request->attributes->get('current_shop');
         Gate::authorize('view', $shop);
 
+        $quotaService = app(\App\Services\PlanQuotaService::class);
+        $mainShop = $quotaService->mainShopForOwner($shop);
+        $isBranchShop = (int) $mainShop->id !== (int) $shop->id;
         $this->licenseService->syncExpiredLicenses($shop->id);
+        if ($isBranchShop) {
+            $this->licenseService->syncExpiredLicenses($mainShop->id);
+            $this->licenseService->ensureBranchLicense($shop, $request->user());
+        }
 
-        $license = License::with('plan')
-            ->where('shop_id', $shop->id)
-            ->latest()
-            ->first();
+        $license = $quotaService->effectiveLatestLicenseForShop($shop);
 
         $canManage = Gate::allows('manageStaff', $shop);
         $licenseKeyPlain = null;
@@ -48,6 +52,7 @@ class ShopPlanController extends Controller
                 AuditLog::record('license.key_viewed', $request->user(), $license, null, [
                     'surface' => 'shop.plans.index',
                     'shop_id' => $shop->id,
+                    'inherited_from_shop_id' => $isBranchShop ? $mainShop->id : null,
                 ], $request);
             }
         }
@@ -56,7 +61,7 @@ class ShopPlanController extends Controller
             ->where('billing_cycle', 'trial')
             ->exists();
 
-        $availableDemoPlan = (!$license && !$hasPriorTrial)
+        $availableDemoPlan = (!$isBranchShop && !$license && !$hasPriorTrial)
             ? LicensePlan::activeDemoPlan()
             : null;
 
@@ -80,6 +85,8 @@ class ShopPlanController extends Controller
 
         return view('shop.plans', compact(
             'shop',
+            'mainShop',
+            'isBranchShop',
             'license',
             'licenseKeyPlain',
             'canManage',
@@ -96,6 +103,12 @@ class ShopPlanController extends Controller
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
         Gate::authorize('manageStaff', $shop);
+
+        $quotaService = app(\App\Services\PlanQuotaService::class);
+        if ($quotaService->isBranchShop($shop)) {
+            $mainShop = $quotaService->mainShopForOwner($shop);
+            return back()->with('error', "Branches share your Main Shop ({$mainShop->name}) plan. Demo/Plan can only be activated from your Main Shop.");
+        }
 
         $demoPlan = LicensePlan::activeDemoPlan();
         if (!$demoPlan) {
@@ -129,6 +142,15 @@ class ShopPlanController extends Controller
         /** @var Shop $shop */
         $shop = $request->attributes->get('current_shop');
         Gate::authorize('manageStaff', $shop);
+
+        $quotaService = app(\App\Services\PlanQuotaService::class);
+        if ($quotaService->isBranchShop($shop)) {
+            $mainShop = $quotaService->mainShopForOwner($shop);
+            return response()->json([
+                'success' => false,
+                'message' => "Plans and renewals can only be purchased from your Main Shop account ({$mainShop->name}). Switch to Main Shop to renew for all branches.",
+            ], 403);
+        }
 
         $validated = $request->validate([
             'plan_id' => ['required', 'integer', 'exists:license_plans,id'],

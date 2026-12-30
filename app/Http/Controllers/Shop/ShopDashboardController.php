@@ -56,14 +56,20 @@ class ShopDashboardController extends Controller
 
         $activePrinters = $shop->printers()->where('is_enabled', true)->count();
         $onlineAgents = $shop->onlineAgentsCount();
-        $license = License::with('plan')->where('shop_id', $shop->id)->latest()->first();
+        $quotaService = app(\App\Services\PlanQuotaService::class);
+        $mainShop = $quotaService->mainShopForOwner($shop);
+        $isBranchShop = (int) $mainShop->id !== (int) $shop->id;
+        if ($isBranchShop) {
+            app(\App\Services\LicenseService::class)->ensureBranchLicense($shop, $request->user());
+        }
+        $license = $quotaService->effectiveLatestLicenseForShop($shop);
 
         $canManageLicense = Gate::allows('manageStaff', $shop);
 
         $hasPriorTrial = Subscription::where('shop_id', $shop->id)
             ->where('billing_cycle', 'trial')
             ->exists();
-        $availableDemoPlan = (!$license && !$hasPriorTrial)
+        $availableDemoPlan = (!$isBranchShop && !$license && !$hasPriorTrial)
             ? LicensePlan::activeDemoPlan()
             : null;
 
@@ -82,7 +88,8 @@ class ShopDashboardController extends Controller
 
         $accessibleShops = $request->user()->accessibleShops();
 
-        $prioritySupport = app(\App\Services\PlanQuotaService::class)->hasFeature($shop, 'priority_support');
+        $prioritySupport = $quotaService->hasFeature($shop, 'priority_support');
+        $branchQuota = $canManageLicense ? $quotaService->branchQuotaFor($request->user()) : null;
 
         $shop->loadMissing('settings');
         $setupData = $this->buildSetupProgress($shop, $license, $activePrinters, $onlineAgents);
@@ -112,6 +119,9 @@ class ShopDashboardController extends Controller
             'canManageLicense',
             'availableDemoPlan',
             'prioritySupport',
+            'branchQuota',
+            'isBranchShop',
+            'mainShop',
             'setupChecklist',
             'setupDoneCount',
             'setupAllDone'
@@ -127,9 +137,11 @@ class ShopDashboardController extends Controller
 
         $activePrinters = $shop->printers()->where('is_enabled', true)->count();
         $onlineAgents = $shop->onlineAgentsCount();
-        $license = License::with('plan')->where('shop_id', $shop->id)->latest()->first();
+        $quotaService = app(\App\Services\PlanQuotaService::class);
+        $license = $quotaService->effectiveLatestLicenseForShop($shop);
+        $isBranchShop = $quotaService->isBranchShop($shop);
         $hasPriorTrial = Subscription::where('shop_id', $shop->id)->where('billing_cycle', 'trial')->exists();
-        $availableDemoPlan = (!$license && !$hasPriorTrial) ? LicensePlan::activeDemoPlan() : null;
+        $availableDemoPlan = (!$isBranchShop && !$license && !$hasPriorTrial) ? LicensePlan::activeDemoPlan() : null;
 
         $setupData = $this->buildSetupProgress($shop, $license, $activePrinters, $onlineAgents);
         $support = \App\Services\SiteSettingsService::getShopSupportSettings();
@@ -156,7 +168,7 @@ class ShopDashboardController extends Controller
 
         $activePrinters = $shop->printers()->where('is_enabled', true)->count();
         $onlineAgents = $shop->onlineAgentsCount();
-        $license = License::with('plan')->where('shop_id', $shop->id)->latest()->first();
+        $license = app(\App\Services\PlanQuotaService::class)->effectiveLatestLicenseForShop($shop);
         $setupData = $this->buildSetupProgress($shop, $license, $activePrinters, $onlineAgents);
 
         return response()->json([

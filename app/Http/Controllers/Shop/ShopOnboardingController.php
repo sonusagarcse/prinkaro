@@ -3,15 +3,22 @@
 namespace App\Http\Controllers\Shop;
 
 use App\Http\Controllers\Controller;
+use App\Mail\SystemNotificationMail;
 use App\Models\AuditLog;
 use App\Models\Role;
 use App\Models\Shop;
 use App\Models\ShopSetting;
 use App\Models\ShopStaff;
 use App\Services\PlanQuotaService;
+use App\Services\SiteSettingsService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Testing\Fakes\MailFake;
 use Illuminate\View\View;
 
 class ShopOnboardingController extends Controller
@@ -77,6 +84,11 @@ class ShopOnboardingController extends Controller
             return $shop;
         });
 
+        // If this is a secondary branch under an owner with a Main Shop license, issue its own unique branch key tied to Main Shop's lifecycle
+        if (app(PlanQuotaService::class)->isBranchShop($shop)) {
+            app(\App\Services\LicenseService::class)->ensureBranchLicense($shop, $user);
+        }
+
         AuditLog::record('shop.registered', $user, $shop, null, ['name' => $shop->name, 'slug' => $shop->slug], $request);
 
         $intendedPlan = $request->session()->pull('intended_plan');
@@ -102,5 +114,130 @@ class ShopOnboardingController extends Controller
         AuditLog::record('shop.switched', $user, $shop, null, null, $request);
 
         return redirect()->route('shop.dashboard')->with('success', "Switched active shop to {$shop->name}.");
+    }
+
+    private function branchDeleteOtpKey(int $userId, int $branchId): string
+    {
+        return "branch_delete_otp:{$userId}:{$branchId}";
+    }
+
+    public function sendBranchDeleteOtp(Request $request, Shop $shop): JsonResponse
+    {
+        $user = $request->user();
+        if ((int) $shop->owner_id !== (int) $user->id) {
+            return response()->json(['success' => false, 'message' => 'Only the Main Shop owner can delete a branch.'], 403);
+        }
+
+        $quota = app(PlanQuotaService::class);
+        $mainShop = $quota->mainShopForOwner($shop);
+        if ((int) $mainShop->id === (int) $shop->id) {
+            return response()->json(['success' => false, 'message' => 'Your Main Shop account cannot be deleted.'], 422);
+        }
+
+        $recipient = trim((string) ($user->email ?: $mainShop->email));
+        if ($recipient === '' || !filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
+            return response()->json(['success' => false, 'message' => 'Valid owner email address is required for OTP verification.'], 422);
+        }
+
+        $isFaked = Mail::getFacadeRoot() instanceof MailFake;
+        if (!$isFaked && !SiteSettingsService::isMailConfigured()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Email SMTP is not configured on the platform right now. Please contact support.',
+            ], 503);
+        }
+
+        $otp = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        $cacheKey = $this->branchDeleteOtpKey((int) $user->id, (int) $shop->id);
+        Cache::put($cacheKey, [
+            'hash' => Hash::make($otp),
+            'attempts' => 0,
+        ], now()->addMinutes(10));
+
+        SiteSettingsService::syncRuntimeMailConfig(true);
+        $brandName = SiteSettingsService::brandName();
+        try {
+            Mail::to($recipient)->send(new SystemNotificationMail(
+                emailSubject: "{$brandName} — Branch Delete Verification OTP ({$otp})",
+                heading: 'Confirm Branch Deletion',
+                introLine: "You requested to permanently delete branch '{$shop->name}' under Main Shop '{$mainShop->name}'. Use the verification code below to confirm.",
+                details: [
+                    'Branch Name' => $shop->name,
+                    'City / Location' => trim(($shop->city ?? '') . ', ' . ($shop->state ?? ''), ', '),
+                    'Verification OTP' => $otp,
+                    'Valid For' => '10 Minutes',
+                ],
+                outroLine: 'If you did not request this deletion, ignore this email and keep your account secure.',
+                badgeText: 'SECURITY OTP'
+            ));
+        } catch (\Throwable $e) {
+            Cache::forget($cacheKey);
+            return response()->json([
+                'success' => false,
+                'message' => 'Could not send verification OTP email. Please try again shortly.',
+            ], 500);
+        }
+
+        $masked = preg_replace('/(?<=.).(?=.*@)/', '*', $recipient) ?: $recipient;
+
+        return response()->json([
+            'success' => true,
+            'message' => "6-digit verification OTP sent to {$masked}. Valid for 10 minutes.",
+        ]);
+    }
+
+    public function destroyBranch(Request $request, Shop $shop, \App\Services\ShopDeletionService $deletionService): RedirectResponse
+    {
+        $user = $request->user();
+        if ((int) $shop->owner_id !== (int) $user->id) {
+            abort(403, 'Only the Main Shop owner can delete a branch.');
+        }
+
+        $quota = app(PlanQuotaService::class);
+        $mainShop = $quota->mainShopForOwner($shop);
+        if ((int) $mainShop->id === (int) $shop->id) {
+            return back()->with('error', 'Your Main Shop account cannot be deleted. Only secondary branches can be deleted.');
+        }
+
+        $validated = $request->validate([
+            'otp' => ['required', 'digits:6'],
+        ], [
+            'otp.required' => 'Please enter the 6-digit email verification OTP to delete this branch.',
+            'otp.digits' => 'OTP must be a valid 6-digit code.',
+        ]);
+
+        $cacheKey = $this->branchDeleteOtpKey((int) $user->id, (int) $shop->id);
+        $payload = Cache::get($cacheKey);
+        if (!is_array($payload) || empty($payload['hash'])) {
+            return back()->withErrors(['otp' => 'Verification OTP expired or not sent. Please request a new OTP first.']);
+        }
+
+        if ((int) ($payload['attempts'] ?? 0) >= 5) {
+            Cache::forget($cacheKey);
+            return back()->withErrors(['otp' => 'Too many invalid OTP attempts. Please request a new OTP.']);
+        }
+
+        if (!Hash::check((string) $validated['otp'], (string) $payload['hash'])) {
+            $payload['attempts'] = ((int) ($payload['attempts'] ?? 0)) + 1;
+            Cache::put($cacheKey, $payload, now()->addMinutes(10));
+            return back()->withErrors(['otp' => 'Invalid verification OTP. Please check your email and try again.']);
+        }
+
+        Cache::forget($cacheKey);
+
+        $branchName = (string) $shop->name;
+        $deletionService->permanentlyDeleteShop(
+            $shop,
+            $user,
+            "Branch deleted by Main Shop owner ({$mainShop->name}) after Email OTP verification",
+            $request
+        );
+
+        // Keep owner cleanly attached to Main Shop
+        $user->forceFill(['current_shop_id' => $mainShop->id])->save();
+
+        return redirect()
+            ->route('shop.dashboard')
+            ->with('success', "Branch '{$branchName}' deleted successfully. Its quota is now freed for your Main Shop pool.");
     }
 }

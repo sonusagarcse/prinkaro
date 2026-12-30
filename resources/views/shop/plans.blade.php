@@ -17,6 +17,26 @@
         </div>
     </div>
 
+    @if(!empty($isBranchShop) && !empty($mainShop))
+        <div class="alert {{ ($license && $license->isValidForUse()) ? 'alert-info' : 'alert-warning' }} border-0 shadow-sm d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
+            <div>
+                <i class="bi bi-diagram-3-fill me-1"></i>
+                <strong>Branch Account — Managed by Main Shop ({{ $mainShop->name }}):</strong>
+                @if($license && $license->isValidForUse())
+                    This branch automatically shares your Main Shop's <strong>{{ $license->plan?->name ?? 'Active' }}</strong> plan. No separate purchase is required.
+                @else
+                    Your Main Shop plan has expired or is inactive. Plans and renewals can <strong>only</strong> be purchased from your Main Shop account.
+                @endif
+            </div>
+            <form method="POST" action="{{ route('shop.switch', $mainShop) }}" class="flex-shrink-0">
+                @csrf
+                <button type="submit" class="btn btn-pk-primary btn-sm rounded-pill px-3">
+                    <i class="bi bi-arrow-left-right me-1"></i> Switch to Main Shop
+                </button>
+            </form>
+        </div>
+    @endif
+
     @if($license)
         <div class="card card-pk p-4 mb-4 border-start border-4 {{ $license->isValidForUse() ? 'border-success' : 'border-warning' }}">
             <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
@@ -122,6 +142,7 @@
         </div>
     @endif
 
+    @if(empty($isBranchShop))
     <div class="row g-4">
         @forelse($plans as $plan)
             @php
@@ -194,9 +215,10 @@
             </div>
         @endforelse
     </div>
+    @endif
 </div>
 
-@if($canManage && $gatewayEnabled)
+@if($canManage && $gatewayEnabled && empty($isBranchShop))
 <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <script src="https://sdk.cashfree.com/js/v3/cashfree.js"></script>
 <script>

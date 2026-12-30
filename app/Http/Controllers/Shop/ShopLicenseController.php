@@ -26,13 +26,19 @@ class ShopLicenseController extends Controller
         Gate::authorize('view', $shop);
 
         $this->licenseService->syncExpiredLicenses($shop->id);
+        $quotaService = app(\App\Services\PlanQuotaService::class);
+        if ($quotaService->isBranchShop($shop)) {
+            $mainShop = $quotaService->mainShopForOwner($shop);
+            $this->licenseService->syncExpiredLicenses($mainShop->id);
+            $this->licenseService->ensureBranchLicense($shop, $request->user());
+        }
 
         $license = License::with(['plan', 'devices'])
             ->where('shop_id', $shop->id)
             ->latest()
             ->first();
 
-        $quota = app(\App\Services\PlanQuotaService::class)->getUsageSummary($shop);
+        $quota = $quotaService->getUsageSummary($shop);
 
         $licenseKeyPlain = null;
         if ($license && $license->isValidForUse() && Gate::allows('manageStaff', $shop)) {

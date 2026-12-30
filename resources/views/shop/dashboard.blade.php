@@ -70,7 +70,7 @@
 @endpush
 
 @section('content')
-<div class="glass-surface p-4 mb-4">
+<div class="glass-surface p-4 mb-4" style="position: relative; z-index: 40;">
     <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3">
         <div>
             <div class="d-flex flex-wrap align-items-center gap-2">
@@ -84,6 +84,9 @@
                 <i class="bi bi-geo-alt me-1"></i>{{ $shop->city }}, {{ $shop->state }}
                 @if($license)
                     &middot; License: <span class="fw-semibold text-primary">{{ $license->status }}</span>
+                    @if(!empty($isBranchShop) && !empty($mainShop) && (int) $license->shop_id === (int) $mainShop->id)
+                        <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1" style="font-size: 0.65rem;">Shared from {{ $mainShop->name }}</span>
+                    @endif
                     @if($license->expires_at)
                         (Exp: {{ $license->expires_at->format('d M Y') }})
                     @endif
@@ -109,17 +112,52 @@
                     <button class="btn btn-light btn-sm rounded-pill border dropdown-toggle px-3" data-bs-toggle="dropdown">
                         <i class="bi bi-arrow-left-right me-1"></i> Switch Shop
                     </button>
-                    <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0">
+                    <ul class="dropdown-menu dropdown-menu-end shadow border-0" style="z-index: 1055;">
                         @foreach($accessibleShops as $s)
-                            <li>
-                                <form method="POST" action="{{ route('shop.switch', $s) }}">
+                            <li class="d-flex align-items-center justify-content-between pe-2">
+                                <form method="POST" action="{{ route('shop.switch', $s) }}" class="flex-grow-1">
                                     @csrf
-                                    <button type="submit" class="dropdown-item {{ $s->id === $shop->id ? 'active' : '' }}">{{ $s->name }}</button>
+                                    <button type="submit" class="dropdown-item {{ $s->id === $shop->id ? 'active' : '' }}">
+                                        {{ $s->name }}
+                                        @if(!empty($mainShop) && $s->id === $mainShop->id)
+                                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1" style="font-size: 0.6rem;">Main</span>
+                                        @endif
+                                    </button>
                                 </form>
+                                @if($canManageLicense && empty($isBranchShop) && !empty($mainShop) && $s->id !== $mainShop->id && (int) $s->owner_id === (int) auth()->id())
+                                    <button type="button"
+                                            class="btn btn-link btn-sm text-danger p-1 ms-1"
+                                            title="Delete branch {{ $s->name }}"
+                                            data-branch-name="{{ $s->name }}"
+                                            data-destroy-url="{{ route('shop.branches.destroy', $s) }}"
+                                            data-otp-url="{{ route('shop.branches.delete.send-otp', $s) }}"
+                                            onclick="openDeleteBranchOtpModal(this)">
+                                        <i class="bi bi-trash3"></i>
+                                    </button>
+                                @endif
                             </li>
                         @endforeach
+                        @if(!empty($branchQuota) && $branchQuota['can_create'])
+                            <li><hr class="dropdown-divider"></li>
+                            <li>
+                                <a href="{{ route('shop.onboarding.create') }}" class="dropdown-item text-primary fw-semibold">
+                                    <i class="bi bi-plus-circle me-1"></i> Add New Branch ({{ $branchQuota['used'] }}/{{ $branchQuota['max'] }})
+                                </a>
+                            </li>
+                        @endif
                     </ul>
                 </div>
+            @endif
+            @if(!empty($branchQuota) && $canManageLicense)
+                @if($branchQuota['can_create'])
+                    <a href="{{ route('shop.onboarding.create') }}" class="btn btn-outline-primary btn-sm rounded-pill px-3" title="Create another branch under your account">
+                        <i class="bi bi-plus-circle me-1"></i> Add Branch
+                    </a>
+                @elseif($branchQuota['has_explicit_limit'])
+                    <a href="{{ route('shop.plans.index') }}" class="btn btn-outline-warning btn-sm rounded-pill px-3" title="Branch limit reached ({{ $branchQuota['used'] }}/{{ $branchQuota['max'] }}). Upgrade for more branches.">
+                        <i class="bi bi-lock me-1"></i> Upgrade for Branches ({{ $branchQuota['used'] }}/{{ $branchQuota['max'] }})
+                    </a>
+                @endif
             @endif
         </div>
     </div>
@@ -152,11 +190,24 @@
         <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
             <div>
                 <h5 class="fw-bold mb-1">{{ $license ? 'Your Plan License Is ' . $license->status : 'No Active Plan / License Yet' }}</h5>
-                <p class="text-muted small mb-0">Purchase a subscription plan to generate your license code and activate the Windows Print Agent.</p>
+                @if(!empty($isBranchShop) && !empty($mainShop))
+                    <p class="text-muted small mb-0">Plans and renewals can only be purchased from your Main Shop (<strong>{{ $mainShop->name }}</strong>). Switch to Main Shop to renew for all branches.</p>
+                @else
+                    <p class="text-muted small mb-0">Purchase a subscription plan to generate your license code and activate the Windows Print Agent.</p>
+                @endif
             </div>
-            <a href="{{ route('shop.plans.index') }}" class="btn btn-pk-primary rounded-pill px-3 flex-shrink-0">
-                <i class="bi bi-bag-check me-1"></i> Purchase Plan
-            </a>
+            @if(!empty($isBranchShop) && !empty($mainShop))
+                <form method="POST" action="{{ route('shop.switch', $mainShop) }}" class="flex-shrink-0">
+                    @csrf
+                    <button type="submit" class="btn btn-pk-primary rounded-pill px-3">
+                        <i class="bi bi-arrow-left-right me-1"></i> Switch to Main Shop to Renew
+                    </button>
+                </form>
+            @else
+                <a href="{{ route('shop.plans.index') }}" class="btn btn-pk-primary rounded-pill px-3 flex-shrink-0">
+                    <i class="bi bi-bag-check me-1"></i> Purchase Plan
+                </a>
+            @endif
         </div>
     </div>
 @endif
@@ -381,4 +432,90 @@
     });
 })();
 </script>
+@if($canManageLicense && empty($isBranchShop) && $accessibleShops->count() > 1)
+    <div class="modal fade" id="deleteBranchOtpModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content border-0 shadow-lg rounded-4">
+                <form method="POST" id="deleteBranchOtpForm" action="#">
+                    @csrf
+                    @method('DELETE')
+                    <div class="modal-header border-0 pb-0">
+                        <h5 class="modal-title fw-bold text-danger">
+                            <i class="bi bi-shield-exclamation me-1"></i> Verify Email to Delete Branch
+                        </h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="alert alert-danger small py-2 mb-3">
+                            Branch <strong id="delBranchModalName"></strong> ke QR code, printers, orders, aur files permanently delete ho jayenge (revenue analytics safe rahenge).
+                        </div>
+                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                            <span class="small text-muted">6-digit OTP owner email par bheja jayega:</span>
+                            <button type="button" id="sendBranchDelOtpBtn" class="btn btn-outline-primary btn-sm rounded-pill px-3" onclick="sendBranchDeleteOtp()">
+                                <i class="bi bi-envelope-check me-1"></i> Send OTP
+                            </button>
+                        </div>
+                        <div id="branchDelOtpStatus" class="small mb-2 d-none"></div>
+                        <div>
+                            <label for="branchDelOtpInput" class="form-label small fw-semibold">Enter 6-Digit Email OTP</label>
+                            <input type="text" id="branchDelOtpInput" name="otp" class="form-control text-center fw-bold fs-5" inputmode="numeric" maxlength="6" pattern="\d{6}" placeholder="••••••" autocomplete="one-time-code" required>
+                        </div>
+                    </div>
+                    <div class="modal-footer border-0 pt-0">
+                        <button type="button" class="btn btn-light rounded-pill px-3" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-danger rounded-pill px-4 fw-semibold">
+                            <i class="bi bi-trash3 me-1"></i> Verify &amp; Delete Branch
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+    <script>
+    let _activeBranchOtpUrl = '';
+    function openDeleteBranchOtpModal(btn) {
+        const name = btn.dataset.branchName || 'Branch';
+        const destroyUrl = btn.dataset.destroyUrl || '#';
+        _activeBranchOtpUrl = btn.dataset.otpUrl || '';
+        document.getElementById('delBranchModalName').textContent = name;
+        document.getElementById('deleteBranchOtpForm').action = destroyUrl;
+        document.getElementById('branchDelOtpInput').value = '';
+        const st = document.getElementById('branchDelOtpStatus');
+        if (st) { st.className = 'small mb-2 d-none'; st.textContent = ''; }
+        const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('deleteBranchOtpModal'));
+        modal.show();
+    }
+    async function sendBranchDeleteOtp() {
+        if (!_activeBranchOtpUrl) return;
+        const btn = document.getElementById('sendBranchDelOtpBtn');
+        const st = document.getElementById('branchDelOtpStatus');
+        btn.disabled = true;
+        btn.textContent = 'Sending...';
+        if (st) { st.className = 'small mb-2 text-primary'; st.textContent = 'Sending verification OTP to your email...'; }
+        try {
+            const res = await fetch(_activeBranchOtpUrl, {
+                method: 'POST',
+                headers: {
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || @json(csrf_token()),
+                },
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.success) {
+                if (st) { st.className = 'small mb-2 text-success fw-semibold'; st.textContent = data.message || 'OTP sent to your email!'; }
+                btn.textContent = 'Resend OTP';
+            } else {
+                if (st) { st.className = 'small mb-2 text-danger fw-semibold'; st.textContent = data.message || 'Could not send OTP.'; }
+                btn.textContent = 'Send OTP';
+            }
+        } catch (err) {
+            if (st) { st.className = 'small mb-2 text-danger fw-semibold'; st.textContent = 'Network error sending OTP.'; }
+            btn.textContent = 'Send OTP';
+        } finally {
+            btn.disabled = false;
+        }
+    }
+    </script>
+@endif
+
 @endsection
