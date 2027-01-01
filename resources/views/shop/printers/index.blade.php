@@ -97,10 +97,15 @@
                                         </form>
                                     @endif
                                     @php
-                                        $passportPrinterId = (int) ($shop->settings?->effectivePassportConfig()['passport_printer_id'] ?? 0);
+                                        $pCfgRow = $shop->settings?->effectivePassportConfig() ?? [];
+                                        $passportPrinterId = (int) ($pCfgRow['passport_printer_id'] ?? 0);
+                                        $isRowExclusive = $passportPrinterId === (int) $printer->id && !empty($pCfgRow['passport_printer_exclusive']);
                                     @endphp
                                     @if($passportPrinterId === (int) $printer->id)
                                         <span class="badge bg-success-subtle text-success border border-success-subtle me-1">Passport Printer</span>
+                                        @if($isRowExclusive)
+                                            <span class="badge bg-danger-subtle text-danger border border-danger-subtle me-1" title="Normal Color/B&W prints blocked on this printer">Passport Only</span>
+                                        @endif
                                     @elseif($printer->is_enabled)
                                         <form method="POST" action="{{ route('shop.printers.passport-default', $printer) }}" class="d-inline">
                                             @csrf
@@ -128,6 +133,86 @@
                     </tbody>
                 </table>
             </div>
+        </div>
+    </div>
+
+    @php
+        $passportCfgUi = $shop->settings?->effectivePassportConfig() ?? [];
+        $activePassportPrinterId = (int) ($passportCfgUi['passport_printer_id'] ?? 0);
+        $activePassportPrinter = $activePassportPrinterId > 0 ? $printers->firstWhere('id', $activePassportPrinterId) : null;
+        $enabledPrintersCountUi = $printers->where('is_enabled', true)->count();
+        $isExclusiveUi = !empty($passportCfgUi['passport_printer_exclusive']);
+        $isConfirmPaperUi = !empty($passportCfgUi['passport_confirm_before_print']);
+        $canEnableExclusive = $activePassportPrinter !== null && $enabledPrintersCountUi >= 2;
+    @endphp
+    <div class="col-lg-12">
+        <div class="md-card p-4 mb-2 border border-success-subtle">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div>
+                    <h5 class="fw-bold mb-1">
+                        <i class="bi bi-shield-check text-success me-1"></i>Passport Photo Paper &amp; Printer Protection
+                    </h5>
+                    <p class="text-muted small mb-0">
+                        Choose how Passport Photo &amp; glossy paper should behave for your shop setup.
+                        @if($activePassportPrinter)
+                            Current Passport Printer: <strong class="text-dark">{{ $activePassportPrinter->name }}</strong>
+                        @else
+                            <span class="text-warning-emphasis fw-semibold">No dedicated Passport Printer selected yet.</span>
+                        @endif
+                    </p>
+                </div>
+                <span class="badge {{ $enabledPrintersCountUi >= 2 ? 'bg-info-subtle text-info-emphasis border border-info-subtle' : 'bg-light text-muted border' }}">
+                    {{ $enabledPrintersCountUi }} active printer{{ $enabledPrintersCountUi === 1 ? '' : 's' }}
+                </span>
+            </div>
+
+            <form method="POST" action="{{ route('shop.printers.passport-rules') }}">
+                @csrf
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="d-flex align-items-start gap-3 p-3 rounded-3 border h-100 {{ $canEnableExclusive ? 'bg-white' : 'bg-light opacity-75' }}" style="cursor: {{ $canEnableExclusive ? 'pointer' : 'not-allowed' }};">
+                            <input class="form-check-input mt-1 flex-shrink-0" type="checkbox" name="passport_printer_exclusive" value="1"
+                                @checked($isExclusiveUi && $canEnableExclusive)
+                                @disabled(!$canEnableExclusive)>
+                            <div>
+                                <div class="fw-semibold small text-dark d-flex align-items-center gap-2 flex-wrap">
+                                    <span>Passport Only (Exclusive Lock)</span>
+                                    <span class="badge bg-primary-subtle text-primary" style="font-size: 0.65rem;">Multi-Printer Shops</span>
+                                </div>
+                                <div class="text-muted mt-1" style="font-size: 0.78rem;">
+                                    Normal Color / B&amp;W orders will <strong>never</strong> route to your Passport Printer (ideal when glossy photo paper stays loaded permanently).
+                                </div>
+                                @if(!$canEnableExclusive)
+                                    <div class="text-warning-emphasis mt-1 fw-semibold" style="font-size: 0.74rem;">
+                                        <i class="bi bi-info-circle me-1"></i>
+                                        {{ $activePassportPrinter === null ? 'Select a Passport Printer above to unlock this option.' : 'Requires at least 2 active printers so normal prints stay unblocked.' }}
+                                    </div>
+                                @endif
+                            </div>
+                        </label>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="d-flex align-items-start gap-3 p-3 rounded-3 border bg-white h-100" style="cursor: pointer;">
+                            <input class="form-check-input mt-1 flex-shrink-0" type="checkbox" name="passport_confirm_before_print" value="1"
+                                @checked($isConfirmPaperUi)>
+                            <div>
+                                <div class="fw-semibold small text-dark d-flex align-items-center gap-2 flex-wrap">
+                                    <span>Ask Before Printing Passport (Glossy Paper Alert)</span>
+                                    <span class="badge bg-warning-subtle text-warning-emphasis" style="font-size: 0.65rem;">1-Printer Friendly</span>
+                                </div>
+                                <div class="text-muted mt-1" style="font-size: 0.78rem;">
+                                    Pauses online paid Passport Photo orders and notifies your Agent &amp; Queue so you can insert glossy photo paper and click <strong>Print Now</strong>.
+                                </div>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+                <div class="mt-3 text-end">
+                    <button type="submit" class="btn btn-success btn-sm px-4 fw-semibold">
+                        <i class="bi bi-check2-circle me-1"></i>Save Protection Settings
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 

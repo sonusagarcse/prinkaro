@@ -81,7 +81,21 @@ class ShopSetting extends Model
                 'A3' => 60.00,
                 '4x6' => 20.00,
             ],
+            'passport_printer_exclusive' => false,
+            'passport_confirm_before_print' => false,
         ];
+    }
+
+    public function isPassportPrinterExclusive(): bool
+    {
+        $cfg = $this->effectivePassportConfig();
+        return !empty($cfg['passport_printer_exclusive']) && (int) ($cfg['passport_printer_id'] ?? 0) > 0;
+    }
+
+    public function requiresPassportPaperConfirmation(): bool
+    {
+        $cfg = $this->effectivePassportConfig();
+        return !empty($cfg['passport_confirm_before_print']);
     }
 
     /**

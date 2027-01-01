@@ -155,7 +155,11 @@
                                 <td>{{ $job->pages_count }} &times; {{ $job->copies }}</td>
                                 <td>
                                     @if($job->awaiting_confirmation && $job->status === 'QUEUED')
-                                        <span class="badge bg-warning text-dark">CONFIRM (&gt;5m WAIT)</span>
+                                        @if((($job->configuration['print_category'] ?? 'pdf') === 'passport_photo') && empty($job->configuration['passport_paper_confirmed']))
+                                            <span class="badge bg-warning text-dark"><i class="bi bi-image me-1"></i>LOAD GLOSSY PAPER</span>
+                                        @else
+                                            <span class="badge bg-warning text-dark">CONFIRM (&gt;5m WAIT)</span>
+                                        @endif
                                     @elseif($job->waiting_for_printer && $job->status === 'QUEUED')
                                         <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">WAITING FOR PRINTER</span>
                                     @else

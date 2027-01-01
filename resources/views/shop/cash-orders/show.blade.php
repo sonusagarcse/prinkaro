@@ -42,9 +42,14 @@
                     <div class="small text-muted">{{ $document?->original_name ?? 'Missing document' }} ({{ $totalPrintedPages }} page(s){{ $copiesCount > 1 && $order->items->count() === 1 ? ' • ' . $totalSelectedPages . 'p × ' . $copiesCount . ' copies' : '' }})</div>
                 </div>
                 @if($documentAvailable)
-                    <a href="{{ route('shop.cash-orders.document', [$order, $document]) }}" target="_blank" class="btn btn-outline-dark btn-sm">
-                        <i class="bi bi-arrows-fullscreen me-1"></i> Full View
-                    </a>
+                    <div class="d-flex flex-wrap gap-2">
+                        <a href="{{ route('shop.cash-orders.document.download', [$order, $document]) }}" class="btn btn-outline-primary btn-sm">
+                            <i class="bi bi-download me-1"></i> Download
+                        </a>
+                        <a href="{{ route('shop.cash-orders.document', [$order, $document]) }}" target="_blank" class="btn btn-outline-dark btn-sm">
+                            <i class="bi bi-arrows-fullscreen me-1"></i> Full View
+                        </a>
+                    </div>
                 @endif
             </div>
 
@@ -74,6 +79,9 @@
                                         <span class="badge {{ $itemMode === 'COLOR' ? 'bg-primary' : 'bg-dark' }}">{{ $itemMode }}</span>
                                         <span class="badge bg-secondary-subtle text-dark border">Pages: {{ $itemRange }}</span>
                                         <span class="badge bg-success-subtle text-success border border-success-subtle">₹{{ number_format((float) $orderItem->total_price, 2) }}</span>
+                                        <a href="{{ route('shop.cash-orders.document.download', [$order, $docRow]) }}" class="btn btn-outline-primary btn-sm py-0 px-2" title="Download file to print manually">
+                                            <i class="bi bi-download me-1"></i>Download
+                                        </a>
                                         <a href="{{ route('shop.cash-orders.document', [$order, $docRow]) }}" target="_blank" class="btn btn-outline-dark btn-sm py-0 px-2">Full View</a>
                                     </div>
                                 </div>
@@ -328,6 +336,79 @@
                 <div class="alert alert-warning small py-2 mb-3">
                     <i class="bi bi-exclamation-triangle-fill me-1"></i>
                     <strong>Manual Duplex Required:</strong> No automatic duplex printer is active. Operator must reinsert sheets after Pass 1 (odd pages) before Pass 2 (even pages).
+                </div>
+            @endif
+
+            @if(!empty($routePreviews))
+                <div class="border rounded-3 p-3 bg-light mb-3">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="small fw-bold text-dark">
+                            <i class="bi bi-printer-fill text-primary me-1"></i>{{ $isPending ? 'Predicted Target Printer & Queue' : 'Assigned Printer' }}
+                        </span>
+                        <span class="badge bg-white text-muted border" style="font-size: 0.68rem;">Live routing check</span>
+                    </div>
+                    <div class="d-grid gap-2">
+                        @foreach($order->items as $idx => $orderItem)
+                            @php
+                                $rp = $routePreviews[$orderItem->id] ?? null;
+                                $rpPrinter = $rp['printer'] ?? null;
+                                $rpStatus = $rp['status'] ?? 'unavailable';
+                                $rpReady = in_array($rpStatus, ['ready', 'assigned', 'completed'], true);
+                                $rpBadgeClass = $rpStatus === 'completed'
+                                    ? 'bg-success'
+                                    : ($rpReady ? 'bg-success-subtle text-success border border-success-subtle' : 'bg-danger-subtle text-danger border border-danger-subtle');
+                                $rpBadgeText = match ($rpStatus) {
+                                    'completed' => 'PRINTED',
+                                    'assigned' => 'ASSIGNED',
+                                    'ready' => 'ONLINE',
+                                    'offline' => 'OFFLINE',
+                                    default => 'NO COMPATIBLE',
+                                };
+                                $rpMode = strtoupper((string) ($orderItem->settings?->print_mode ?? 'bw'));
+                            @endphp
+                            <div class="bg-white border rounded-2 p-2 small">
+                                <div class="d-flex justify-content-between align-items-start gap-2">
+                                    <div style="min-width: 0;">
+                                        @if($order->items->count() > 1)
+                                            <div class="text-muted" style="font-size: 0.7rem;">Item #{{ $idx + 1 }} &bull; {{ $rpMode }} ({{ $orderItem->settings?->page_range ?: 'all' }})</div>
+                                        @endif
+                                        <div class="fw-bold text-dark text-truncate">
+                                            {{ $rpPrinter?->name ?? 'No Compatible Printer' }}
+                                        </div>
+                                        @if($rpPrinter?->printAgent)
+                                            <div class="text-muted" style="font-size: 0.7rem;">
+                                                <i class="bi bi-pc-display me-1"></i>{{ $rpPrinter->printAgent->name }}
+                                            </div>
+                                        @endif
+                                    </div>
+                                    <span class="badge {{ $rpBadgeClass }} flex-shrink-0" style="font-size: 0.65rem;">{{ $rpBadgeText }}</span>
+                                </div>
+                                <div class="text-muted mt-1" style="font-size: 0.74rem;">
+                                    {{ $rp['reason'] ?? '' }}
+                                </div>
+                                @if(!$rp['assigned'] && $rpReady)
+                                    <div class="d-flex flex-wrap gap-2 mt-1" style="font-size: 0.7rem;">
+                                        <span class="badge bg-light text-dark border">
+                                            Queue: {{ (int) ($rp['queue_jobs'] ?? 0) }} job(s)
+                                        </span>
+                                        <span class="badge bg-light text-dark border">
+                                            Est. Wait: {{ (int) ($rp['est_wait_seconds'] ?? 0) }}s
+                                        </span>
+                                    </div>
+                                @endif
+                                @if($isPending && !empty($rp['is_passport_photo']))
+                                    <div class="mt-2 px-2 py-1 rounded bg-warning-subtle text-warning-emphasis border border-warning-subtle fw-semibold" style="font-size: 0.74rem;">
+                                        <i class="bi bi-exclamation-circle-fill me-1"></i>Load glossy photo paper before clicking Approve!
+                                    </div>
+                                @endif
+                                @if(!$rpReady && $isPending)
+                                    <div class="mt-2 px-2 py-1 rounded bg-danger-subtle text-danger border border-danger-subtle fw-semibold" style="font-size: 0.74rem;">
+                                        <i class="bi bi-wifi-off me-1"></i>Job will wait in queue until a compatible printer is online (or use Download to print manually).
+                                    </div>
+                                @endif
+                            </div>
+                        @endforeach
+                    </div>
                 </div>
             @endif
 

@@ -686,6 +686,10 @@ class AgentController extends Controller
 
         return $waiting->map(function (PrintJob $job) use ($onlinePrinters) {
             $queuedAt = $job->queued_at ?? $job->created_at;
+            $cfg = is_array($job->configuration) ? $job->configuration : [];
+            $printCategory = (string) ($cfg['print_category'] ?? 'pdf');
+            $isGlossyPaperConfirm = $printCategory === 'passport_photo' && empty($cfg['passport_paper_confirmed']);
+
             return [
                 'id' => $job->id,
                 'job_uid' => $job->job_uid,
@@ -694,7 +698,12 @@ class AgentController extends Controller
                 'document_name' => $job->document?->original_name ?? 'Document',
                 'pages_count' => (int) $job->pages_count,
                 'copies' => (int) $job->copies,
-                'print_mode' => (string) ($job->configuration['print_mode'] ?? 'bw'),
+                'print_mode' => (string) ($cfg['print_mode'] ?? 'bw'),
+                'print_category' => $printCategory,
+                'confirmation_reason' => $isGlossyPaperConfirm ? 'glossy_paper' : 'stale_wait',
+                'alert_message' => $isGlossyPaperConfirm
+                    ? 'Passport Photo Order — Load glossy photo paper, then click Print Now.'
+                    : 'Waiting job needs confirmation before printing.',
                 'wait_minutes' => $queuedAt ? max(1, (int) $queuedAt->diffInMinutes(now())) : 5,
                 'online_printers' => $onlinePrinters,
             ];

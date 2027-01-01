@@ -48,7 +48,7 @@ class SmartPrinterRoutingService
 
     public function routeJob(PrintJob $job, ?int $excludePrinterId = null, bool $isFallback = false): ?Printer
     {
-        $shop = Shop::findOrFail($job->shop_id);
+        $shop = Shop::with('settings')->findOrFail($job->shop_id);
         $settings = $this->getOrCreateSettings($shop);
         $config = $job->configuration ?? [];
         $serviceType = $this->resolveServiceType($config);
@@ -67,11 +67,19 @@ class SmartPrinterRoutingService
                 ->lockForUpdate()
                 ->get();
 
+            $needsPaperConfirm = ($config['print_category'] ?? 'pdf') === 'passport_photo'
+                && (bool) ($shop->settings?->requiresPassportPaperConfirmation())
+                && empty($config['passport_paper_confirmed']);
+
             // Strict dedicated Passport Photo printer lock: NEVER fall back to another printer
             $dedicatedPassportPrinterId = $this->resolveDedicatedPassportPrinterId($shop, $config, $lockedJob->printer_id);
             if ($dedicatedPassportPrinterId !== null) {
                 $dedicated = $printers->firstWhere('id', $dedicatedPassportPrinterId);
-                if ($dedicated && $this->isPrinterEligible($dedicated, $config, null)) {
+                if ($dedicated && $this->isPrinterEligible($dedicated, $config, null, $shop)) {
+                    if ($needsPaperConfirm) {
+                        $this->pausePassportJobForPaperConfirmation($shop, $lockedJob, $dedicated);
+                        return null;
+                    }
                     $this->assignPrinter(
                         $shop,
                         $lockedJob,
@@ -106,7 +114,7 @@ class SmartPrinterRoutingService
                 return null;
             }
 
-            $eligible = $this->filterEligiblePrinters($printers, $config, $excludePrinterId);
+            $eligible = $this->filterEligiblePrinters($printers, $config, $excludePrinterId, $shop);
 
             if ($eligible->isEmpty()) {
                 $hasEnabledPrinters = $printers->where('is_enabled', true)->isNotEmpty();
@@ -170,6 +178,11 @@ class SmartPrinterRoutingService
             [$selected, $score, $reason] = $this->selectPrinterByMode($shop, $candidates, $mode, $serviceType, $settings);
 
             if (!$selected) {
+                return null;
+            }
+
+            if ($needsPaperConfirm) {
+                $this->pausePassportJobForPaperConfirmation($shop, $lockedJob, $selected);
                 return null;
             }
 
@@ -251,6 +264,7 @@ class SmartPrinterRoutingService
      */
     public function hasCompatibleOnlinePrinter(Shop $shop, array $config): bool
     {
+        $shop->loadMissing('settings');
         $enabledPrinters = Printer::with(['capabilities', 'duplexProfile', 'printAgent'])
             ->where('shop_id', $shop->id)
             ->where('is_enabled', true)
@@ -267,22 +281,41 @@ class SmartPrinterRoutingService
         );
         if ($dedicatedPassportId !== null) {
             $dedicated = $enabledPrinters->firstWhere('id', $dedicatedPassportId);
-            return $dedicated ? $this->isPrinterEligible($dedicated, $config) : false;
+            return $dedicated ? $this->isPrinterEligible($dedicated, $config, null, $shop) : false;
         }
 
-        return $enabledPrinters->contains(fn (Printer $p) => $this->isPrinterEligible($p, $config));
+        return $enabledPrinters->contains(fn (Printer $p) => $this->isPrinterEligible($p, $config, null, $shop));
+    }
+
+    /**
+     * Exclude the dedicated Passport Printer from normal (non-passport) jobs when Passport Only mode is ON.
+     */
+    private function isExcludedAsExclusivePassportPrinter(Shop $shop, Printer $printer, array $config): bool
+    {
+        if (($config['print_category'] ?? 'pdf') === 'passport_photo') {
+            return false;
+        }
+
+        $shop->loadMissing('settings');
+        $cfg = $shop->settings?->effectivePassportConfig() ?? [];
+        $passportPrinterId = (int) ($cfg['passport_printer_id'] ?? 0);
+
+        return !empty($cfg['passport_printer_exclusive']) && $passportPrinterId > 0 && $passportPrinterId === (int) $printer->id;
     }
 
     /**
      * Check if a single printer is enabled, online, and capable of handling the given configuration.
      */
-    public function isPrinterEligible(Printer $p, array $config, ?int $excludePrinterId = null): bool
+    public function isPrinterEligible(Printer $p, array $config, ?int $excludePrinterId = null, ?Shop $shop = null): bool
     {
         $paperSize = $config['paper_size'] ?? 'A4';
         $printMode = $config['print_mode'] ?? 'bw';
         $printSide = $config['print_side'] ?? 'single';
 
         if ($excludePrinterId && (int) $p->id === (int) $excludePrinterId) {
+            return false;
+        }
+        if ($shop !== null && $this->isExcludedAsExclusivePassportPrinter($shop, $p, $config)) {
             return false;
         }
         if (!$p->is_enabled) {
@@ -333,11 +366,162 @@ class SmartPrinterRoutingService
      * @param  Collection<int, Printer>  $printers
      * @return Collection<int, Printer>
      */
-    private function filterEligiblePrinters(Collection $printers, array $config, ?int $excludePrinterId = null): Collection
+    private function filterEligiblePrinters(Collection $printers, array $config, ?int $excludePrinterId = null, ?Shop $shop = null): Collection
     {
         return $printers
-            ->filter(fn (Printer $p) => $this->isPrinterEligible($p, $config, $excludePrinterId))
+            ->filter(fn (Printer $p) => $this->isPrinterEligible($p, $config, $excludePrinterId, $shop))
             ->values();
+    }
+
+    /**
+     * Read-only prediction of which printer a job config will route to using the exact live routing rules
+     * (does not mutate jobs, history, metrics, or round-robin cursor).
+     *
+     * @return array{
+     *     printer: ?Printer,
+     *     status: string,
+     *     routing_mode: string,
+     *     reason: string,
+     *     queue_jobs: int,
+     *     est_wait_seconds: int,
+     *     is_passport_photo: bool,
+     *     is_exclusive_passport: bool,
+     *     excluded_passport_printer_name: ?string,
+     *     manual_duplex_required: bool
+     * }
+     */
+    public function previewRouteForConfig(Shop $shop, array $config, ?int $requestedPrinterId = null): array
+    {
+        $shop->loadMissing('settings');
+        $settings = $this->getOrCreateSettings($shop);
+        $serviceType = $this->resolveServiceType($config);
+        $isPassport = ($config['print_category'] ?? 'pdf') === 'passport_photo';
+        $pCfg = $shop->settings?->effectivePassportConfig() ?? [];
+        $passportPrinterId = (int) ($pCfg['passport_printer_id'] ?? 0);
+        $isExclusive = !empty($pCfg['passport_printer_exclusive']) && $passportPrinterId > 0;
+
+        $printers = Printer::with(['capabilities', 'duplexProfile', 'printAgent', 'queueMetric'])
+            ->where('shop_id', $shop->id)
+            ->get();
+
+        $excludedPassportPrinterName = null;
+        if (!$isPassport && $isExclusive) {
+            $excludedPrinter = $printers->firstWhere('id', $passportPrinterId);
+            $excludedPassportPrinterName = $excludedPrinter?->name;
+        }
+
+        $baseResult = [
+            'printer' => null,
+            'status' => 'unavailable',
+            'routing_mode' => $settings->routing_mode,
+            'reason' => 'No compatible online printer available.',
+            'queue_jobs' => 0,
+            'est_wait_seconds' => 0,
+            'is_passport_photo' => $isPassport,
+            'is_exclusive_passport' => $isExclusive,
+            'excluded_passport_printer_name' => $excludedPassportPrinterName,
+            'manual_duplex_required' => false,
+        ];
+
+        $formatPrinterResult = function (Printer $p, string $mode, string $reason) use ($baseResult, $config): array {
+            $m = $p->queueMetric;
+            $queueJobs = (int) (($m?->pending_jobs ?? 0) + ($m?->active_jobs ?? 0));
+            $waitSec = (int) ($m?->estimated_wait_seconds ?? 0);
+            $manualDuplex = ($config['print_side'] ?? 'single') === 'double'
+                && !((bool) ($p->capabilities?->supports_duplex));
+
+            return array_merge($baseResult, [
+                'printer' => $p,
+                'status' => 'ready',
+                'routing_mode' => $mode,
+                'reason' => $reason,
+                'queue_jobs' => $queueJobs,
+                'est_wait_seconds' => $waitSec,
+                'manual_duplex_required' => $manualDuplex,
+            ]);
+        };
+
+        $dedicatedPassportPrinterId = $this->resolveDedicatedPassportPrinterId($shop, $config, $requestedPrinterId);
+        if ($dedicatedPassportPrinterId !== null) {
+            $dedicated = $printers->firstWhere('id', $dedicatedPassportPrinterId);
+            if ($dedicated && $this->isPrinterEligible($dedicated, $config, null, $shop)) {
+                return $formatPrinterResult(
+                    $dedicated,
+                    'passport_dedicated',
+                    "Dedicated Passport Photo printer '{$dedicated->name}' (fallback blocked)."
+                );
+            }
+
+            return array_merge($baseResult, [
+                'printer' => $dedicated,
+                'status' => 'offline',
+                'routing_mode' => 'passport_dedicated',
+                'reason' => $dedicated
+                    ? "Dedicated Passport Printer '{$dedicated->name}' is offline/unavailable (fallback blocked)."
+                    : 'Dedicated Passport Printer is unavailable (fallback blocked).',
+            ]);
+        }
+
+        $eligible = $this->filterEligiblePrinters($printers, $config, null, $shop);
+        if ($eligible->isEmpty()) {
+            if ($excludedPassportPrinterName !== null && ($config['print_mode'] ?? 'bw') === 'color') {
+                return array_merge($baseResult, [
+                    'reason' => "No normal Color printer online ('{$excludedPassportPrinterName}' is locked to Passport Only).",
+                ]);
+            }
+            return $baseResult;
+        }
+
+        $bwPreferred = false;
+        if (($config['print_mode'] ?? 'bw') === 'bw') {
+            $bwOnly = $eligible->filter(fn (Printer $p) => !($p->capabilities?->supports_color))->values();
+            if ($bwOnly->isNotEmpty()) {
+                $eligible = $bwOnly;
+                $bwPreferred = true;
+            }
+        }
+
+        $underThreshold = $eligible->filter(function (Printer $p) use ($settings) {
+            $m = $p->queueMetric;
+            $totalQ = ($m?->pending_jobs ?? 0) + ($m?->active_jobs ?? 0);
+            $wait = $m?->estimated_wait_seconds ?? 0;
+            return $totalQ < $settings->max_queue_length && $wait <= $settings->max_waiting_time;
+        })->values();
+
+        if ($underThreshold->isEmpty()) {
+            if ($settings->busy_printer_handling === 'reject') {
+                return array_merge($baseResult, [
+                    'reason' => "All eligible printers exceed max queue limit ({$settings->max_queue_length} jobs).",
+                ]);
+            }
+            $candidates = $eligible;
+        } else {
+            $candidates = $underThreshold;
+        }
+
+        $mode = $settings->routing_mode;
+        if ($requestedPrinterId && $mode === PrinterRoutingSetting::MODE_MANUAL) {
+            $manual = $candidates->firstWhere('id', $requestedPrinterId);
+            if ($manual) {
+                return $formatPrinterResult($manual, $mode, 'Manual printer assignment.');
+            }
+            if (!$settings->fallback_enabled) {
+                return array_merge($baseResult, [
+                    'reason' => 'Assigned manual printer is unavailable and fallback is disabled.',
+                ]);
+            }
+        }
+
+        [$selected, , $reason] = $this->selectPrinterByMode($shop, $candidates, $mode, $serviceType, $settings, true);
+        if (!$selected) {
+            return $baseResult;
+        }
+
+        if ($bwPreferred) {
+            $reason = "B&W printer preferred • {$reason}";
+        }
+
+        return $formatPrinterResult($selected, $mode, $reason);
     }
 
     /**
@@ -349,7 +533,8 @@ class SmartPrinterRoutingService
         Collection $candidates,
         string $mode,
         string $serviceType,
-        PrinterRoutingSetting $settings
+        PrinterRoutingSetting $settings,
+        bool $dryRun = false
     ): array {
         $priorities = $this->getPriorityMap($shop, $serviceType);
 
@@ -377,6 +562,15 @@ class SmartPrinterRoutingService
 
         if ($mode === PrinterRoutingSetting::MODE_ROUND_ROBIN) {
             $sorted = $candidates->sortBy('id')->values();
+            if ($dryRun) {
+                $cursor = PrinterRoundRobinCursor::where('shop_id', $shop->id)
+                    ->where('service_type', $serviceType)
+                    ->first();
+                $lastId = $cursor?->last_selected_printer_id;
+                $pick = $sorted->first(fn (Printer $p) => $lastId === null || $p->id > $lastId) ?? $sorted->first();
+                return [$pick, 1.0, "Round robin next printer: {$pick->name}."];
+            }
+
             $cursor = PrinterRoundRobinCursor::lockForUpdate()->firstOrCreate(
                 ['shop_id' => $shop->id, 'service_type' => $serviceType],
                 ['last_selected_printer_id' => null, 'updated_at' => now()]
@@ -604,13 +798,53 @@ class SmartPrinterRoutingService
         return $job->fresh('printer');
     }
 
+    private function pausePassportJobForPaperConfirmation(Shop $shop, PrintJob $job, Printer $printer): void
+    {
+        $job->update([
+            'printer_id' => $printer->id,
+            'waiting_for_printer' => false,
+            'awaiting_confirmation' => true,
+        ]);
+
+        PrintJobLog::create([
+            'print_job_id' => $job->id,
+            'status' => PrintJob::STATUS_QUEUED,
+            'message' => "Passport Photo paused for glossy paper confirmation on '{$printer->name}'. Click Print Now after loading photo paper.",
+            'metadata' => ['printer_id' => $printer->id, 'confirmation_reason' => 'glossy_paper'],
+            'created_at' => now(),
+        ]);
+
+        $this->recordHistory(
+            $shop,
+            $job,
+            $printer->id,
+            'passport_paper_confirmation',
+            0.0,
+            "Paused on '{$printer->name}' — waiting for shopkeeper to load glossy photo paper.",
+            false
+        );
+
+        $this->notifyOwner(
+            $shop,
+            'routing.passport_paper_confirmation',
+            "Load Glossy Photo Paper: {$job->job_uid}",
+            "Passport Photo order ({$job->job_uid}) is ready on '{$printer->name}'. Please load glossy photo paper and click Print Now."
+        );
+    }
+
     /**
-     * Confirm an old (>5 min) waiting job and route/re-queue it for immediate printing.
+     * Confirm a paused job (stale >5 min or glossy photo paper confirmation) and queue it immediately.
      */
     public function confirmAndPrintWaitingJob(PrintJob $job, ?Printer $targetPrinter = null): ?Printer
     {
+        $cfg = is_array($job->configuration) ? $job->configuration : [];
+        if (($cfg['print_category'] ?? 'pdf') === 'passport_photo') {
+            $cfg['passport_paper_confirmed'] = true;
+            $job->update(['configuration' => $cfg]);
+        }
+
         if ($targetPrinter !== null) {
-            $this->rerouteToPrinter($job, $targetPrinter, 'Shopkeeper confirmed waiting job and selected printer.');
+            $this->rerouteToPrinter($job->fresh(), $targetPrinter, 'Shopkeeper confirmed waiting job and selected printer.');
             return $targetPrinter;
         }
 

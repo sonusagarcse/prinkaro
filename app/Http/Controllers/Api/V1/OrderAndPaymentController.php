@@ -184,9 +184,14 @@ class OrderAndPaymentController extends Controller
 
             if (!empty($missingModes)) {
                 $isDedicatedPassportOffline = $isPassportCategory && !empty($validated['printer_id']);
+                $isReservedPassportOnly = !$isPassportCategory
+                    && (bool) ($shop->settings?->isPassportPrinterExclusive())
+                    && !empty($missingModes['Color']);
                 $offlineMsg = $isDedicatedPassportOffline
                     ? ('Dedicated Passport Photo printer is currently offline. Please ask the shopkeeper to turn ON the Passport printer' . ($cashOn ? ', or pay Cash at counter.' : '.'))
-                    : ('No compatible online printer for ' . implode(' + ', array_keys($missingModes)) . ' right now. Please switch print mode, ask the shopkeeper to turn ON the printer' . ($cashOn ? ', or pay Cash at counter.' : '.'));
+                    : ($isReservedPassportOnly
+                        ? ('No normal Color printer is online right now (the Passport Printer is reserved for Passport Photos only). Please switch to B&W, ask the shopkeeper to turn ON another Color printer' . ($cashOn ? ', or pay Cash at counter.' : '.'))
+                        : ('No compatible online printer for ' . implode(' + ', array_keys($missingModes)) . ' right now. Please switch print mode, ask the shopkeeper to turn ON the printer' . ($cashOn ? ', or pay Cash at counter.' : '.')));
                 return response()->json([
                     'success' => false,
                     'printer_offline' => true,
@@ -299,6 +304,8 @@ class OrderAndPaymentController extends Controller
                     'status' => $j->status,
                     'pages_count' => $j->pages_count,
                     'copies' => $j->copies,
+                    'print_category' => (string) ($j->configuration['print_category'] ?? 'pdf'),
+                    'passport_paper_confirmed' => (bool) ($j->configuration['passport_paper_confirmed'] ?? false),
                     'waiting_for_printer' => (bool) $j->waiting_for_printer,
                     'awaiting_confirmation' => (bool) $j->awaiting_confirmation,
                     'printer_name' => $j->printer?->name,

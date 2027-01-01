@@ -311,6 +311,7 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::get('/cash-orders/pending', [CashOrderController::class, 'pending'])->name('cash-orders.pending');
             Route::get('/cash-orders/{order}', [CashOrderController::class, 'show'])->name('cash-orders.show');
             Route::get('/cash-orders/{order}/document/{document}', [CashOrderController::class, 'previewDocument'])->name('cash-orders.document');
+            Route::get('/cash-orders/{order}/document/{document}/download', [CashOrderController::class, 'downloadDocument'])->name('cash-orders.document.download');
             Route::post('/cash-orders/{order}/approve', [CashOrderController::class, 'approve'])->name('cash-orders.approve');
             Route::post('/cash-orders/{order}/reject', [CashOrderController::class, 'reject'])->name('cash-orders.reject');
 
@@ -367,6 +368,7 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::post('/printers/{printer}/toggle', [PrinterManagementController::class, 'toggle'])->name('printers.toggle');
             Route::post('/printers/{printer}/default', [PrinterManagementController::class, 'setDefault'])->name('printers.default');
             Route::post('/printers/{printer}/passport-default', [PrinterManagementController::class, 'setPassportPrinter'])->name('printers.passport-default');
+            Route::post('/printers/passport-rules', [PrinterManagementController::class, 'updatePassportRules'])->name('printers.passport-rules');
             Route::delete('/printers/{printer}', [PrinterManagementController::class, 'destroy'])->name('printers.destroy');
 
             Route::get('/routing', [PrinterRoutingController::class, 'index'])->name('routing.index');

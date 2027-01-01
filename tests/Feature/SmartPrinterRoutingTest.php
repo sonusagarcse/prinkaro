@@ -421,4 +421,136 @@ class SmartPrinterRoutingTest extends TestCase
         $this->assertSame($passportPrinter->id, $job2->fresh()->printer_id);
         $this->assertTrue((bool) $job2->fresh()->waiting_for_printer);
     }
+
+    public function test_exclusive_passport_printer_blocks_normal_color_jobs_while_non_exclusive_allows_them(): void
+    {
+        [$owner, $shop, $agent, $pA, $pB, $pC, $doc] = $this->createShopWithPrinters();
+        $service = app(SmartPrinterRoutingService::class);
+
+        $settings = $shop->settings()->firstOrCreate(['shop_id' => $shop->id]);
+        $cfg = $settings->effectivePassportConfig();
+        $cfg['passport_printer_id'] = $pA->id;
+        $cfg['passport_printer_exclusive'] = false;
+        $settings->update(['passport_config' => $cfg]);
+
+        $normalColorCfg = ['print_category' => 'pdf', 'paper_size' => 'A4', 'print_mode' => 'color', 'print_side' => 'single'];
+
+        // Non-exclusive (default): normal color can still use passport printer $pA
+        $this->assertTrue($service->isPrinterEligible($pA, $normalColorCfg, null, $shop->fresh('settings')));
+
+        // Turn ON Exclusive Passport Only
+        $cfg['passport_printer_exclusive'] = true;
+        $settings->update(['passport_config' => $cfg]);
+        $shop = $shop->fresh('settings');
+
+        // Normal color MUST NOT select $pA; routes to $pB instead
+        $this->assertFalse($service->isPrinterEligible($pA, $normalColorCfg, null, $shop));
+        $job = $this->makeJob($shop, $doc, $normalColorCfg, null, 'PJ-NORM-COL-1');
+        $picked = $service->routeJob($job);
+        $this->assertSame($pB->id, $picked?->id);
+
+        // If the only other color printer goes offline, normal color has NO compatible printer
+        $pB->update(['status' => Printer::STATUS_OFFLINE]);
+        $this->assertFalse($service->hasCompatibleOnlinePrinter($shop, $normalColorCfg));
+
+        // Passport jobs STILL route strictly to $pA
+        $ppCfg = ['print_category' => 'passport_photo', 'paper_size' => 'A4', 'print_mode' => 'color', 'print_side' => 'single'];
+        $this->assertTrue($service->hasCompatibleOnlinePrinter($shop, $ppCfg));
+        $ppJob = $this->makeJob($shop, $doc, $ppCfg, null, 'PJ-PP-EXCL-1');
+        $this->assertSame($pA->id, $service->routeJob($ppJob)?->id);
+    }
+
+    public function test_passport_confirm_before_print_pauses_job_and_prints_once_confirmed_without_looping(): void
+    {
+        [$owner, $shop, $agent, $pA, $pB, $pC, $doc] = $this->createShopWithPrinters();
+        $service = app(SmartPrinterRoutingService::class);
+
+        $settings = $shop->settings()->firstOrCreate(['shop_id' => $shop->id]);
+        $cfg = $settings->effectivePassportConfig();
+        $cfg['passport_printer_id'] = $pA->id;
+        $cfg['passport_confirm_before_print'] = true;
+        $settings->update(['passport_config' => $cfg]);
+
+        $ppCfg = ['print_category' => 'passport_photo', 'paper_size' => 'A4', 'print_mode' => 'color', 'print_side' => 'single'];
+        $job = $this->makeJob($shop->fresh('settings'), $doc, $ppCfg, null, 'PJ-PP-PAPER-1');
+
+        // Initial routing pauses job for glossy paper confirmation
+        $result = $service->routeJob($job);
+        $this->assertNull($result);
+        $job = $job->fresh();
+        $this->assertSame($pA->id, $job->printer_id);
+        $this->assertTrue((bool) $job->awaiting_confirmation);
+        $this->assertFalse((bool) $job->waiting_for_printer);
+
+        // Owner receives glossy paper confirmation notification
+        $this->assertDatabaseHas('notifications', [
+            'shop_id' => $shop->id,
+            'type' => 'routing.passport_paper_confirmation',
+        ]);
+
+        // Shopkeeper clicks Print Now -> clears confirmation flag, sets passport_paper_confirmed, routes immediately (no loop!)
+        $assigned = $service->confirmAndPrintWaitingJob($job);
+        $this->assertSame($pA->id, $assigned?->id);
+        $job = $job->fresh();
+        $this->assertFalse((bool) $job->awaiting_confirmation);
+        $this->assertTrue((bool) ($job->configuration['passport_paper_confirmed'] ?? false));
+    }
+
+    public function test_single_printer_shop_cannot_enable_exclusive_mode_but_can_enable_glossy_paper_alert(): void
+    {
+        $ownerRole = Role::where('slug', Role::SHOP_OWNER)->first();
+        $owner = User::factory()->create(['role_id' => $ownerRole->id, 'is_active' => true]);
+        $shop = Shop::create([
+            'owner_id' => $owner->id, 'name' => 'Single Printer Shop', 'mobile' => '9876543288',
+            'address' => 'Main', 'city' => 'Gaya', 'district' => 'Gaya', 'state' => 'Bihar', 'pin_code' => '824206',
+        ]);
+        $owner->update(['current_shop_id' => $shop->id]);
+
+        $p1 = Printer::create(['shop_id' => $shop->id, 'name' => 'Brother Combo', 'status' => 'online', 'is_enabled' => true]);
+        $settings = $shop->settings()->firstOrCreate(['shop_id' => $shop->id]);
+        $cfg = $settings->effectivePassportConfig();
+        $cfg['passport_printer_id'] = $p1->id;
+        $settings->update(['passport_config' => $cfg]);
+
+        // Blocked on 1-printer shop
+        $this->actingAs($owner)
+            ->post(route('shop.printers.passport-rules'), [
+                'passport_printer_exclusive' => '1',
+                'passport_confirm_before_print' => '1',
+            ])
+            ->assertSessionHasErrors('passport_printer_exclusive');
+
+        // Glossy Paper Alert alone succeeds on 1-printer shop
+        $this->actingAs($owner)
+            ->post(route('shop.printers.passport-rules'), [
+                'passport_confirm_before_print' => '1',
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success');
+
+        $fresh = $shop->settings()->first()->effectivePassportConfig();
+        $this->assertFalse((bool) ($fresh['passport_printer_exclusive'] ?? false));
+        $this->assertTrue((bool) ($fresh['passport_confirm_before_print'] ?? false));
+
+        // Add 2nd printer -> exclusive mode allowed, then hiding 2nd printer auto-disables exclusive mode safely
+        $p2 = Printer::create(['shop_id' => $shop->id, 'name' => 'HP Color', 'status' => 'online', 'is_enabled' => true]);
+        $this->actingAs($owner)
+            ->post(route('shop.printers.passport-rules'), [
+                'passport_printer_exclusive' => '1',
+                'passport_confirm_before_print' => '1',
+            ])
+            ->assertSessionHasNoErrors();
+        $this->assertTrue((bool) $shop->settings()->first()->isPassportPrinterExclusive());
+
+        $this->actingAs($owner)->post(route('shop.printers.toggle', $p2));
+        $this->assertFalse((bool) $shop->settings()->first()->isPassportPrinterExclusive());
+
+        // Re-enable $p2 & exclusive, then delete $p1 -> cleans up passport_printer_id & exclusive safely
+        $this->actingAs($owner)->post(route('shop.printers.toggle', $p2));
+        $this->actingAs($owner)->post(route('shop.printers.passport-rules'), ['passport_printer_exclusive' => '1']);
+        $this->actingAs($owner)->delete(route('shop.printers.destroy', $p1));
+        $afterDel = $shop->settings()->first()->effectivePassportConfig();
+        $this->assertEmpty($afterDel['passport_printer_id'] ?? null);
+        $this->assertFalse((bool) ($afterDel['passport_printer_exclusive'] ?? false));
+    }
 }

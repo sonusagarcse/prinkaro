@@ -126,7 +126,18 @@ class PrinterManagementController extends Controller
         $printer->update(['is_enabled' => !$printer->is_enabled]);
         $state = $printer->is_enabled ? 'visible & active' : 'hidden';
 
-        return back()->with('success', "Printer '{$printer->name}' is now {$state}.");
+        $notice = '';
+        if (!$printer->is_enabled && $shop->settings?->isPassportPrinterExclusive()) {
+            $enabledCount = $shop->printers()->where('is_enabled', true)->count();
+            if ($enabledCount < 2) {
+                $cfg = $shop->settings->effectivePassportConfig();
+                $cfg['passport_printer_exclusive'] = false;
+                $shop->settings->update(['passport_config' => $cfg]);
+                $notice = ' "Passport Only" mode was automatically turned OFF because fewer than 2 printers are active.';
+            }
+        }
+
+        return back()->with('success', "Printer '{$printer->name}' is now {$state}.{$notice}");
     }
 
     public function setDefault(Request $request, Printer $printer): RedirectResponse
@@ -163,6 +174,45 @@ class PrinterManagementController extends Controller
         return back()->with('success', "Passport Photo printer set to '{$printer->name}'.");
     }
 
+    public function updatePassportRules(Request $request): RedirectResponse
+    {
+        /** @var Shop $shop */
+        $shop = $request->attributes->get('current_shop');
+        Gate::authorize('manageStaff', $shop);
+
+        $settings = $shop->settings()->firstOrCreate(['shop_id' => $shop->id]);
+        $cfg = $settings->effectivePassportConfig();
+
+        $wantExclusive = $request->boolean('passport_printer_exclusive');
+        $wantConfirm = $request->boolean('passport_confirm_before_print');
+        $passportPrinterId = (int) ($cfg['passport_printer_id'] ?? 0);
+        $enabledPrintersCount = $shop->printers()->where('is_enabled', true)->count();
+
+        if ($wantExclusive) {
+            if ($passportPrinterId <= 0) {
+                return back()->withErrors([
+                    'passport_printer_exclusive' => 'Please click "Set Passport Printer" on a printer first before enabling Passport Only mode.',
+                ]);
+            }
+            if ($enabledPrintersCount < 2) {
+                return back()->withErrors([
+                    'passport_printer_exclusive' => 'Add/enable at least 2 printers before turning on Passport Only mode. For a single-printer shop, use "Ask Before Printing (Glossy Paper Alert)" instead.',
+                ]);
+            }
+        }
+
+        $cfg['passport_printer_exclusive'] = $wantExclusive;
+        $cfg['passport_confirm_before_print'] = $wantConfirm;
+        $settings->update(['passport_config' => $cfg]);
+
+        AuditLog::record('shop.printers.passport_rules_updated', $request->user(), $shop, null, [
+            'passport_printer_exclusive' => $wantExclusive,
+            'passport_confirm_before_print' => $wantConfirm,
+        ], $request);
+
+        return back()->with('success', 'Passport Photo printer & paper protection settings updated.');
+    }
+
     public function destroy(Request $request, Printer $printer): RedirectResponse
     {
         /** @var Shop $shop */
@@ -183,6 +233,19 @@ class PrinterManagementController extends Controller
             ], null, $request);
 
             $printer->delete();
+
+            $settings = $shop->settings()->first();
+            if ($settings) {
+                $cfg = $settings->effectivePassportConfig();
+                if ((int) ($cfg['passport_printer_id'] ?? 0) === (int) $printer->id) {
+                    $cfg['passport_printer_id'] = null;
+                    $cfg['passport_printer_exclusive'] = false;
+                    $settings->update(['passport_config' => $cfg]);
+                } elseif (!empty($cfg['passport_printer_exclusive']) && $shop->printers()->where('is_enabled', true)->count() < 2) {
+                    $cfg['passport_printer_exclusive'] = false;
+                    $settings->update(['passport_config' => $cfg]);
+                }
+            }
 
             if ($wasDefault) {
                 $replacement = $shop->printers()

@@ -12,6 +12,7 @@
     $allJobsPrinted = !$isRejected && $jobs->isNotEmpty() && $jobs->every(fn ($j) => in_array($j->status, ['SUBMITTED_TO_SPOOLER', 'COMPLETED'], true));
     $isTerminalOrderState = $allJobsPrinted || $isRejected || $order->status === 'cancelled';
     $anyWaitingPrinter = $jobs->contains(fn ($j) => $j->status === 'QUEUED' && ($j->waiting_for_printer || $j->awaiting_confirmation));
+    $anyAwaitingPaper = $jobs->contains(fn ($j) => $j->status === 'QUEUED' && $j->awaiting_confirmation && (($j->configuration['print_category'] ?? 'pdf') === 'passport_photo') && empty($j->configuration['passport_paper_confirmed']));
 
     $statusText = 'Order Submitted';
     if ($isCash) {
@@ -43,6 +44,8 @@
             $statusText = 'Payment Failed';
         } elseif ($allJobsPrinted) {
             $statusText = 'Printed Successfully!';
+        } elseif ($anyAwaitingPaper) {
+            $statusText = 'Payment Confirmed — Waiting for shopkeeper to load photo paper & print';
         } elseif ($anyWaitingPrinter) {
             $statusText = 'Payment Confirmed — Waiting for Compatible Shop Printer';
         } elseif ($job) {
@@ -468,7 +471,11 @@
                     <div class="small text-muted">{{ $j->pages_count }} page(s) &times; {{ $j->copies }} cop(y/ies)</div>
                     <div class="small text-warning-emphasis job-substatus">
                         @if($j->awaiting_confirmation)
-                            Printer is back online — awaiting shopkeeper Print Now confirmation
+                            @if((($j->configuration['print_category'] ?? 'pdf') === 'passport_photo') && empty($j->configuration['passport_paper_confirmed']))
+                                Waiting for shopkeeper to load glossy photo paper &amp; click Print Now
+                            @else
+                                Printer is back online — awaiting shopkeeper Print Now confirmation
+                            @endif
                         @elseif($j->waiting_for_printer)
                             Compatible printer offline at shop — queued safely until printer turns ON
                         @elseif($j->printer)
@@ -590,7 +597,12 @@ function mapRealtimeStatus(d) {
             return { text: failedCount > 0 ? 'Some Print Jobs Failed — Please check with shopkeeper' : 'Order Updated', printed: printedCount > 0, done: true };
         }
         if (confirmCount > 0) {
-            return { text: (printedCount > 0 ? `${printedCount} printed • ` : '') + 'Printer back online — waiting for shopkeeper confirmation', printed: false, done: false };
+            const awaitingPaper = jobs.some(j => j.status === 'QUEUED' && j.awaiting_confirmation && j.print_category === 'passport_photo' && !j.passport_paper_confirmed);
+            return {
+                text: (printedCount > 0 ? `${printedCount} printed • ` : '') + (awaitingPaper ? 'Waiting for shopkeeper to load photo paper & print' : 'Printer back online — waiting for shopkeeper confirmation'),
+                printed: false,
+                done: false
+            };
         }
         if (waitingCount > 0) {
             return { text: (printedCount > 0 ? `${printedCount} printed • ` : '') + 'Waiting for compatible shop printer to come online...', printed: false, done: false };

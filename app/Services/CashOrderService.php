@@ -418,6 +418,8 @@ class CashOrderService
                             'page_range' => $settings?->page_range ?? 'all',
                             'orientation' => $settings?->orientation ?? 'auto',
                             'scaling' => $settings?->scaling ?? 'fit_to_page',
+                            // Cash orders are already manually approved by the shopkeeper at counter.
+                            'passport_paper_confirmed' => ($settings?->print_category ?? 'pdf') === 'passport_photo',
                         ],
                         'queued_at' => $now,
                     ]
