@@ -17,9 +17,9 @@ class MacroPrintService
      * @param  array<int, string>  $imageBlobs
      * @return array{pdf_bytes: string, page_count: int, photo_count: int}
      */
-    public function generateMultiPageA4Pdf(array $imageBlobs, int $perPage = 4): array
+    public function generateMultiPageA4Pdf(array $imageBlobs, int $perPage = 4, bool $showBorder = true): array
     {
-        return $this->renderMultiPageA4Pdf($imageBlobs, $perPage, false);
+        return $this->renderMultiPageA4Pdf($imageBlobs, $perPage, false, $showBorder);
     }
 
     /**
@@ -28,16 +28,16 @@ class MacroPrintService
      * @param  array<int, string>  $filePaths
      * @return array{pdf_bytes: string, page_count: int, photo_count: int}
      */
-    public function generateMultiPageA4PdfFromPaths(array $filePaths, int $perPage = 4): array
+    public function generateMultiPageA4PdfFromPaths(array $filePaths, int $perPage = 4, bool $showBorder = true): array
     {
-        return $this->renderMultiPageA4Pdf($filePaths, $perPage, true);
+        return $this->renderMultiPageA4Pdf($filePaths, $perPage, true, $showBorder);
     }
 
     /**
      * @param  array<int, string>  $items
      * @return array{pdf_bytes: string, page_count: int, photo_count: int}
      */
-    private function renderMultiPageA4Pdf(array $items, int $perPage, bool $isPaths): array
+    private function renderMultiPageA4Pdf(array $items, int $perPage, bool $isPaths, bool $showBorder = true): array
     {
         if (!function_exists('imagecreatetruecolor')) {
             throw new RuntimeException('PHP GD extension is required for Macro Print.');
@@ -65,7 +65,7 @@ class MacroPrintService
                 throw new RuntimeException('Unable to allocate A4 canvas for Macro Print.');
             }
             $white = imagecolorallocate($canvas, 255, 255, 255);
-            $border = imagecolorallocate($canvas, 226, 232, 240);
+            $border = imagecolorallocate($canvas, 203, 213, 225);
             imagefill($canvas, 0, 0, $white);
 
             foreach ($pageImages as $idx => $item) {
@@ -107,7 +107,9 @@ class MacroPrintService
                 $drawY = $slotY + (int) floor(($slotH - $drawH) / 2);
 
                 imagecopyresampled($canvas, $src, $drawX, $drawY, 0, 0, $drawW, $drawH, $srcW, $srcH);
-                imagerectangle($canvas, $drawX, $drawY, $drawX + $drawW - 1, $drawY + $drawH - 1, $border);
+                if ($showBorder) {
+                    imagerectangle($canvas, $drawX, $drawY, $drawX + $drawW - 1, $drawY + $drawH - 1, $border);
+                }
                 imagedestroy($src);
             }
 

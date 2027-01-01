@@ -4,6 +4,7 @@ window.__macroPrintInitialized = true;
 (function () {
     const inputEl = document.getElementById('macroPrintImagesInput');
     const perPageEl = document.getElementById('macroPerPageSelect');
+    const borderToggleEl = document.getElementById('macroBorderToggle');
     const thumbsRow = document.getElementById('macroThumbsRow');
     const estimateBadge = document.getElementById('macroPageEstimateBadge');
     const clearBtn = document.getElementById('macroClearBtn');
@@ -13,7 +14,18 @@ window.__macroPrintInitialized = true;
 
     if (!inputEl) return;
 
+    // Each entry: { file: File, rotationDeg: 0 | 90 | 180 | 270 }
     let selectedFiles = [];
+    let _macroRebuildTimer = null;
+    let _macroBuildSeq = 0;
+
+    function scheduleMacroRebuild(delayMs = 450) {
+        if (_macroRebuildTimer) clearTimeout(_macroRebuildTimer);
+        _macroRebuildTimer = setTimeout(() => {
+            _macroRebuildTimer = null;
+            buildAndUploadMacroPdf();
+        }, delayMs);
+    }
 
     function renderSelectedState() {
         const perPage = parseInt(perPageEl?.value || '4', 10) || 4;
@@ -25,26 +37,46 @@ window.__macroPrintInitialized = true;
         if (thumbsRow) {
             thumbsRow.innerHTML = '';
             thumbsRow.classList.toggle('d-none', count === 0);
-            selectedFiles.forEach((file, idx) => {
+            selectedFiles.forEach((entry, idx) => {
+                const file = entry.file;
+                const rot = Number(entry.rotationDeg || 0) % 360;
                 const wrap = document.createElement('div');
                 wrap.className = 'position-relative border rounded overflow-hidden bg-light';
-                wrap.style.cssText = 'width:64px;height:64px;';
+                wrap.style.cssText = 'width:68px;height:68px;';
                 const img = document.createElement('img');
                 img.src = URL.createObjectURL(file);
                 img.alt = file.name;
-                img.style.cssText = 'width:100%;height:100%;object-fit:cover;';
+                img.style.cssText = `width:100%;height:100%;object-fit:cover;transition:transform 0.2s ease;transform:rotate(${rot}deg);`;
                 img.onload = () => URL.revokeObjectURL(img.src);
                 img.onerror = () => URL.revokeObjectURL(img.src);
+
+                const rotateBtn = document.createElement('button');
+                rotateBtn.type = 'button';
+                rotateBtn.className = 'btn btn-dark bg-opacity-75 text-white btn-sm position-absolute top-0 start-0 p-0 d-flex align-items-center justify-content-center border-0 macro-rotate-thumb-btn';
+                rotateBtn.style.cssText = 'width:20px;height:20px;line-height:1;font-size:10px;border-radius:0 0 6px 0;';
+                rotateBtn.setAttribute('aria-label', 'Rotate photo 90 degrees');
+                rotateBtn.title = 'Rotate 90°';
+                rotateBtn.innerHTML = '<i class="bi bi-arrow-clockwise"></i>';
+                rotateBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    entry.rotationDeg = (Number(entry.rotationDeg || 0) + 90) % 360;
+                    img.style.transform = `rotate(${entry.rotationDeg}deg)`;
+                    scheduleMacroRebuild(450);
+                });
 
                 const removeBtn = document.createElement('button');
                 removeBtn.type = 'button';
                 removeBtn.className = 'btn btn-danger btn-sm position-absolute top-0 end-0 p-0 d-flex align-items-center justify-content-center macro-remove-thumb-btn';
-                removeBtn.style.cssText = 'width:18px;height:18px;line-height:1;font-size:11px;border-radius:0 0 0 6px;';
+                removeBtn.style.cssText = 'width:20px;height:20px;line-height:1;font-size:11px;border-radius:0 0 0 6px;';
                 removeBtn.setAttribute('aria-label', 'Remove photo');
                 removeBtn.title = 'Remove photo';
                 removeBtn.innerHTML = '<i class="bi bi-x"></i>';
                 removeBtn.addEventListener('click', async (e) => {
                     e.stopPropagation();
+                    if (_macroRebuildTimer) {
+                        clearTimeout(_macroRebuildTimer);
+                        _macroRebuildTimer = null;
+                    }
                     selectedFiles.splice(idx, 1);
                     renderSelectedState();
                     if (selectedFiles.length > 0) {
@@ -53,6 +85,7 @@ window.__macroPrintInitialized = true;
                         uploadedDocId = null;
                         uploadedDocToken = null;
                         previewLink?.classList.add('d-none');
+                        document.getElementById('macroPdfPreviewWrap')?.classList.add('d-none');
                         if (statusEl) statusEl.textContent = '';
                     }
                 });
@@ -62,6 +95,7 @@ window.__macroPrintInitialized = true;
                 pageTag.style.fontSize = '9px';
                 pageTag.textContent = `P${Math.floor(idx / perPage) + 1}`;
                 wrap.appendChild(img);
+                wrap.appendChild(rotateBtn);
                 wrap.appendChild(removeBtn);
                 wrap.appendChild(pageTag);
                 thumbsRow.appendChild(wrap);
@@ -137,9 +171,15 @@ window.__macroPrintInitialized = true;
 
     async function buildAndUploadMacroPdf() {
         if (selectedFiles.length === 0) return;
+        if (typeof window.ensurePortalOnline === 'function' && !window.ensurePortalOnline(statusEl)) {
+            return;
+        }
+        const mySeq = ++_macroBuildSeq;
         const perPage = parseInt(perPageEl?.value || '4', 10) || 4;
+        const showBorder = borderToggleEl ? borderToggleEl.checked : true;
+        const maxSide = perPage <= 2 ? 1800 : 1400;
         if (statusEl) {
-            statusEl.innerHTML = '<span class="text-primary">Preparing A4 pages &amp; calculating price...</span>';
+            statusEl.innerHTML = '<span class="text-primary">Optimizing photos &amp; preparing A4 pages...</span>';
         }
         previewLink?.classList.add('d-none');
 
@@ -157,11 +197,13 @@ window.__macroPrintInitialized = true;
             let data = null;
 
             for (let b = 0; b < batchTotal; b++) {
+                if (mySeq !== _macroBuildSeq) return;
                 const start = b * BATCH_SIZE;
                 const chunk = selectedFiles.slice(start, start + BATCH_SIZE);
                 const fd = new FormData();
                 fd.append('shop_slug', shopSlug);
                 fd.append('per_page', String(perPage));
+                fd.append('show_border', showBorder ? '1' : '0');
                 if (useBatched) {
                     fd.append('batch_id', batchId);
                     fd.append('batch_index', String(b));
@@ -171,12 +213,20 @@ window.__macroPrintInitialized = true;
                     window.setPortalLoaderProgress?.(
                         b === batchTotal - 1 ? null : pct,
                         b === batchTotal - 1 ? `Generating A4 PDF (${totalFiles} photos)...` : `Uploading batch ${b + 1} of ${batchTotal} (${sentSoFar}/${totalFiles} photos)...`,
-                        b === batchTotal - 1 ? 'Combining all photos at 300 DPI' : 'Sending photos safely in small batches'
+                        b === batchTotal - 1 ? 'Combining all photos at 300 DPI' : 'Sending optimized photos safely in batches'
                     );
                 }
 
-                for (const f of chunk) {
-                    const normalized = await window.normalizeUploadImageFile(f);
+                for (const entry of chunk) {
+                    let normalized = await window.normalizeUploadImageFile(entry.file);
+                    if (typeof window.optimizeUploadImageFile === 'function') {
+                        normalized = await window.optimizeUploadImageFile(normalized, {
+                            maxSide,
+                            quality: 0.92,
+                            skipMaxBytes: 450 * 1024,
+                            rotationDeg: Number(entry.rotationDeg || 0) % 360,
+                        });
+                    }
                     fd.append('images[]', normalized);
                 }
 
@@ -191,6 +241,7 @@ window.__macroPrintInitialized = true;
                 }
             }
 
+            if (mySeq !== _macroBuildSeq) return;
             if (res && res.ok && data && data.success && data.data) {
                 uploadedDocId = data.data.id;
                 uploadedDocToken = data.data.upload_token || null;
@@ -215,6 +266,7 @@ window.__macroPrintInitialized = true;
                 statusEl.replaceChildren(errSpan);
             }
         } catch (err) {
+            if (mySeq !== _macroBuildSeq) return;
             if (statusEl) {
                 document.getElementById('macroPdfPreviewWrap')?.classList.add('d-none');
                 const errSpan = document.createElement('span');
@@ -223,7 +275,9 @@ window.__macroPrintInitialized = true;
                 statusEl.replaceChildren(errSpan);
             }
         } finally {
-            window.hidePortalLoader?.();
+            if (mySeq === _macroBuildSeq) {
+                window.hidePortalLoader?.();
+            }
         }
     }
 
@@ -290,11 +344,15 @@ window.__macroPrintInitialized = true;
                     const remaining = maxMacroItems - selectedFiles.length;
                     window.updatePortalLoaderText?.('Please Wait...', `Extracting pages from ${f.name}...`);
                     const pageImgs = await extractPdfPagesAsImages(f, remaining);
-                    selectedFiles = selectedFiles.concat(pageImgs).slice(0, maxMacroItems);
+                    pageImgs.forEach((pf) => {
+                        if (selectedFiles.length < maxMacroItems) {
+                            selectedFiles.push({ file: pf, rotationDeg: 0 });
+                        }
+                    });
                 } else if (f.size > macroLimitMb * 1024 * 1024) {
                     skippedTooLarge.push(f.name);
                 } else {
-                    selectedFiles.push(f);
+                    selectedFiles.push({ file: f, rotationDeg: 0 });
                 }
             }
         } catch (err) {
@@ -324,9 +382,20 @@ window.__macroPrintInitialized = true;
         }
     });
 
+    borderToggleEl?.addEventListener('change', async () => {
+        if (selectedFiles.length > 0) {
+            await buildAndUploadMacroPdf();
+        }
+    });
+
     generateBtn?.addEventListener('click', buildAndUploadMacroPdf);
 
     window.resetMacroPrintFlow = function () {
+        if (_macroRebuildTimer) {
+            clearTimeout(_macroRebuildTimer);
+            _macroRebuildTimer = null;
+        }
+        _macroBuildSeq++;
         selectedFiles = [];
         if (inputEl) inputEl.value = '';
         previewLink?.classList.add('d-none');

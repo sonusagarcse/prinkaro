@@ -410,7 +410,7 @@
             <div class="small text-uppercase text-muted fw-bold">Your Cash Print Code</div>
             <div class="display-5 fw-bold text-dark my-1 user-select-all" id="trackPrintCode">{{ $order->print_code }}</div>
             <div>
-                <button type="button" class="btn btn-outline-dark btn-sm rounded-pill" onclick="navigator.clipboard?.writeText(document.getElementById('trackPrintCode').textContent)">
+                <button type="button" class="btn btn-outline-dark btn-sm rounded-pill" onclick="copyTrackPrintCode(this)">
                     <i class="bi bi-clipboard me-1"></i> Copy Print Code
                 </button>
             </div>
@@ -490,14 +490,79 @@
             </p>
         @endforelse
     </div>
+
+    <div class="d-flex flex-wrap gap-2 mt-4 justify-content-center">
+        @if($order->shop?->slug)
+            <a href="{{ route('customer.portal', $order->shop->slug) }}" class="btn btn-primary rounded-pill px-4 fw-semibold">
+                <i class="bi bi-plus-circle me-1"></i> Print Another File
+            </a>
+        @endif
+        <button type="button" class="btn btn-outline-secondary rounded-pill px-4 fw-semibold" id="shareReceiptBtn" onclick="shareOrderReceipt()">
+            <i class="bi bi-share me-1"></i> Share Order Details
+        </button>
+    </div>
 </div>
 @endsection
 
 @push('scripts')
 <script>
 const orderNum = @json($order->order_number);
+const ORDER_SHOP_NAME = @json($order->shop?->name ?? ($brandName ?? 'EazyPrynt'));
+const ORDER_PRINT_CODE = @json((string) ($order->print_code ?? ''));
+const ORDER_TOTAL_DISPLAY = @json('₹' . number_format((float) $order->total_amount, 2));
 const API_BASE = @json(url('/api/v1'));
 const IS_TERMINAL_INITIAL = @json($isTerminalOrderState);
+
+async function copyTrackPrintCode(btnEl) {
+    const code = (document.getElementById('trackPrintCode')?.textContent || '').trim();
+    if (!code) return;
+    let copied = false;
+    try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(code);
+            copied = true;
+        }
+    } catch (_) {}
+    if (!copied) {
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = code;
+            ta.setAttribute('readonly', 'readonly');
+            ta.style.cssText = 'position:fixed;top:-9999px;opacity:0;';
+            document.body.appendChild(ta);
+            ta.select();
+            copied = document.execCommand('copy');
+            document.body.removeChild(ta);
+        } catch (_) {}
+    }
+    if (copied && btnEl) {
+        if (!btnEl.dataset.origHtml) btnEl.dataset.origHtml = btnEl.innerHTML;
+        if (btnEl._copyTimer) clearTimeout(btnEl._copyTimer);
+        btnEl.innerHTML = '<i class="bi bi-check2 me-1"></i> Copied!';
+        btnEl.classList.add('btn-success', 'text-white');
+        btnEl.classList.remove('btn-outline-dark');
+        btnEl._copyTimer = setTimeout(() => {
+            btnEl.innerHTML = btnEl.dataset.origHtml;
+            btnEl.classList.remove('btn-success', 'text-white');
+            btnEl.classList.add('btn-outline-dark');
+            btnEl._copyTimer = null;
+        }, 2000);
+    }
+}
+
+async function shareOrderReceipt() {
+    const codePart = ORDER_PRINT_CODE ? `\nPrint Code: ${ORDER_PRINT_CODE}` : '';
+    const text = `${ORDER_SHOP_NAME} Print Order\nOrder: ${orderNum}${codePart}\nTotal: ${ORDER_TOTAL_DISPLAY}\nTrack: ${window.location.href}`;
+    try {
+        if (navigator.share) {
+            await navigator.share({ title: `${ORDER_SHOP_NAME} — Order ${orderNum}`, text });
+            return;
+        }
+    } catch (err) {
+        if (err && err.name === 'AbortError') return;
+    }
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+}
 
 function mapRealtimeStatus(d) {
     const jobs = Array.isArray(d.print_jobs) ? d.print_jobs : [];

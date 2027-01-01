@@ -27,6 +27,7 @@ class MacroPrintController extends Controller
             'images' => ['required', 'array', 'min:1', 'max:48'],
             'images.*' => ['required', 'file', 'mimetypes:image/jpeg,image/pjpeg,image/jpg,image/jfif,image/png,image/x-png,image/webp,image/bmp,image/gif', "max:{$maxMacroKb}"],
             'per_page' => ['nullable', 'integer', 'in:2,4,6,8,10,12'],
+            'show_border' => ['nullable', 'boolean'],
             'batch_id' => ['nullable', 'string', 'regex:/^[a-zA-Z0-9\-]{16,64}$/'],
             'batch_index' => ['nullable', 'integer', 'min:0', 'max:20'],
             'batch_total' => ['nullable', 'integer', 'min:1', 'max:20'],
@@ -134,8 +135,9 @@ class MacroPrintController extends Controller
         }
 
         $perPage = (int) ($validated['per_page'] ?? 4);
+        $showBorder = $request->has('show_border') ? $request->boolean('show_border') : true;
         try {
-            $result = $macroService->generateMultiPageA4PdfFromPaths($filePaths, $perPage);
+            $result = $macroService->generateMultiPageA4PdfFromPaths($filePaths, $perPage, $showBorder);
         } finally {
             if ($batchDir !== null && Storage::disk('local')->exists($batchDir)) {
                 Storage::disk('local')->deleteDirectory($batchDir);

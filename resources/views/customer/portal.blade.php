@@ -122,7 +122,7 @@
             </div>
             <span class="badge bg-primary-subtle text-primary" id="macroPageEstimateBadge">0 items</span>
         </div>
-        <p class="small text-muted mb-3">Multiple photos ya multi-page PDF (e.g. 5 pages) select karein — sabhi selected items dropdown count ke hisaab se A4 pages par compactly fit ho jayenge.</p>
+        <p class="small text-muted mb-3">Multiple photos ya multi-page PDF (e.g. 5 pages) select karein — sabhi selected items A4 pages par compactly fit ho jayenge. Tilted photo ke liye thumbnail ka <strong>rotate</strong> button use karein.</p>
         <div class="row g-2 mb-3 align-items-end">
             <div class="col-md-7">
                 <label class="form-label small fw-semibold">Select Photos or PDF (PDF, JPG, JFIF, PNG, WEBP, HEIC)</label>
@@ -142,11 +142,15 @@
         </div>
         <div id="macroThumbsRow" class="d-flex flex-wrap gap-2 mb-2 d-none"></div>
         <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-2">
-            <div class="d-flex gap-2">
+            <div class="d-flex flex-wrap align-items-center gap-2">
                 <button type="button" id="macroClearBtn" class="btn btn-outline-secondary btn-sm d-none">Clear Photos</button>
                 <button type="button" id="macroGenerateBtn" class="btn btn-primary btn-sm d-none">
                     <i class="bi bi-magic me-1"></i>Prepare A4 PDF
                 </button>
+                <label class="form-check form-switch d-inline-flex align-items-center gap-2 mb-0 small text-muted bg-light border rounded-pill px-3 py-1" style="cursor:pointer;">
+                    <input class="form-check-input m-0" type="checkbox" id="macroBorderToggle" checked>
+                    <span class="fw-semibold" style="font-size:0.78rem;">Cutting border</span>
+                </label>
             </div>
             <a id="macroPdfPreviewLink" href="#" target="_blank" class="btn btn-outline-primary btn-sm rounded-pill d-none">
                 <i class="bi bi-eye me-1"></i>Preview A4 PDF
@@ -388,6 +392,15 @@
                         <span>Custom</span>
                     </label>
                 </div>
+                <div id="passportHdCutoutWrap" class="d-none mt-2 pt-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <span id="passportBgEngineHint" class="small text-muted" style="font-size: 0.76rem;">
+                        <i class="bi bi-lightning-charge-fill text-warning me-1"></i>Fast mobile cutout active
+                    </span>
+                    <button type="button" id="passportHdCutoutBtn" class="btn btn-outline-primary btn-sm rounded-pill py-0 px-2 d-inline-flex align-items-center gap-1" style="font-size: 0.76rem;" onclick="upgradePassportBgToHd()" title="Sharper hair edges (downloads ~44 MB AI model once)">
+                        <i class="bi bi-stars"></i>
+                        <span>HD Cutout</span>
+                    </button>
+                </div>
             </div>
         </div>
 
@@ -613,7 +626,13 @@
                 </div>
             </div>
             <div class="col-12 mt-2">
-                <input type="text" id="couponCode" class="form-control form-control-sm config-input" placeholder="Coupon Code (Optional)">
+                <div class="input-group input-group-sm">
+                    <span class="input-group-text bg-white text-muted"><i class="bi bi-ticket-perforated"></i></span>
+                    <input type="text" id="couponCode" class="form-control text-uppercase" placeholder="Coupon Code (Optional)" autocomplete="off" maxlength="50">
+                    <button type="button" id="couponApplyBtn" class="btn btn-outline-primary fw-semibold px-3">Apply</button>
+                    <button type="button" id="couponClearBtn" class="btn btn-outline-secondary d-none" title="Remove coupon" aria-label="Remove coupon"><i class="bi bi-x-lg"></i></button>
+                </div>
+                <div id="couponFeedback" class="small mt-1 d-none"></div>
             </div>
         </div>
     </div>
@@ -719,7 +738,7 @@
         <div class="p-3 rounded-4 bg-light border border-2 border-dark mb-3">
             <div class="small text-uppercase text-muted fw-bold">Your Print Code</div>
             <div class="display-5 fw-bold text-dark my-1 user-select-all" id="cashPrintCode">PK-000000</div>
-            <button type="button" class="btn btn-outline-dark btn-sm rounded-pill mt-1" onclick="copyCashPrintCode()">
+            <button type="button" class="btn btn-outline-dark btn-sm rounded-pill mt-1" onclick="copyCashPrintCode(this)">
                 <i class="bi bi-clipboard me-1"></i> Copy Print Code
             </button>
         </div>
@@ -828,6 +847,8 @@ let cropInteraction = null; // { type: 'move'|'new'|'nw'|'n'|'ne'|'e'|'se'|'s'|'
 let passportBgColor = '';
 let bgForegroundCanvas = null;
 let bgMaskKey = '';
+let bgMaskEngine = ''; // 'mediapipe' | 'rmbg'
+let _bgApplySeq = 0;
 let bgSegInstance = null;
 let bgSegQueue = Promise.resolve();
 let bgSegPendingResolve = null;
@@ -1119,8 +1140,45 @@ function ensureRmbgEngineReady(statusEl = null) {
     return rmbgWorkerInitPromise;
 }
 
+function isMobileOrConstrainedClient() {
+    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    if (conn) {
+        if (conn.saveData) return true;
+        if (['slow-2g', '2g', '3g'].includes(String(conn.effectiveType || '').toLowerCase())) return true;
+    }
+    if (typeof navigator.deviceMemory === 'number' && navigator.deviceMemory > 0 && navigator.deviceMemory <= 3) return true;
+    if (/Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(navigator.userAgent || '')) return true;
+    return Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+}
+
+function syncPassportHdCutoutUI() {
+    const wrap = document.getElementById('passportHdCutoutWrap');
+    const hint = document.getElementById('passportBgEngineHint');
+    const btn = document.getElementById('passportHdCutoutBtn');
+    if (!wrap) return;
+    const hasBg = Boolean(passportBgColor && bgForegroundCanvas);
+    if (!hasBg) {
+        wrap.classList.add('d-none');
+        return;
+    }
+    wrap.classList.remove('d-none');
+    if (bgMaskEngine === 'rmbg') {
+        if (hint) hint.innerHTML = '<i class="bi bi-check-circle-fill text-success me-1"></i>HD studio cutout active';
+        btn?.classList.add('d-none');
+    } else {
+        if (hint) hint.innerHTML = '<i class="bi bi-lightning-charge-fill text-warning me-1"></i>Fast mode active (phone optimized)';
+        btn?.classList.remove('d-none');
+    }
+}
+
+function upgradePassportBgToHd() {
+    if (!passportBgColor || !originalImage) return;
+    applyPassportBg(passportBgColor, { forceHd: true });
+}
+
 function schedulePassportBgSilentPreload() {
     if (window.activeTopPrintMode !== 'passport_photo' || rmbgWorkerReady || rmbgWorkerInitPromise) return;
+    if (isMobileOrConstrainedClient()) return; // Avoid silent ~44 MB download on phones or slow data
     const kick = () => {
         if (window.activeTopPrintMode !== 'passport_photo' || rmbgWorkerReady || rmbgWorkerInitPromise) return;
         preloadPassportBgEngine();
@@ -1205,7 +1263,7 @@ async function computeForegroundViaRmbg14(rawCanvas, statusEl) {
 
 async function computeForegroundViaMediaPipeFallback(rawCanvas) {
     const seg = await ensureSelfieSegmentationLoaded();
-    const maxDim = 960;
+    const maxDim = isMobileOrConstrainedClient() ? 640 : 960;
     const scale = Math.min(1, maxDim / Math.max(rawCanvas.width, rawCanvas.height));
     const inputCanvas = document.createElement('canvas');
     inputCanvas.width = Math.max(1, Math.round(rawCanvas.width * scale));
@@ -1223,14 +1281,17 @@ async function computeForegroundViaMediaPipeFallback(rawCanvas) {
     const maskSrc = results?.segmentationMask;
     if (!maskSrc) throw new Error('Mask generation failed.');
 
+    // Threshold mask at compact resolution (up to 640px) instead of full photo pixels for 5-10x faster mobile speed
+    const maskW = Math.max(1, inputCanvas.width);
+    const maskH = Math.max(1, inputCanvas.height);
     const mCanvas = document.createElement('canvas');
-    mCanvas.width = rawCanvas.width;
-    mCanvas.height = rawCanvas.height;
+    mCanvas.width = maskW;
+    mCanvas.height = maskH;
     const mCtx = mCanvas.getContext('2d');
-    mCtx.drawImage(maskSrc, 0, 0, mCanvas.width, mCanvas.height);
+    mCtx.drawImage(maskSrc, 0, 0, maskW, maskH);
 
-    // High confidence threshold eliminates grey wall halo on fallback
-    const imgData = mCtx.getImageData(0, 0, mCanvas.width, mCanvas.height);
+    // High confidence threshold eliminates grey wall halo
+    const imgData = mCtx.getImageData(0, 0, maskW, maskH);
     const d = imgData.data;
     for (let i = 0; i < d.length; i += 4) {
         const conf = d[i];
@@ -1242,57 +1303,105 @@ async function computeForegroundViaMediaPipeFallback(rawCanvas) {
     }
     mCtx.putImageData(imgData, 0, 0);
 
+    // Upscale smooth alpha mask via GPU destination-in onto full-resolution portrait
     const fgCanvas = document.createElement('canvas');
     fgCanvas.width = rawCanvas.width;
     fgCanvas.height = rawCanvas.height;
     const fCtx = fgCanvas.getContext('2d');
-    fCtx.drawImage(mCanvas, 0, 0);
-    fCtx.globalCompositeOperation = 'source-in';
     fCtx.drawImage(rawCanvas, 0, 0);
+    fCtx.globalCompositeOperation = 'destination-in';
+    fCtx.drawImage(mCanvas, 0, 0, fgCanvas.width, fgCanvas.height);
+    fCtx.globalCompositeOperation = 'source-over';
     return fgCanvas;
 }
 
-async function applyPassportBg(colorHex) {
+async function applyPassportBg(colorHex, options = {}) {
+    const forceHd = Boolean(options?.forceHd);
+    const preferFast = !forceHd && isMobileOrConstrainedClient();
+    const mySeq = ++_bgApplySeq;
+
     passportBgColor = String(colorHex || '').trim();
     updatePassportBgButtonsUI(passportBgColor);
     const statusEl = document.getElementById('passportBgStatus');
 
-    if (!originalImage) return;
+    if (!originalImage) {
+        syncPassportHdCutoutUI();
+        return;
+    }
     if (!passportBgColor) {
         if (statusEl) statusEl.innerHTML = 'Original';
         studioEditsDirty = (rotationDeg !== 0 || flipH || brightnessPct !== 100 || contrastPct !== 100 || !!manualCropNorm);
+        syncPassportHdCutoutUI();
         drawStudioPreview();
         return;
     }
 
     const currentKey = `${originalImage.width}x${originalImage.height}|${rotationDeg}|${flipH ? 1 : 0}|${(originalImage.src || '').length}`;
-    if (bgForegroundCanvas && bgMaskKey === currentKey) {
+    if (bgForegroundCanvas && bgMaskKey === currentKey && (!forceHd || bgMaskEngine === 'rmbg')) {
         studioEditsDirty = true;
         if (statusEl) statusEl.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>Background updated</span>';
+        syncPassportHdCutoutUI();
         drawStudioPreview();
         return;
     }
 
-    if (statusEl) statusEl.innerHTML = '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Precision AI removing background...</span>';
-    window.showPortalLoader?.('Removing Background...', 'Starting AI engine...');
-    window.setPortalLoaderProgress?.(rmbgWorkerReady ? null : rmbgLastProgress.percent, rmbgWorkerReady ? 'Preparing portrait...' : rmbgLastProgress.label, rmbgWorkerReady ? 'Removing background cleanly' : rmbgLastProgress.subtitle);
+    if (preferFast) {
+        if (statusEl) statusEl.innerHTML = '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Fast AI removing background...</span>';
+        window.showPortalLoader?.('Removing Background...', 'Fast AI mode (~1–2 MB, phone optimized)...');
+        window.setPortalLoaderProgress?.(null, 'Processing portrait...', 'Almost done');
+    } else {
+        if (statusEl) statusEl.innerHTML = '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>HD AI removing background...</span>';
+        window.showPortalLoader?.('Removing Background...', forceHd ? 'Starting HD cutout engine...' : 'Starting AI engine...');
+        window.setPortalLoaderProgress?.(
+            rmbgWorkerReady ? null : rmbgLastProgress.percent,
+            rmbgWorkerReady ? 'Preparing portrait...' : rmbgLastProgress.label,
+            rmbgWorkerReady ? 'Removing background cleanly' : rmbgLastProgress.subtitle
+        );
+    }
 
     try {
         const raw = getRawOrientedCanvas();
-        try {
-            bgForegroundCanvas = await computeForegroundViaRmbg14(raw, statusEl);
-        } catch (rmbgErr) {
-            window.setPortalLoaderProgress?.(null, 'Switching to backup background engine...');
-            bgForegroundCanvas = await computeForegroundViaMediaPipeFallback(raw);
+        let nextFg = null;
+        let usedEngine = 'mediapipe';
+
+        if (preferFast) {
+            try {
+                nextFg = await computeForegroundViaMediaPipeFallback(raw);
+                usedEngine = 'mediapipe';
+            } catch (mpErr) {
+                window.setPortalLoaderProgress?.(null, 'Switching to backup background engine...');
+                nextFg = await computeForegroundViaRmbg14(raw, statusEl);
+                usedEngine = 'rmbg';
+            }
+        } else {
+            try {
+                nextFg = await computeForegroundViaRmbg14(raw, statusEl);
+                usedEngine = 'rmbg';
+            } catch (rmbgErr) {
+                window.setPortalLoaderProgress?.(null, 'Switching to fast background engine...');
+                nextFg = await computeForegroundViaMediaPipeFallback(raw);
+                usedEngine = 'mediapipe';
+            }
         }
+
+        if (mySeq !== _bgApplySeq) return; // Ignore stale background run
         window.setPortalLoaderProgress?.(100, 'Done!');
+        bgForegroundCanvas = nextFg;
         bgMaskKey = currentKey;
+        bgMaskEngine = usedEngine;
         studioEditsDirty = true;
-        if (statusEl) statusEl.innerHTML = '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>Background applied</span>';
+        if (statusEl) {
+            statusEl.innerHTML = usedEngine === 'rmbg'
+                ? '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>HD background applied</span>'
+                : '<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>Background applied</span>';
+        }
+        syncPassportHdCutoutUI();
         drawStudioPreview();
     } catch (err) {
+        if (mySeq !== _bgApplySeq) return;
         passportBgColor = '';
         updatePassportBgButtonsUI('');
+        syncPassportHdCutoutUI();
         if (statusEl) {
             const errSpan = document.createElement('span');
             errSpan.className = 'text-danger';
@@ -1300,8 +1409,10 @@ async function applyPassportBg(colorHex) {
             statusEl.replaceChildren(errSpan);
         }
     } finally {
-        rmbgActiveStatusEl = null;
-        window.hidePortalLoader?.();
+        if (mySeq === _bgApplySeq) {
+            rmbgActiveStatusEl = null;
+            window.hidePortalLoader?.();
+        }
     }
 }
 
@@ -1982,6 +2093,8 @@ function rotateImage() {
     rotationDeg = (rotationDeg + 90) % 360;
     manualCropNorm = null;
     bgForegroundCanvas = null;
+    bgMaskEngine = '';
+    syncPassportHdCutoutUI();
     studioEditsDirty = true;
     if (passportBgColor) {
         applyPassportBg(passportBgColor);
@@ -1996,6 +2109,8 @@ function flipImage() {
     flipH = !flipH;
     manualCropNorm = null;
     bgForegroundCanvas = null;
+    bgMaskEngine = '';
+    syncPassportHdCutoutUI();
     studioEditsDirty = true;
     if (passportBgColor) {
         applyPassportBg(passportBgColor);
@@ -2059,8 +2174,10 @@ function resetStudio(skipCalc = false) {
     passportBgColor = '';
     bgForegroundCanvas = null;
     bgMaskKey = '';
+    bgMaskEngine = '';
     studioEditsDirty = false;
     updatePassportBgButtonsUI('');
+    syncPassportHdCutoutUI();
     const bgSt = document.getElementById('passportBgStatus');
     if (bgSt) bgSt.textContent = 'Original';
     document.getElementById('studioBrightness').value = '100';
@@ -2383,6 +2500,145 @@ window.normalizeUploadImageFile = async function (rawFile) {
     }
 };
 
+// Shared client-side image optimizer (supports resize, JPEG compress, and 0/90/180/270 rotation)
+window.optimizeUploadImageFile = async function (file, opts = {}) {
+    if (!file || !String(file.type || '').startsWith('image/')) return file;
+    const maxSide = Number(opts.maxSide || 2000);
+    const targetQuality = Number(opts.quality || 0.92);
+    const skipMaxBytes = Number(opts.skipMaxBytes ?? 450 * 1024);
+    const rotationDeg = ((Number(opts.rotationDeg || 0) % 360) + 360) % 360;
+    const isAlreadyCompact = file.size <= skipMaxBytes;
+    const baseName = String(file.name || 'photo').replace(/\.[^/.]+$/, '') || 'photo';
+
+    const encodeToJpg = (source, srcW, srcH) => new Promise((resolve) => {
+        const rotated = rotationDeg === 90 || rotationDeg === 270;
+        const rawW = rotated ? srcH : srcW;
+        const rawH = rotated ? srcW : srcH;
+        const scale = Math.min(1, maxSide / Math.max(rawW, rawH));
+        if (rotationDeg === 0 && scale >= 1 && isAlreadyCompact) {
+            resolve(file);
+            return;
+        }
+        const outW = Math.max(1, Math.round(rawW * scale));
+        const outH = Math.max(1, Math.round(rawH * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = outW;
+        canvas.height = outH;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, outW, outH);
+        ctx.save();
+        ctx.translate(outW / 2, outH / 2);
+        if (rotationDeg !== 0) {
+            ctx.rotate((rotationDeg * Math.PI) / 180);
+        }
+        const drawW = Math.max(1, Math.round(srcW * scale));
+        const drawH = Math.max(1, Math.round(srcH * scale));
+        ctx.drawImage(source, -drawW / 2, -drawH / 2, drawW, drawH);
+        ctx.restore();
+        canvas.toBlob((blob) => {
+            if (!blob || (rotationDeg === 0 && scale >= 1 && blob.size >= file.size)) {
+                resolve(file);
+                return;
+            }
+            resolve(new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' }));
+        }, 'image/jpeg', targetQuality);
+    });
+
+    if (typeof window.createImageBitmap === 'function') {
+        let bitmap = null;
+        try {
+            bitmap = await window.createImageBitmap(file, { imageOrientation: 'from-image' });
+            return await encodeToJpg(bitmap, bitmap.width, bitmap.height);
+        } catch (_) {
+            // Fall through to Image decode fallback
+        } finally {
+            try { bitmap?.close?.(); } catch (_) {}
+        }
+    }
+
+    return new Promise((resolve) => {
+        const objectUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = async () => {
+            try {
+                const optimized = await encodeToJpg(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+                resolve(optimized);
+            } catch (_) {
+                resolve(file);
+            } finally {
+                URL.revokeObjectURL(objectUrl);
+            }
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(objectUrl);
+            resolve(file);
+        };
+        img.src = objectUrl;
+    });
+};
+
+// Passport photo wrapper (max 1500px JPEG)
+window.optimizePassportUploadFile = function (file, maxSide = 1500, targetQuality = 0.90) {
+    return window.optimizeUploadImageFile(file, { maxSide, quality: targetQuality, skipMaxBytes: 450 * 1024 });
+};
+
+// Friendly offline / dropped connection check before network actions
+window.ensurePortalOnline = function (statusEl = null) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        const msg = 'No internet connection detected. Please check your mobile data / Wi-Fi and try again.';
+        if (statusEl) {
+            const span = document.createElement('span');
+            span.className = 'text-danger fw-semibold';
+            span.textContent = msg;
+            statusEl.replaceChildren(span);
+            statusEl.classList.remove('d-none');
+        }
+        return false;
+    }
+    return true;
+};
+
+window.copyTextWithFeedback = async function (text, btnEl = null) {
+    const value = String(text || '').trim();
+    if (!value) return false;
+    let copied = false;
+    try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(value);
+            copied = true;
+        }
+    } catch (_) {}
+    if (!copied) {
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = value;
+            ta.setAttribute('readonly', 'readonly');
+            ta.style.cssText = 'position:fixed;top:-9999px;opacity:0;';
+            document.body.appendChild(ta);
+            ta.select();
+            copied = document.execCommand('copy');
+            document.body.removeChild(ta);
+        } catch (_) {}
+    }
+    if (copied && btnEl) {
+        if (!btnEl.dataset.origHtml) {
+            btnEl.dataset.origHtml = btnEl.innerHTML;
+        }
+        if (btnEl._copyTimer) clearTimeout(btnEl._copyTimer);
+        btnEl.innerHTML = '<i class="bi bi-check2 me-1"></i>Copied!';
+        btnEl.classList.add('btn-success', 'text-white');
+        btnEl.classList.remove('btn-outline-dark');
+        btnEl._copyTimer = setTimeout(() => {
+            btnEl.innerHTML = btnEl.dataset.origHtml;
+            btnEl.classList.remove('btn-success', 'text-white');
+            btnEl.classList.add('btn-outline-dark');
+            btnEl._copyTimer = null;
+        }, 2000);
+    }
+    return copied;
+};
+
 window.uploadedDocs = window.uploadedDocs || [];
 
 function renderMultiDocList() {
@@ -2542,6 +2798,7 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
     if (!rawFiles.length) return;
 
     const status = document.getElementById('uploadStatus');
+    if (!window.ensurePortalOnline?.(status)) return;
     const isStandardMulti = window.activeTopPrintMode === 'standard' || window.activeTopPrintMode === 'pdf';
 
     if (!isStandardMulti || (rawFiles.length === 1 && window.uploadedDocs.length === 0)) {
@@ -2573,6 +2830,13 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
         }
 
         const isPassportImageUpload = window.activeTopPrintMode === 'passport_photo' && file.type.startsWith('image/');
+        if (isPassportImageUpload) {
+            status.innerHTML = '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Optimizing photo for fast upload...</span>';
+            file = await window.optimizePassportUploadFile(file);
+        } else if (file.type.startsWith('image/') && typeof window.optimizeUploadImageFile === 'function') {
+            status.innerHTML = '<span class="text-primary"><span class="spinner-border spinner-border-sm me-1"></span>Optimizing image for fast upload...</span>';
+            file = await window.optimizeUploadImageFile(file, { maxSide: 2000, quality: 0.92, skipMaxBytes: 800 * 1024 });
+        }
         let passportImgReadyPromise = Promise.resolve();
 
         if (file.type.startsWith('image/')) {
@@ -2718,6 +2982,9 @@ document.getElementById('docFile').addEventListener('change', async (e) => {
         let file = rawFile;
         try {
             file = await window.normalizeUploadImageFile(rawFile);
+            if (file.type.startsWith('image/') && typeof window.optimizeUploadImageFile === 'function') {
+                file = await window.optimizeUploadImageFile(file, { maxSide: 2000, quality: 0.92, skipMaxBytes: 800 * 1024 });
+            }
         } catch (convErr) {
             failedErrors.push(`${rawFile.name}: ${convErr?.message || 'Image conversion failed.'}`);
             continue;
@@ -2825,6 +3092,86 @@ document.querySelectorAll('.config-input').forEach(el => {
     });
     if (el.tagName === 'INPUT' && (el.type === 'text' || el.type === 'number')) {
         el.addEventListener('input', () => schedulePriceCalculation(280));
+    }
+});
+
+window._appliedCouponCode = '';
+window._validatingCoupon = false;
+
+function setCouponFeedback(type, message) {
+    const el = document.getElementById('couponFeedback');
+    const clearBtn = document.getElementById('couponClearBtn');
+    if (clearBtn) {
+        clearBtn.classList.toggle('d-none', !window._appliedCouponCode && !(document.getElementById('couponCode')?.value || '').trim());
+    }
+    if (!el) return;
+    if (!message) {
+        el.textContent = '';
+        el.className = 'small mt-1 d-none';
+        return;
+    }
+    el.className = `small mt-1 fw-semibold ${type === 'success' ? 'text-success' : (type === 'error' ? 'text-danger' : 'text-muted')}`;
+    el.textContent = message;
+}
+
+async function applyCouponAction() {
+    const input = document.getElementById('couponCode');
+    const btn = document.getElementById('couponApplyBtn');
+    const code = (input?.value || '').trim().toUpperCase();
+    if (input) input.value = code;
+    if (!code) {
+        window._appliedCouponCode = '';
+        setCouponFeedback('', '');
+        if (uploadedDocId) await calculatePrice();
+        return;
+    }
+    if (!uploadedDocId) {
+        window._appliedCouponCode = code;
+        setCouponFeedback('muted', `Coupon "${code}" ready — upload a file to apply.`);
+        return;
+    }
+    window._appliedCouponCode = code;
+    window._validatingCoupon = true;
+    const origLabel = btn?.textContent || 'Apply';
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = '...';
+    }
+    try {
+        await calculatePrice();
+    } finally {
+        window._validatingCoupon = false;
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = origLabel;
+        }
+    }
+}
+
+async function clearCouponAction() {
+    const input = document.getElementById('couponCode');
+    if (input) input.value = '';
+    window._appliedCouponCode = '';
+    setCouponFeedback('', '');
+    if (uploadedDocId) await calculatePrice();
+}
+
+document.getElementById('couponApplyBtn')?.addEventListener('click', applyCouponAction);
+document.getElementById('couponClearBtn')?.addEventListener('click', clearCouponAction);
+document.getElementById('couponCode')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+        e.preventDefault();
+        applyCouponAction();
+    }
+});
+document.getElementById('couponCode')?.addEventListener('input', () => {
+    const val = (document.getElementById('couponCode')?.value || '').trim();
+    const clearBtn = document.getElementById('couponClearBtn');
+    if (clearBtn) clearBtn.classList.toggle('d-none', !val && !window._appliedCouponCode);
+    if (!val && window._appliedCouponCode) {
+        window._appliedCouponCode = '';
+        setCouponFeedback('', '');
+        if (uploadedDocId) calculatePrice();
     }
 });
 
@@ -2946,7 +3293,7 @@ async function calculatePrice() {
         copies: copiesSafe,
         page_range: document.getElementById('pageRange').value || 'all',
         color_pages: mixedColorPages,
-        coupon_code: document.getElementById('couponCode').value || null,
+        coupon_code: window._appliedCouponCode || null,
     };
 
     const docsToCalc = (window.activeTopPrintMode === 'standard' || window.activeTopPrintMode === 'pdf') && window.uploadedDocs.length > 1
@@ -2983,7 +3330,15 @@ async function calculatePrice() {
 
         for (const { res, data } of calcResults) {
             if (!res.ok || !data.success) {
-                resetPriceSummaryOnError(errBox, data.message || 'Unable to calculate price.');
+                const errMsg = data.message || 'Unable to calculate price.';
+                if (payload.coupon_code && /coupon/i.test(errMsg)) {
+                    const rejectedCode = payload.coupon_code;
+                    window._appliedCouponCode = '';
+                    setCouponFeedback('error', `Coupon "${rejectedCode}": ${errMsg}`);
+                    await calculatePrice();
+                    return;
+                }
+                resetPriceSummaryOnError(errBox, errMsg);
                 return;
             }
             const d = data.data;
@@ -3038,6 +3393,13 @@ async function calculatePrice() {
         document.getElementById('summarySides').textContent = `${totalPages}p × ${copiesVal} (${totalSides} sides)`;
         document.getElementById('summarySheets').textContent = `${totalSheets} sheet(s)`;
         document.getElementById('summaryExtras').textContent = `-₹${totalDiscount.toFixed(2)} / +₹${totalTax.toFixed(2)} tax`;
+        if (payload.coupon_code) {
+            if (totalDiscount > 0) {
+                setCouponFeedback('success', `✓ "${payload.coupon_code}" applied — Saved ₹${totalDiscount.toFixed(2)}!`);
+            } else {
+                setCouponFeedback('muted', `"${payload.coupon_code}" applied (₹0.00 discount).`);
+            }
+        }
         const totalEl = document.getElementById('summaryTotal');
         setPriceSkeletonLoading(false);
         totalEl.textContent = `₹${grandTotal.toFixed(2)}`;
@@ -3110,9 +3472,9 @@ function updatePayButtonLabel() {
     }
 }
 
-function copyCashPrintCode() {
+function copyCashPrintCode(btnEl = null) {
     const code = document.getElementById('cashPrintCode')?.textContent || '';
-    if (code) navigator.clipboard?.writeText(code);
+    if (code) window.copyTextWithFeedback?.(code, btnEl);
 }
 
 const payNowBtnEl = document.getElementById('payNowBtn');
@@ -3120,6 +3482,7 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
     if (!uploadedDocId) return;
     const btn = document.getElementById('payNowBtn');
     const errBox = document.getElementById('priceError');
+    if (!window.ensurePortalOnline?.(errBox)) return;
     const paymentMode = document.getElementById('selectedPaymentMode')?.value || 'online';
     btn.disabled = true;
     errBox.classList.add('d-none');
@@ -3150,7 +3513,7 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
         copies: parseInt(document.getElementById('copies').value || '1', 10),
         page_range: document.getElementById('pageRange').value || 'all',
         color_pages: getMixedColorPagesValue(),
-        coupon_code: document.getElementById('couponCode').value || null,
+        coupon_code: window._appliedCouponCode || null,
         payment_mode: paymentMode,
     };
 
@@ -3491,7 +3854,9 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
         originalImage = null;
         if (typeof bgForegroundCanvas !== 'undefined') bgForegroundCanvas = null;
         if (typeof bgMaskKey !== 'undefined') bgMaskKey = '';
+        if (typeof bgMaskEngine !== 'undefined') bgMaskEngine = '';
         if (typeof passportBgColor !== 'undefined') passportBgColor = '';
+        if (typeof syncPassportHdCutoutUI === 'function') syncPassportHdCutoutUI();
         if (typeof studioEditsDirty !== 'undefined') studioEditsDirty = false;
         const editCard = document.getElementById('editStudioCard');
         if (editCard) editCard.classList.add('d-none');
@@ -3505,6 +3870,10 @@ if (payNowBtnEl) payNowBtnEl.addEventListener('click', async () => {
         if (docNameEl) docNameEl.textContent = '';
         if (docPagesEl) docPagesEl.textContent = '';
         if (docLinkEl) docLinkEl.href = '#';
+        const cpEl = document.getElementById('couponCode');
+        if (cpEl) cpEl.value = '';
+        window._appliedCouponCode = '';
+        if (typeof setCouponFeedback === 'function') setCouponFeedback('', '');
         const warnBox = document.getElementById('printerOfflineWarning');
         if (warnBox) { warnBox.replaceChildren(); warnBox.classList.add('d-none'); }
         const bulkHint = document.getElementById('bulkRateHint');
